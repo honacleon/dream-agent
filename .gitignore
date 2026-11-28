@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+.env
+.env.*
+*.key
+*.pem
+.claude/settings.local.json
+.claude/quadro.json
+agent-memory/
+*.jsonl
+*.zip
+.DS_Store
+Thumbs.db

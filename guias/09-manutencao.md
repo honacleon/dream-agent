@@ -1,0 +1,60 @@
+# 09 · Manutenção de um agente
+
+Para ajustar um agente que **já está no padrão do kit** (tem a marca `<!-- criar-agente … -->` na última linha).
+
+> `~/.claude` abaixo = `${CLAUDE_CONFIG_DIR:-~/.claude}` (ver SKILL.md, passo 5).
+
+**Sem a marca**, veja qual é o caso:
+- **Feito por uma versão anterior do kit** (tem a seção "Princípios (inegociáveis)", a tabela de autonomia 🟢🟡🟠🔴 e o hook da `guarda.py`): não precisa de diagnóstico. Faça a **migração** junto com o pedido: backup (passo 3.1); acrescente a seção "Regras do negócio (do humano)" do template, só com as regras do usuário que hoje estão soltas no prompt, com o texto original (o que já está em Escopo, na tabela de autonomia e em "Como validar" fica onde está, sem duplicar; se não sobrar nada, escreva "Nenhuma além do escopo e da autonomia acima."); sincronize (passo 3.6); ponha a marca com `criado` = data do 1º commit do arquivo (ou hoje) e `migrado` = hoje (sem `atualizado`), no formato do guia 07.
+- **Legado** (qualquer outro): ofereça o diagnóstico (guia 08) antes; se o usuário não quiser, faça só a mudança pedida, com backup, sem marcar o agente como do kit.
+
+**A marca**: formato e campos no guia 07 (passo 1, "A marca do kit"). Nunca apague o que já está nela; campos novos entram antes do "não remova".
+
+Regra de ouro: **mudança mínima, causa certa.** Manutenção não é reescrever o agente. É mexer no menor lugar que resolve, e no lugar certo.
+
+## 1. Entender o pedido
+Classifique em um destes tipos (se não der para saber, uma pergunta):
+
+| Tipo | Exemplo | Onde costuma ser a mudança |
+|---|---|---|
+| **Corrigir comportamento** | "ele continua usando pandas", "ele não roda os testes" | Depende: ver passo 2 |
+| **Nova regra / mudar regra** | "a partir de agora, relatório em PDF" | Regra que o usuário dita → seção "Regras do negócio" do arquivo do agente, com as palavras dele e a data (`- [AAAA-MM-DD] "…"`); não repita em `regras.md` (lá fica o que o agente aprende sozinho). Regra antiga: passo 3.3 |
+| **Nova capacidade** | "quero que ele também faça deploy de staging" | Escopo, ferramentas, autonomia, validação |
+| **Ajustar autonomia** | "pode gastar até US$ 50", "pode fazer push sozinho" | Tabela de autonomia + guarda |
+| **Sincronizar** | "aplique o CONFIG novo", kit atualizado | Partes geradas pelo kit (nunca as regras) |
+| **Reorganizar** | renomear, dividir em dois, juntar dois, aposentar | Arquivo + pasta de memória juntos |
+
+## 2. Achar a causa (só para "corrigir comportamento")
+Antes de editar, descubra **por que** ele errou. Leia o agente, a memória e as chamadas recentes: `python3 <kit>/scripts/minerar_sessoes.py --repo . --n <mineracao.sessoes> --lote <mineracao.por_lote> --max-chars <mineracao.corte_mensagem> --agente <nome> --saida <pasta de rascunho da sessão>/manutencao` (se a marca tiver `antes: <nome antigo>`, rode também com esse nome, na mesma pasta: cada nome gera o seu `agente-<nome>.md`; apague a pasta ao terminar: contém mensagens do usuário):
+- **A regra não existe** em lugar nenhum → criar (regras do negócio se for regra do humano; `regras.md` se for aprendizado).
+- **A regra existe na memória mas num tópico** que ele não lê nessa situação → subir para "Nunca esquecer" ou para o prompt.
+- **Existe mas é vaga** ("usar a lib certa") → reescrever de forma verificável ("usar polars; pandas é proibido em `ingestao/`"), **com aprovação** se for regra do negócio.
+- **Duas regras se contradizem** → a antiga vai para `arquivo/` (pergunte qual vale se não houver data).
+- **Falta ferramenta ou permissão** → ajustar `tools` ou a autonomia.
+- **A description não dispara o agente** quando deveria (ou dispara quando não deveria) → ajustar a description.
+- **O erro é do modelo** (tarefa difícil demais para o modelo/esforço) → sugerir trocar `model`/`effort`.
+Diga a causa ao usuário em uma frase antes de mexer.
+
+## 3. Aplicar
+1. Backup do arquivo em `<memória>/arquivo/versoes-agente/<nome>-<AAAA-MM-DD-HHMMSS>.md` (nunca dentro de `.claude/agents/`; nunca por cima de um backup que já existe). Agente sem pasta de memória: backup na pasta de rascunho da sessão, e diga o caminho ao usuário.
+2. Faça a mudança mínima com `Edit`.
+3. Regra que mudou: procure a regra antiga no arquivo do agente **e em toda a memória** (`grep -rn`, fora de `arquivo/`): costuma estar em mais de um lugar (prompt, "Nunca esquecer" do `MEMORY.md`, `regras.md`, `projeto.md`, tabela de autonomia). Troque em todos; a versão antiga vai para `<memória>/arquivo/regras.md` com "substituída por … em <data>". Nada convive com a sua versão antiga.
+4. Autonomia mudou para algo 🔴 → 🟠/🟡: confira se a guarda não continua bloqueando. Regra do projeto: tire-a do `.claude/hooks/guarda_config.json` junto com os casos que esperavam bloqueio (2) por causa dela (os casos parecidos que esperam 0 ficam), só com aprovação, e avisando antes: **o `guarda_config.json` é do projeto inteiro**, então a trava sai para todos os agentes e para a sessão principal; o "pergunta antes" passa a existir só no prompt deste agente. Depois rode `guarda.py --autoteste --projeto <projeto>`. Bloqueio geral do kit (ex.: push forçado, `git reset --hard`): não se afrouxa; o `guarda.py` nunca é editado, e essas ações o usuário executa com `! <comando>`. Autonomia mudou para 🔴: acrescente a regra e os casos no `guarda_config.json`.
+5. **Reorganizar**:
+   - Renomear: o nome aparece em **sete** lugares; troque todos: (1) nome do arquivo; (2) `name` no frontmatter; (3) pasta de memória; (4) o argumento do `commit_memoria.sh` no hook Stop; (5) o caminho `…/agent-memory/<nome>` no mesmo hook; (6) a linha "Sua pasta de memória" e qualquer outra menção no prompt; (7) os títulos e menções dentro da memória (`grep -rn <nome antigo> <pasta da memória>`, fora de `arquivo/`; o `MEMORY.md` é lido pelo agente em toda execução). O validador confere parte disso. Em repositório git, use `git mv` no arquivo e na pasta (senão o nome antigo continua versionado e volta num checkout). Acrescente `| antes: <nome antigo>` na marca e uma linha em `decisoes.md`. Avise que agora se chama pelo nome novo.
+   - Dividir: cada agente novo herda as regras e a memória que são dele; regras comuns ficam nos dois. Descriptions que não competem.
+   - Juntar: inventário de regras dos dois (guia 08, B2) e não-regressão (B5) contra o arquivo final.
+   - Aposentar: mova o arquivo para `<memória>/arquivo/versoes-agente/` e mantenha a memória (pode virar semente de outro agente).
+6. **Sincronizar com o CONFIG/kit**: recopie `guarda.py` e `commit_memoria.sh` do kit para a pasta dos hooks (o validador avisa quando estão diferentes) e deixe o bloco `hooks` do frontmatter com a mesma forma do `templates/agente.md`, com todos os `<...>` preenchidos (guia 07, passos 1 e 4) com os dados **do próprio agente** (o `name` dele, o `memory:` dele, a pasta de memória dele), não com os padrões do CONFIG. No corpo, só troque texto fixo do template (seções "Princípios", "Memória", "Modo teste", "Resumo final", incluindo a linha do dreaming conforme `dreaming.sugerir_apos_dias`) quando o template mudou. Não toque: "Regras do negócio", escopo, objetivo, a tabela de autonomia e os tetos (vieram da entrevista). "Aplique o CONFIG novo": mostre ao usuário, chave por chave, o que mudaria neste agente e só troque o que ele aprovar. Acrescente `| atualizado <data>` na marca.
+
+## 4. Conferir
+- **Não-regressão**, sempre: `diff` do backup contra o arquivo novo. Toda linha de regra que mudou ou sumiu precisa ter sido pedida ou aprovada pelo usuário; o resto, desfaça. Juntou ou dividiu agentes? Use o inventário e o placar do guia 08 (B2 e B5).
+- Rode o validador (guia 07, "Validar") até zerar as falhas.
+- Se o pedido foi "corrigir comportamento": proponha um teste concreto que reproduz o erro antigo, para o usuário rodar numa sessão nova (agentes alterados valem a partir de uma sessão nova).
+
+## 5. Registrar
+Em `<memória>/decisoes.md`: `- [data | usuário] Manutenção: <o que mudou> (motivo: <causa>). Backup: <arquivo>`. Se o arquivo é novo, acrescente-o ao "Mapa" do `MEMORY.md`.
+
+**Versionar** (guia 07, passo 5, seguindo `git.versionar_gerados`; nunca numa branch `teste/*`): um commit só com o que a manutenção mudou (arquivo do agente, `guarda_config.json`, hooks, memória se `project`; no renomear, o nome antigo sai no mesmo commit). Memória `user` com `memoria.git` = `sim`: `bash <hooks>/commit_memoria.sh <nome> user`.
+
+Resumo ao usuário: causa, o que mudou (diff curto), como desfazer.

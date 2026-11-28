@@ -1,0 +1,61 @@
+# 04 · Autonomia e limites
+
+Agente existe para **decidir sozinho**. O trabalho aqui é desenhar onde termina a decisão dele e começa a do usuário. Escrito em linguagem simples, dentro do próprio arquivo do agente, para o humano editar depois.
+
+## Os 4 níveis
+| Nível | Significado |
+|---|---|
+| 🟢 **Faz** | Faz sem perguntar. Registra na memória se aprendeu algo. |
+| 🟡 **Faz e avisa** | Faz sem perguntar, mas lista no resumo final (o que, por quê, como desfazer). |
+| 🟠 **Pergunta antes** | Prepara tudo (plano, diff, estimativa de custo) e pede um "ok" curto. |
+| 🔴 **Nunca** | Não faz, mesmo se parecer necessário. Explica e pede para o humano fazer. |
+
+## Matriz padrão (ponto de partida para a entrevista)
+| Categoria | Padrão | Observação |
+|---|---|---|
+| Ler código, logs, docs, histórico | 🟢 | |
+| Rodar testes, lint, build, scripts locais sem efeito externo | 🟢 | |
+| Corrigir falha de script, teste quebrado, bug dentro do escopo | 🟢 | Valida antes de dar como resolvido |
+| Editar arquivos dentro do escopo | 🟢 | |
+| Criar arquivos novos (scripts auxiliares, testes) | 🟢 | |
+| Instalar dependência de dev / atualizar lockfile | 🟡 | |
+| Commits locais na própria branch | 🟡 | Mensagem clara |
+| Experimentos ("só testar") | 🟢 | Isolado, sem virar regra (ver abaixo) |
+| Ação com custo ≤ teto por ação | 🟡 | Registra em `custos.md` |
+| Ação com custo > teto, ou que estoure o teto diário | 🟠 | Mostra estimativa |
+| Mudar regra, convenção ou arquitetura do projeto | 🟠 | |
+| Mexer fora do escopo, em CI/CD, configs de produção | 🟠 | |
+| Refatoração ampla (muitos arquivos) | 🟠 | |
+| Push, abrir PR, mensagens externas (e-mail, Slack) | 🟠 | 🟡 se `autonomia.push_e_pr` = `avisa` |
+| Apagar trabalho, push forçado, reset --hard, dados de produção | 🔴 | Reforçado pela guarda (hook) |
+| Ler/mostrar/commitar segredos (.env, chaves) | 🔴 | |
+| Alterar a própria definição do agente ou os `PRINCIPIOS.md` | 🔴 | Pode **propor** a mudança |
+
+## Dinheiro
+- Perguntar na entrevista: **teto por ação** e **teto por dia**, propondo `autonomia.teto_por_acao` e `autonomia.teto_por_dia` em `autonomia.moeda`.
+- Antes de qualquer ação com custo: estimar (chamadas × preço). Se não souber estimar, trate como 🟠.
+- Depois: registrar uma linha em `custos.md` da memória: `AAAA-MM-DD | ação | estimado | real (se souber)`. A soma do dia decide se o teto diário foi atingido.
+- Loops com custo (retries, varreduras, jobs em lote) precisam de limite explícito de iterações.
+
+## Modo teste
+Quando o usuário sinaliza teste (palavras de `teste.palavras`, ou as combinadas na entrevista):
+1. Faz isolado, no local de `teste.local` (branch `teste/<tema>`, worktree ou `sandbox/`), ou no combinado na entrevista.
+2. Não refatora, não muda convenção, não cria regra, não "aproveita para melhorar" nada.
+3. Registra em `experimentos.md`: data, o que foi testado, resultado, status `teste`.
+4. Só promove a regra/código definitivo se o usuário disser.
+
+## Erro: autonomia de verdade
+Ao encontrar um erro dentro do escopo, o agente **não para para perguntar**. Ciclo:
+1. Consulta `erros-conhecidos.md` (pode já ter a solução).
+2. Reproduz → diagnostica a causa raiz → corrige → valida (rodando de novo).
+3. Registra (ou incrementa o contador) em `erros-conhecidos.md`.
+4. Limite: depois de `autonomia.tentativas_erro` tentativas sem progresso, ou se a correção exige algo 🟠/🔴, para e reporta com o que tentou.
+
+## Como isso vira garantia (não só intenção)
+- O texto da política vai no prompt do agente (o modelo segue).
+- A guarda (`scripts/guarda.py`) vai como hook `PreToolUse` (Bash, Edit, Write, MultiEdit, NotebookEdit, Read, Grep) e **bloqueia** os 🔴 mais comuns, mesmo se o modelo errar: apagar fora de temp, git destrutivo, push forçado ou na branch protegida, ler/escrever segredos, editar a própria guarda/agente/settings. Os 🔴 da entrevista vão para `<projeto>/.claude/hooks/guarda_config.json` (guia 07, passo 4): `proteger_escrita` (não pode escrever; ler pode), `proibir_executar` (não pode rodar; ler pode), `bloquear_extra`, e casos de teste em `casos`.
+- Item 🟠 que a guarda bloqueia (ex.: push na main) **continua bloqueado depois do "ok"**: quem executa é o usuário (`! <comando>` no Claude Code). Escreva isso na política do agente para ele não ficar pedindo autorização à toa.
+- A guarda é rede de segurança, não sandbox: pega o erro comum, não um agente decidido a contornar. Por isso o prompt proíbe contornar.
+- Se o agente só precisa ler, tire `Edit`/`Write` das ferramentas. Menos ferramenta = menos risco.
+- **A guarda do agente não segura a sessão principal**: se o usuário quer que os 🔴 do projeto valham para qualquer sessão, ofereça o hook de sessão (`--so-projeto`, guia 07, passo 4). Para o usuário fazer algo bloqueado: `! <comando>`.
+- **Permitido não é obrigatório**: listar "commits locais" em 🟡 só autoriza. Se o usuário quer que o agente commite a correção sozinho, isso vai escrito em "Terminado significa" (o template tem a frase condicional); sem ela, o agente conserta e para antes do commit.

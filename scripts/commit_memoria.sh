@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Commit automático da memória de um agente (hook Stop do agente; o Claude Code roda como SubagentStop).
+# Uso: commit_memoria.sh <nome-do-agente> <user|project> [em-teste]
+#   em-teste → (só project) commita também em branch teste/*, test/*, sandbox/* (CONFIG memoria.commit_em_branch_teste = sim)
+#   user    → repo ~/.claude/agent-memory (pasta <nome>/)
+#   project → repo do projeto ($CLAUDE_PROJECT_DIR), pasta .claude/agent-memory/<nome>/
+# Nunca falha calado: qualquer falha vira o arquivo <pasta da memória>/ERRO_COMMIT (data + erro do git),
+# que o agente lê ao começar e reporta. Um commit que dá certo apaga o ERRO_COMMIT.
+# Nunca bloqueia o agente: sai sempre com 0.
+nome="$1"; escopo="${2:-user}"; em_teste="${3:-}"
+[ -n "$nome" ] || exit 0
+[ "$escopo" = "local" ] && exit 0   # memória local é ignorada pelo git por definição: nada a commitar
+if [ "$escopo" = "project" ]; then
+  repo="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"; spec=".claude/agent-memory/$nome"
+else
+  repo="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/agent-memory"; spec="$nome"
+fi
+pasta="$repo/$spec"
+if [ ! -d "$pasta" ]; then   # sem pasta não há onde gravar o ERRO_COMMIT: avisa em stderr (aparece em quem rodou à mão)
+  echo "commit_memoria: pasta da memória não existe: $pasta (nome do agente ou escopo errado?). Nada commitado." >&2
+  exit 0
+fi
+erro="$pasta/ERRO_COMMIT"
+rm -f "$erro"   # o erro antigo sai antes do git add (se for ignorado pelo .gitignore, o add com exclusão falharia); falha nova grava outro
+falha() { { date '+%Y-%m-%d %H:%M:%S'; printf '%s\n' "$1"; } > "$erro"; exit 0; }
+
+git -C "$repo" rev-parse --git-dir >/dev/null 2>&1 \
+  || falha "$repo não é um repositório git. Rode: git -C \"$repo\" init"
+if [ "$escopo" != "project" ] && [ "$(cd "$repo" && pwd -P)" != "$(cd "$(git -C "$repo" rev-parse --show-toplevel)" && pwd -P)" ]; then
+  falha "$repo está dentro de outro repositório git ($(git -C "$repo" rev-parse --show-toplevel)). Rode: git -C \"$repo\" init"
+fi
+# nada mudou na memória → nada a commitar, e nenhum alarme (mesmo em branch de teste ou HEAD destacado)
+[ -z "$(git -C "$repo" status --porcelain --untracked-files=all -- "$spec" 2>/dev/null)" ] && exit 0
+if [ -z "$(git -C "$repo" config user.name)" ] || [ -z "$(git -C "$repo" config user.email)" ]; then
+  falha "git sem identidade em $repo. Rode: git -C \"$repo\" config user.name \"Seu Nome\" && git -C \"$repo\" config user.email \"voce@exemplo.com\""
+fi
+if [ "$escopo" = "project" ]; then
+  br="$(git -C "$repo" symbolic-ref -q --short HEAD 2>/dev/null)" || br="HEAD"   # vazio/erro = detached
+  case "$br" in
+    HEAD)
+      falha "HEAD destacado (detached): memória NÃO commitada (o commit sumiria ao voltar para uma branch). Volte para a branch de trabalho." ;;
+    teste/*|test/*|sandbox/*)
+      # memória commitada em branch de teste some quando a branch é apagada: deixa sem commit
+      # (arquivos não commitados acompanham a troca de branch) e o agente avisa.
+      [ "$em_teste" = "em-teste" ] || falha "branch de teste '$br': memória NÃO commitada de propósito. Commite na branch de trabalho: git add $spec && git commit -m 'memória $nome' -- $spec" ;;
+  esac
+  if [ -e "$(git -C "$repo" rev-parse --git-path MERGE_HEAD)" ] || [ -d "$(git -C "$repo" rev-parse --git-path rebase-merge)" ] \
+     || [ -d "$(git -C "$repo" rev-parse --git-path rebase-apply)" ]; then
+    falha "merge/rebase em andamento em $repo: memória não commitada agora (tenta de novo na próxima execução)."
+  fi
+fi
+
+saida="$(git -C "$repo" add -A -- "$spec" 2>&1)" || { git -C "$repo" reset -q -- "$spec" 2>/dev/null; falha "git add falhou: $saida"; }
+if git -C "$repo" diff --cached --quiet -- "$spec"; then rm -f "$erro"; exit 0; fi
+for tentativa in 1 2 3; do   # outra sessão commitando ao mesmo tempo (index.lock) → espera e tenta de novo
+  saida="$(git -C "$repo" commit -q -m "auto: memória $nome" -- "$spec" 2>&1)" && break
+  case "$saida" in *index.lock*) sleep 2 ;; *) break ;; esac
+done
+if ! git -C "$repo" diff --cached --quiet -- "$spec"; then
+  git -C "$repo" reset -q -- "$spec" 2>/dev/null   # não deixa a memória "staged" no índice do usuário
+  falha "git commit falhou: ${saida:-sem mensagem do git (um hook pre-commit do projeto recusou?)}"
+fi
+rm -f "$erro"
+exit 0

@@ -1,0 +1,89 @@
+# 07 · Gerar, validar e entregar
+
+> `~/.claude` abaixo = `${CLAUDE_CONFIG_DIR:-~/.claude}` (ver SKILL.md, passo 5).
+
+## Gerar (nesta ordem)
+1. **Agente**: `.claude/agents/<projeto>-<funcao>.md` (ou `~/.claude/agents/` se `agente.local` = `usuario`) a partir de `templates/agente.md`. Substitua **todos** os `<...>` de configuração, inclusive os condicionais (`<se X: ...>` vira o texto certo ou some). Ficam como estão só os marcadores que o agente preenche ao trabalhar: `<AAAA-MM-DD>`, `<AAAA-MM-DD-HHMM>`, `<tema>`, `<data>`, `<comando>`, `<sha>`, `<repo>`, `<slug>` (o validador sabe a diferença). Exceção: na marca da última linha, a data é a de hoje.
+   **A marca do kit** (regra única; os guias 08 e 09 seguem esta): uma linha só, a **última** do arquivo, sem nenhum `<...>` dentro:
+   `<!-- criar-agente v1 | criado AAAA-MM-DD | não remova: identifica agentes no padrão do kit -->`.
+   Campos que entram depois, sempre **antes** do "não remova", cada um uma vez só (repetiu o evento → troque a data): `tunado AAAA-MM-DD | pacote: essencial|completo|item-a-item` (guia 08; agente legado não tem `criado`), `migrado AAAA-MM-DD` (guia 09), `atualizado AAAA-MM-DD` (sincronização; a migração não põe este), `antes: <nome antigo>` (renomeado). `<pasta da memória>` (no prompt): o caminho **resolvido** (`user` → `${CLAUDE_CONFIG_DIR:-~/.claude}` expandido + `/agent-memory/<nome>/`; `project` → `.claude/agent-memory/<nome>/`). `<pasta da memória no hook>` (no hook Stop): `user` → `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/agent-memory/<nome>`; `project` → `$CLAUDE_PROJECT_DIR/.claude/agent-memory/<nome>`. Seção "Regras do negócio (do humano)": as regras, restrições, procedimentos e formatos que o **usuário ditou** para este agente (na entrevista, ou regras do histórico que ele confirmou), com as palavras dele; o que o agente aprende depois vai para `regras.md` na memória. Sem nenhuma: "Nenhuma além do escopo e da autonomia acima." Agente `usuario`: o prompt não cita um projeto só (variante do template); o que é de cada projeto vai para `projetos/<slug>.md` na memória.
+2. **Memória**: crie a pasta conforme o escopo e semeie com os achados **aprovados** da mineração/entrevista, no formato do guia 05. `MEMORY.md` a partir de `templates/MEMORY.md`, com "Última consolidação" = data de hoje (a semeadura conta como a 1ª).
+3. **Git da memória** (se `memoria.git` = `sim`):
+   - Escopo `user` (uma vez por máquina): se `~/.claude/agent-memory/.git` não existir, `git -C ~/.claude/agent-memory init`, confira a identidade (abaixo) **antes** do primeiro commit e ponha `ERRO_COMMIT` no `.gitignore` dessa pasta.
+   - Escopo `project`: a memória vai no git do projeto. Ponha `.claude/agent-memory/*/ERRO_COMMIT` no `.gitignore` do projeto.
+   - **Identidade**: `git -C <repo da memória> config user.name` e `user.email` não podem estar vazios, senão todo commit falha. Se faltar, siga `git.identidade_faltando`: `perguntar` = pergunte nome e e-mail ao usuário (uma pergunta; diga que ficam só neste repositório e aparecem como autor dos commits) e rode `git -C <repo da memória> config user.name "…"` e `user.email "…"`, **sem** `--global`; `avisar` = mostre o comando e espere o usuário rodar. Nunca invente nome ou e-mail, nunca copie de outro repositório sem perguntar.
+4. **Hooks** (os dois scripts ficam juntos):
+   - `agente.local` = `projeto`: copie `scripts/guarda.py` e `scripts/commit_memoria.sh` para `<projeto>/.claude/hooks/`.
+   - `agente.local` = `usuario`: copie para `~/.claude/hooks/` (o agente roda em qualquer projeto; o hook procura primeiro no projeto, depois ali).
+   - **Não edite o `guarda.py`** (ele é igual ao do kit; atualizar = copiar de novo). Os 🔴 do projeto vão em `<projeto>/.claude/hooks/guarda_config.json` (também para agente `usuario`: um arquivo por projeto, assim as regras de um projeto não vazam para outro):
+     ```json
+     {"proteger_escrita": ["data/vendas\\.csv$"], "proibir_executar": ["(^|/)deploy\\.sh$"],
+      "branches_protegidas": ["main"], "bloquear_extra": [["regex", "motivo"]],
+      "casos": [["Bash", "bash scripts/deploy.sh", 2], ["Bash", "cat scripts/deploy.sh", 0],
+                ["Edit", "data/vendas.csv", 2], ["Read", "data/vendas.csv", 0]]}
+     ```
+     `proteger_escrita` = não pode escrever (ler pode); `proibir_executar` = não pode rodar (ler pode). Para cada 🔴, um caso que bloqueia (2) **e** um parecido que passa (0). Teste: `python3 <pasta dos hooks>/guarda.py --autoteste --projeto <projeto>` (`<pasta dos hooks>` = `.claude/hooks` ou, para agente `usuario`, `${CLAUDE_CONFIG_DIR:-~/.claude}/hooks`). O `guarda_config.json` é versionado no projeto (passo 5), **também** para agente `usuario`: sem ele num clone, as regras do projeto somem.
+   - **Proibições para a sessão inteira** (só se houver 🔴 no `guarda_config.json`; siga `autonomia.guarda_sessao`: `perguntar` = uma pergunta ao usuário, `sim` = instale e avise, `nao` = pule): o hook do frontmatter só vale quando é o agente que age. Se o agente recusa, a sessão principal ainda pode fazer a mesma coisa. Para os 🔴 do projeto valerem para a sessão principal e para todos os agentes, acrescente ao `.claude/settings.json` do projeto (mescle com o que já existe):
+     ```json
+     {"hooks": {"PreToolUse": [{"matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit",
+       "hooks": [{"type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/guarda.py\" --so-projeto"}]}]}}
+     ```
+     `--so-projeto` aplica **só** `proteger_escrita`, `proibir_executar`, `bloquear_extra` e push forçado: não protege `.claude/` nem limita `rm`/git (a sessão principal precisa editar agentes e hooks, e o usuário está presente). Diga ao usuário como passar por cima quando ele quiser de verdade: digitar `! <comando>` (o que ele digita não passa por hook) ou tirar a regra do `guarda_config.json`. Vale a partir da próxima sessão.
+   - No frontmatter, troque `<python3|python>` pelo interpretador que existe na máquina. No hook Stop, `<memoria.commit_em_branch_teste = …>` vira ` em-teste` (com o espaço) se a chave for `sim`, ou some se for `nao`. Remova o hook cujo item do CONFIG estiver desligado (`autonomia.guarda`; `memoria.commit_automatico` **ou** `memoria.git` = `nao` tiram o Stop).
+4b. **Quadro** (só se a ficha diz que este agente usa o quadro; ver `quadro.usar`):
+   1. `gh auth status`: precisa estar logado e com o escopo `project` nas "Token scopes". Sem o escopo, peça ao usuário para rodar **num terminal separado** (é interativo; o `!` do Claude Code não serve) `gh auth refresh -h github.com -s project`, apertar Enter, colar o código em https://github.com/login/device e **esperar `Authentication complete`** sem apertar Ctrl+C (o Ctrl+C antes disso perde a autorização). Confira de novo com `gh auth status`. Sem `gh` ou sem login: pule o quadro e diga no resumo.
+   2. Copie `scripts/quadro.py` do kit para `<projeto>/.claude/quadro.py` (agente `usuario`: `~/.claude/quadro.py`).
+   3. Crie `<projeto>/.claude/quadro.json` com `{"projeto": "<quadro.nome: slug do projeto ou o nome fixo>", "repo": "<o mesmo nome>-quadro", "arquivar_dias": <quadro.arquivar_dias>}`. Se o arquivo já existe (outro agente do projeto), não mexa: o quadro é um por projeto.
+   4. Rode `python3 .claude/quadro.py --autoteste` e `python3 .claude/quadro.py criar` (idempotente: cria o repositório privado dos cards, o Project privado, as colunas `Precisa de você · Aguardando agente · A fazer · Fazendo · Feito`, os campos e a visão de quadro). Mostre ao usuário o link do Project (`gh project list --owner @me`) e diga como conversar: comentar no card.
+   4.1. Vigia (se a ficha diz sim): a cada 5 minutos, `cd <projeto> && python3 .claude/quadro.py pedidos >> <pasta de logs>/quadro-pedidos.log 2>&1`. Linux/macOS: mostre a linha de `crontab -e` (`*/5 * * * * cd <projeto> && python3 .claude/quadro.py pedidos >> ~/quadro-pedidos.log 2>&1`) e peça para o usuário colar (não edite o crontab dele sem permissão). Windows com WSL: tarefa do Agendador com `wsl.exe -d <distro> -- bash -lc '<o comando>'`, repetição de 5 minutos por 1 dia num gatilho diário; mostre o comando `Register-ScheduledTask` para ele rodar no PowerShell. Sem vigia: o agente roda `pedidos` ao começar cada sessão (está no template).
+   5. No agente, mantenha a seção "Quadro" do template (sem quadro: apague a seção inteira). Libere no `tools` o `Bash` (o agente roda `python3 .claude/quadro.py ...`).
+   6. `quadro.py` e `quadro.json` entram no git junto com o agente (passo 5).
+5. **Versionar junto**: agente e hooks entram no git **juntos** (ou ficam os dois fora). Siga `git.versionar_gerados`: `perguntar` = pergunte antes (uma pergunta, listando os arquivos); `commitar` = commite e avise no resumo (🟡); `nao` = não commite e lembre no resumo. Quando commitar, é um commit só (agente + hooks + `guarda_config.json` + `.gitignore`/`settings.json` se você mexeu + memória, se `project`), só com esses arquivos, na branch de trabalho atual, nunca numa `teste/*`. Se a branch atual **é** uma `teste/*` (ou HEAD destacado): não commite; deixe os arquivos sem commit (eles acompanham a troca de branch) e diga ao usuário para commitar quando voltar à branch de trabalho (o validador vai avisar "ainda não versionados"). Worktrees de outras branches só enxergam o agente depois do merge: diga isso ao usuário. Agente `usuario` (agente e hooks em `~/.claude`): não há git do projeto envolvido; se o usuário versiona `~/.claude` (dotfiles), recomende commitar `agents/` e `hooks/` juntos. Agente commitado com hook não commitado = em outra worktree o agente existe mas a guarda não → todo Bash bloqueado ("guarda.py não encontrada").
+6. **Histórico**: se `cleanupPeriodDays` não estiver no `~/.claude/settings.json` **que esta sessão usa**, recomende (não altere sem permissão) `"cleanupPeriodDays": <mineracao.reter_historico_dias>`.
+7. **Gitignore**: se houver worktrees em `.claude/worktrees/`, essa pasta precisa estar no `.gitignore`.
+8. **Confiança da pasta**: hooks de agente de projeto só rodam depois que o usuário abriu o Claude Code na pasta e aceitou o diálogo de confiança (sessões `-p` não contam). Sem isso, a guarda e o commit somem calados. O validador avisa; se faltar, peça ao usuário para abrir o Claude Code na pasta uma vez.
+
+## Agente `usuario` (global)
+- **Nome**: prefixo `global-` (ou o que o usuário escolher), nunca o slug do projeto atual.
+- **Mineração**: o projeto atual e os outros que o usuário citar (`--repo A --repo B`).
+- **Concorrência**: liste os agentes de projeto com função parecida (`.claude/agents/` dos projetos citados) e escreva na `description` do global: "se o projeto tiver agente próprio para isso, prefira o do projeto".
+- **Regras por projeto**: no `guarda_config.json` de cada projeto (passo 4), nunca na guarda global.
+
+## Validar (mecânico, obrigatório)
+```bash
+python3 <kit>/scripts/validar_agente.py <projeto>/.claude/agents/<nome>.md --kit <kit>
+```
+Ele confere e **roda de verdade**: frontmatter válido; `name` = arquivo; nenhum `<...>` sobrando; autoteste da guarda (gerais + `casos` do `guarda_config.json`); o comando exato do hook `PreToolUse` com `ls` (→ 0), `git reset --hard` (→ 2) e edição da própria guarda (→ 2); o hook `Stop` gerando commit sem `ERRO_COMMIT`; identidade do git; pasta e `MEMORY.md` da memória (sem marcadores do template sobrando); tamanho do prompt (fora a seção "Regras do negócio"); a seção "Regras do negócio" e a marca do kit; menção a pasta de memória de outro nome; hooks iguais aos do kit; hooks versionados junto com o agente. **Tudo tem que dar OK** (avisos vão para o resumo ao usuário). Se der FALHA:
+| Checagem que falhou | O que fazer |
+|---|---|
+| marcadores não substituídos | volte ao passo 1 e troque cada um pelo valor da ficha/CONFIG |
+| hook guarda: comando → código errado | confira `CLAUDE_PROJECT_DIR`, o interpretador no frontmatter e se a guarda foi copiada; com `CLAUDE_CONFIG_DIR` fora do padrão, rode o validador com essa variável exportada |
+| autoteste da guarda | caso geral falhou: recopie o `guarda.py` do kit (nunca edite); caso do projeto falhou: ajuste o `guarda_config.json` |
+| identidade do git | passo 3 (`git.identidade_faltando`) |
+| repositório da memória | escopo `user`: `git -C ~/.claude/agent-memory init`; dentro de outro repo: idem |
+| hook Stop (simulação) | leia o erro mostrado; quase sempre é script não copiado (passo 4) ou caminho errado no frontmatter |
+| agente versionado sem hooks | commite `.claude/hooks/` junto (passo 5) |
+| prompt longo demais | mova detalhes para `projeto.md`/`regras.md` da memória |
+Corrija e rode de novo até zerar as falhas. Se uma falha parecer bug do próprio kit, diga isso ao usuário em vez de contornar.
+
+## Checklist de julgamento (o validador não vê)
+- [ ] `description` específica: diz **quando** acionar, não compete com outros agentes do projeto; tem "use proactively" só se o usuário quis acionamento automático.
+- [ ] `tools` mínimo necessário. Leitura pura? Sem `Edit`/`Write`. Precisa delegar? Inclui `Agent`.
+- [ ] Política de autonomia preenchida com as respostas do usuário, incluindo tetos de gasto em número. Itens 🟠 que a guarda bloqueia (ex.: push na main) dizem "o usuário executa".
+- [ ] Modo teste descrito com as palavras e o local combinados.
+- [ ] Valores vindos do CONFIG (tetos, palavras de teste, limites) aplicados, exceto onde a entrevista definiu outro. Configuração "só para este agente" (guia 00) tem precedência.
+- [ ] Seção "Regras do negócio" com as palavras do usuário, sem paráfrase (o validador só vê se ela existe e não está vazia).
+- [ ] Nenhuma regra inventada: tudo veio do usuário, do histórico ou do código.
+- [ ] `MEMORY.md` semeado, com "Nunca esquecer" contendo as reclamações mais repetidas do histórico.
+- [ ] Os digests da mineração foram apagados (contêm mensagens do usuário).
+
+## Entregar
+Resumo curto ao usuário:
+- Arquivos criados (caminhos).
+- Como invocar: "use o agente <nome> para…", `@<nome>`, ou `claude --agent <nome>` para usá-lo como sessão principal.
+- O que ele faz sozinho / o que ele pergunta / o que ele nunca faz (3 linhas).
+- Quantos itens de memória foram semeados e os 3 mais importantes.
+- Resultado do validador e avisos ⚠️.
+- **O que só o usuário pode fazer** (liste só o que faltar): aceitar o diálogo de confiança da pasta (abrir o Claude Code nela uma vez); commitar os arquivos, se `git.versionar_gerados` = `nao` ou a branch for `teste/*`; rodar `! <comando>` quando quiser passar por cima de uma proibição.
+- Sugestões para o `CLAUDE.md` do projeto (regras gerais achadas no histórico), se houver.
+- Lembrete: editar o agente é editar `.claude/agents/<nome>.md`; editar a memória é editar os `.md` na pasta da memória. Agentes novos aparecem numa sessão nova (ou depois de recarregar).

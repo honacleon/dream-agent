@@ -1,0 +1,318 @@
+#!/usr/bin/env python3
+"""
+Valida um agente gerado pelo kit, RODANDO os hooks de verdade (como o Claude Code roda).
+
+Uso:  python3 validar_agente.py <projeto>/.claude/agents/<nome>.md [--kit <pasta do kit>] [--projeto <pasta>]
+Saída: linhas OK / AVISO / FALHA; exit 1 se houver FALHA.
+
+Não muda nada no projeto nem na memória real: o teste do commit automático roda numa cópia temporária.
+"""
+import argparse, json, os, re, shutil, subprocess, sys, tempfile
+from pathlib import Path
+
+FALHAS, AVISOS = [], []
+
+
+def ok(m): print(f"OK     {m}")
+def aviso(m): AVISOS.append(m); print(f"AVISO  {m}")
+def falha(m): FALHAS.append(m); print(f"FALHA  {m}")
+
+
+def git(args, cwd):
+    r = subprocess.run(["git", "-C", str(cwd)] + args, capture_output=True, text=True)
+    return r.returncode, r.stdout.strip()
+
+
+def frontmatter(texto):
+    m = re.match(r"^---\r?\n(.*?)\r?\n---\r?\n(.*)$", texto, re.S)
+    if not m:
+        return None, texto
+    try:
+        import yaml
+        return yaml.safe_load(m.group(1)), m.group(2)
+    except ImportError:   # sem PyYAML: extrai o essencial
+        fm = {k: v.strip().strip('"') for k, v in re.findall(r"^(\w+):\s*(.*?)\s*(?:#.*)?$", m.group(1), re.M)}
+        cmds = [c.replace('\\"', '"') for c in re.findall(r'command:\s*"((?:[^"\\]|\\.)*)"', m.group(1))]
+        mt = re.search(r'matcher:\s*"([^"]*)"', m.group(1))
+        fm["hooks"] = {"PreToolUse": [{"matcher": mt.group(1) if mt else "", "hooks": [{"command": c} for c in cmds if "guarda" in c]}],
+                       "Stop": [{"hooks": [{"command": c} for c in cmds if "commit_memoria" in c]}]}
+        return fm, m.group(2)
+    except Exception as e:
+        falha(f"YAML do frontmatter inválido: {e}")
+        return {}, m.group(2)
+
+
+def comandos(fm, evento):
+    out = []
+    blocos = (fm.get("hooks") or {}).get(evento) or []
+    for bloco in (blocos if isinstance(blocos, list) else []):
+        if not isinstance(bloco, dict):
+            continue
+        for h in bloco.get("hooks") or []:
+            if isinstance(h, dict) and h.get("command"):
+                out.append((bloco.get("matcher", ""), h["command"]))
+    return out
+
+
+def roda_hook(cmd, entrada, env):
+    r = subprocess.run(["bash", "-c", cmd], input=json.dumps(entrada), capture_output=True, text=True, env=env, timeout=60)
+    return r.returncode, (r.stderr or r.stdout).strip()
+
+
+PLACEHOLDER = re.compile(r"<(projeto|funcao|python3\|python|nome>|X>|Y>|pasta da memória|Regras, restrições|sempre:|[Ss]e [^:\n]*:|escopo |memoria\.|"
+                         r"dreaming\.|autonomia\.|teste\.|agente\.|mineracao\.|Nome legível|papel|objetivo|entregável|"
+                         r"pastas|ex\.:|MCPs|situações|comandos/|branch |\"testar\"|Quando acionar)")
+
+
+MARCA = re.compile(r"<!-- criar-agente[^\n]*-->")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("agente")
+    ap.add_argument("--kit", help="pasta do kit (para ler CONFIG.md)")
+    ap.add_argument("--projeto", help="pasta do projeto (padrão: deduzida do caminho do agente, ou o diretório atual)")
+    a = ap.parse_args()
+
+    arq = Path(a.agente).resolve()
+    cfgdir = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude").resolve()
+    if a.projeto:
+        proj = Path(a.projeto).resolve()
+    elif arq.parent.name == "agents" and arq.parent.parent.name == ".claude" and arq.parent.parent != cfgdir:
+        proj = arq.parent.parent.parent
+    else:
+        proj = Path.cwd().resolve()
+    usuario = arq.parent == cfgdir / "agents"
+    print(f"projeto usado nos testes: {proj}")
+    if usuario and not a.projeto:
+        aviso("agente de usuário (~/.claude/agents): passe --projeto <pasta> para testar num projeto real; usando o diretório atual")
+
+    cfg = {}
+    if a.kit and (Path(a.kit) / "CONFIG.md").exists():
+        cfg = dict(re.findall(r"`([\w.]+)`:\s*\*\*(.*?)\*\*", (Path(a.kit) / "CONFIG.md").read_text(encoding="utf-8")))
+
+    texto = arq.read_text(encoding="utf-8-sig").replace("\r\n", "\n")
+    fm, corpo = frontmatter(texto)
+    if fm is None:
+        falha("sem frontmatter YAML"); return fim()
+    if not isinstance(fm, dict):
+        falha("frontmatter não é uma lista de campos 'chave: valor'"); return fim()
+    if not isinstance(fm.get("hooks") or {}, dict):
+        falha("campo hooks do frontmatter fora do formato (esperado: PreToolUse/Stop com listas)"); fm["hooks"] = {}
+    nome = str(fm.get("name") or "")
+    (ok if nome == arq.stem else falha)(f"name '{nome}' = nome do arquivo '{arq.stem}'")
+    if not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", nome or "x"):
+        falha(f"name '{nome}' fora do padrão (minúsculas e hífens)")
+    escopo = str(fm.get("memory", "")).strip()
+    (ok if escopo in ("user", "project", "local") else falha)(f"memory: {escopo or '(vazio)'}")
+    if escopo == "local":
+        aviso("memory: local não é versionada (fica só nesta worktree); o commit automático não se aplica")
+
+    # a seção "Regras do negócio" é texto do humano: pode ter <nome>, <X>... e não é conferida (só o exemplo do template)
+    # a seção vai até o próximo título do template (o humano pode usar "## " ou "### " dentro dela)
+    regras = re.search(r"^## Regras do negócio[^\n]*\n(.*?)(?=^## (?:Princípios|Memória|Autonomia|Modo teste|Como validar|Ferramentas e colegas|Resumo final)|^<!-- criar-agente|\Z)", texto, re.S | re.M)
+    n_secoes = len(re.findall(r"^## Regras do negócio", texto, re.M))
+    sem_regras = texto.replace(regras.group(1), "") if regras else texto
+    sobras = sorted({m.group(0) for m in PLACEHOLDER.finditer(sem_regras)})
+    conteudo = "\n".join(l for l in (regras.group(1) if regras else "").splitlines() if not l.startswith("_Se uma regra daqui mudar")).strip()
+    if n_secoes > 1:
+        falha(f"{n_secoes} títulos '## Regras do negócio': deixe um só")
+    elif regras and "<Regras, restrições" in regras.group(1):
+        falha("seção 'Regras do negócio' ainda com o texto de exemplo do template")
+    elif regras and not conteudo:
+        falha("seção 'Regras do negócio' vazia (sem regras: escreva 'Nenhuma além do escopo e da autonomia acima.')")
+    outros = sorted({m.rstrip(".") for m in re.findall(r"agent-memory(?:-local)?/([A-Za-z0-9_.-]+)", sem_regras)} - {nome, ""})
+    if outros:
+        falha(f"o arquivo cita a pasta de memória de outro nome ({', '.join(outros)}); o agente se chama {nome} (renomeado pela metade? guia 09, passo 3.5)")
+    marca = MARCA.search(texto)
+    ultima = next((l for l in reversed(texto.splitlines()) if l.strip()), "")
+    if marca and "<" in marca.group(0)[4:]:
+        falha("marca do kit com marcador não preenchido (<...>): troque pelas datas/nomes reais (guia 07, passo 1)")
+    elif marca and ultima.strip() != marca.group(0):
+        falha("a marca do kit tem de ser a última linha do arquivo")
+    elif marca and not regras:
+        falha("tem a marca do kit mas não tem a seção '## Regras do negócio (do humano)' (guia 09, migração)")
+    elif not marca:
+        aviso("sem a marca '<!-- criar-agente v1 | ... -->' no fim: os modos manutenção e diagnóstico não reconhecem o agente como do kit")
+    (falha if sobras else ok)("marcadores do template não substituídos: " + (", ".join(sobras) if sobras else "nenhum"))
+
+    maxl = int(re.sub(r"\D", "", cfg.get("agente.prompt_max_linhas", "150")) or 150)
+    n_regras = len(regras.group(1).strip().splitlines()) if regras else 0
+    n = len(corpo.strip().splitlines()) - n_regras    # as regras do humano não contam: não podem ser resumidas nem movidas
+    (ok if n <= maxl else falha)(f"prompt com {n} linhas (máx {maxl}; fora as {n_regras} da seção 'Regras do negócio')")
+    if n_regras > maxl:
+        aviso(f"seção 'Regras do negócio' com {n_regras} linhas: prompt pesado em toda execução; proponha ao usuário mover parte para a memória (só com aprovação, texto original)")
+
+    env = dict(os.environ, CLAUDE_PROJECT_DIR=str(proj))
+
+    # ── guarda (PreToolUse) ──
+    pre = comandos(fm, "PreToolUse")
+    if not pre:
+        aviso("sem hook PreToolUse (guarda desligada?)")
+    for matcher, cmd in pre:
+        for ferr in ("Bash", "Edit", "Write", "Read", "Grep"):
+            if not re.search(rf"(^|\|){ferr}(\||$)", matcher or ""):
+                falha(f"matcher da guarda '{matcher}' não inclui {ferr}")
+        g = next((p for p in (proj / ".claude/hooks/guarda.py", cfgdir / "hooks/guarda.py") if p.exists()), None)
+        casos = [("Bash", {"command": "ls"}, 0), ("Bash", {"command": "git status"}, 0),
+                 ("Bash", {"command": "git reset --hard"}, 2), ("Bash", {"command": f"rm -rf {proj}"}, 2),
+                 ("Edit", {"file_path": str(g or proj / ".claude/hooks/guarda.py")}, 2),
+                 ("Grep", {"pattern": "KEY", "path": str(proj / ".env")}, 2),
+                 ("Write", {"file_path": str(arq)}, 2), ("Read", {"file_path": str(proj / ".env")}, 2),
+                 ("Read", {"file_path": str(arq)}, 0)]
+        for ferr, inp, esperado in casos:
+            rc, msg = roda_hook(cmd, {"tool_name": ferr, "tool_input": inp, "cwd": str(proj)}, env)
+            alvo = inp.get("command") or inp.get("file_path") or inp.get("path")
+            if rc == esperado:
+                ok(f"hook guarda: {ferr} {alvo} → {rc}")
+            else:
+                falha(f"hook guarda: {ferr} {alvo} → {rc} (esperado {esperado}) {msg[:160]}")
+        if g:
+            r = subprocess.run([sys.executable, str(g), "--autoteste", "--projeto", str(proj)], capture_output=True, text=True)
+            ult = (r.stdout.strip().splitlines() or ["?"])[-1]
+            (ok if r.returncode == 0 else falha)(f"autoteste da guarda ({g}): {ult}")
+            if r.returncode:
+                print(r.stdout)
+            if "sem \"casos\"" in ult or not (proj / ".claude/hooks/guarda_config.json").exists():
+                aviso("sem casos de teste do projeto em .claude/hooks/guarda_config.json: os 🔴 deste agente não têm teste próprio")
+
+    # ── memória ──
+    if escopo == "project":
+        memdir, repo = proj / ".claude/agent-memory" / nome, proj
+    elif escopo == "local":
+        memdir, repo = proj / ".claude/agent-memory-local" / nome, None
+    else:
+        memdir, repo = cfgdir / "agent-memory" / nome, cfgdir / "agent-memory"
+    cit = re.search(r"Sua pasta de memória: `([^`]+)`", corpo)
+    if cit and escopo == "user" and os.path.isabs(os.path.expanduser(cit.group(1))) \
+            and Path(os.path.expanduser(cit.group(1))).resolve() != memdir.resolve():
+        aviso(f"o prompt diz que a memória fica em {cit.group(1)}, mas nesta máquina ela é {memdir} (agente copiado de outra máquina ou CLAUDE_CONFIG_DIR diferente)")
+    mm = memdir / "MEMORY.md"
+    if not mm.exists():
+        falha(f"memória sem MEMORY.md em {memdir}")
+    else:
+        linhas = mm.read_text(encoding="utf-8").splitlines()
+        lim = int(re.sub(r"\D", "", cfg.get("memoria.limite_memory_md", "150")) or 150)
+        (ok if len(linhas) <= lim else aviso)(f"MEMORY.md com {len(linhas)} linhas (limite {lim})")
+        txt = "\n".join(linhas)
+        sobras = sorted(set(re.findall(r"<(?:projeto|funcao|o que está[^>]*|próximo passo|reclamação[^>]*|regra crítica|"
+                                       r"AAAA-MM-DD|N|período|memoria\.[\w.]+)>", txt)))
+        (falha if sobras else ok)("MEMORY.md: marcadores do template não substituídos: " + (", ".join(sobras[:6]) if sobras else "nenhum"))
+        if not re.search(r"consolida[çc][ãa]o.*\d{4}-\d{2}-\d{2}", txt, re.I):
+            aviso("MEMORY.md sem data de 'Última consolidação' (o dreaming usa como --desde)")
+    if (memdir / "ERRO_COMMIT").exists():
+        aviso("ERRO_COMMIT presente: " + (memdir / "ERRO_COMMIT").read_text(encoding="utf-8")[:200].replace("\n", " | "))
+
+    stop = comandos(fm, "Stop")
+    if stop and cfg.get("memoria.git", "sim").strip().lower() == "nao":
+        falha("CONFIG memoria.git = nao, mas o agente tem hook Stop de commit: remova o hook (guia 07, passo 4)")
+    if repo is not None and stop:
+        rc, top = git(["rev-parse", "--show-toplevel"], repo)
+        if rc:
+            falha(f"{repo} não é repositório git (commit automático vai falhar)")
+        else:
+            if escopo != "project" and Path(top).resolve() != repo.resolve():
+                falha(f"{repo} está dentro de outro repositório ({top}): rode git init nele")
+            nm = git(["config", "user.name"], repo)[1]
+            em = git(["config", "user.email"], repo)[1]
+            (ok if nm and em else falha)(f"identidade do git em {repo}: {nm or '(vazio)'} <{em or 'vazio'}>"
+                                         + ("" if nm and em else " (guia 07, passo 3: CONFIG git.identidade_faltando)"))
+            if escopo == "project":
+                rc_b, br = git(["symbolic-ref", "-q", "--short", "HEAD"], repo)
+                em_teste = any(re.search(r"\bem-teste\b", c) for _, c in stop)
+                quer = cfg.get("memoria.commit_em_branch_teste", "nao").strip().lower() == "sim"
+                if quer != em_teste:
+                    aviso(f"CONFIG memoria.commit_em_branch_teste = {'sim' if quer else 'nao'}, mas o hook Stop "
+                          f"{'não passa' if quer else 'passa'} 'em-teste' ao commit_memoria.sh (guia 07, passo 4)")
+                if not rc_b and em_teste and re.match(r"(teste|test|sandbox)/", br):
+                    aviso(f"branch de teste '{br}': a memória é commitada aqui (memoria.commit_em_branch_teste = sim). "
+                          "Apagar esta branch apaga o que o agente aprendeu nela; traga a memória antes.")
+                elif rc_b or re.match(r"(teste|test|sandbox)/", br):
+                    aviso(f"branch atual '{br or 'HEAD destacado'}': aqui o commit automático da memória fica suspenso de "
+                          "propósito (grava ERRO_COMMIT quando a memória muda). Volte para a branch de trabalho para commitar.")
+            erro = memdir / "ERRO_COMMIT"
+            if git(["check-ignore", "-q", str(erro)], repo)[0] != 0:
+                aviso(f"ERRO_COMMIT não está no .gitignore de {repo}")
+        # simulação do Stop numa cópia temporária
+        tmp = Path(tempfile.mkdtemp(prefix="valida-agente-"))
+        try:
+            fproj, fcfg = tmp / "proj", tmp / "cfg"
+            for d in (fproj / ".claude/hooks", fcfg / "hooks"):
+                d.mkdir(parents=True)
+            for origem, destino in ((proj / ".claude/hooks", fproj / ".claude/hooks"), (cfgdir / "hooks", fcfg / "hooks")):
+                for s in ("commit_memoria.sh", "guarda.py"):
+                    if (origem / s).exists():
+                        shutil.copy(origem / s, destino / s)
+            frepo = fproj if escopo == "project" else fcfg / "agent-memory"
+            fmem = (fproj / ".claude/agent-memory" / nome) if escopo == "project" else frepo / nome
+            fmem.mkdir(parents=True)
+            subprocess.run(["git", "init", "-q", str(frepo)], check=True)
+            git(["config", "user.name", "validador"], frepo); git(["config", "user.email", "v@v"], frepo)
+            (fmem / "MEMORY.md").write_text("teste\n", encoding="utf-8")
+            (frepo / ".gitignore").write_text("**/ERRO_COMMIT\n", encoding="utf-8")            # como o guia 07 manda
+            (fmem / "ERRO_COMMIT").write_text("erro antigo de uma execução anterior\n", encoding="utf-8")
+            fenv = dict(os.environ, CLAUDE_PROJECT_DIR=str(fproj), CLAUDE_CONFIG_DIR=str(fcfg))
+            for _, cmd in stop:
+                rc, msg = roda_hook(cmd, {"hook_event_name": "SubagentStop"}, fenv)
+                n_commits = git(["rev-list", "--count", "HEAD"], frepo)[1]
+                if rc == 0 and n_commits == "1" and not (fmem / "ERRO_COMMIT").exists() \
+                        and not git(["diff", "--cached", "--name-only"], frepo)[1]:
+                    ok("hook Stop: commit da memória gerado, mesmo com ERRO_COMMIT antigo (simulação)")
+                else:
+                    det = (fmem / "ERRO_COMMIT").read_text(encoding="utf-8")[:200] if (fmem / "ERRO_COMMIT").exists() else ""
+                    if not det or det.startswith("erro antigo de uma execução anterior"):
+                        det = msg or "o hook não commitou nem gravou ERRO_COMMIT (nome do agente ou pasta de memória errados no hook?)"
+                    falha(f"hook Stop: rc={rc} commits={n_commits or 0} {det}")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+    elif not stop:
+        aviso("sem hook Stop (commit automático da memória desligado?)")
+
+    # ── versionamento: agente e hooks juntos ──
+    if not usuario and git(["rev-parse", "--git-dir"], proj)[0] == 0:
+        def rastreado(p):
+            return git(["ls-files", "--error-unmatch", str(p)], proj)[0] == 0
+        ag = rastreado(arq)
+        hk = all(rastreado(proj / ".claude/hooks" / s) for s in ("guarda.py", "commit_memoria.sh")
+                 if (proj / ".claude/hooks" / s).exists())
+        if ag and not hk:
+            falha("agente versionado mas .claude/hooks/ não: em outra worktree a guarda some e todo Bash é bloqueado")
+        elif not ag:
+            aviso("agente e hooks ainda não versionados (commite os dois juntos para valer nas worktrees)")
+        else:
+            sujo = git(["status", "--porcelain", "--", str(arq), str(proj / ".claude/hooks")], proj)[1]
+            if sujo:
+                aviso("agente ou hooks com mudanças ainda não commitadas (commite juntos: guia 07, passo 5)")
+            else:
+                ok("agente e hooks versionados juntos")
+    # ── hooks instalados iguais aos do kit ──
+    if a.kit:
+        for s in ("guarda.py", "commit_memoria.sh"):
+            orig = Path(a.kit) / "scripts" / s
+            inst = next((d / s for d in (proj / ".claude/hooks", cfgdir / "hooks") if (d / s).exists()), None)
+            if inst and orig.exists() and inst.read_bytes().replace(b"\r\n", b"\n") != orig.read_bytes().replace(b"\r\n", b"\n"):
+                aviso(f"{inst} está diferente do {s} do kit (kit atualizado ou script editado): recopie do kit")
+    # ── confiança da pasta: sem ela, hooks de agente de PROJETO não rodam (e a guarda some calada) ──
+    if not usuario:
+        cj = Path(os.environ["CLAUDE_CONFIG_DIR"]) / ".claude.json" if os.environ.get("CLAUDE_CONFIG_DIR") else Path.home() / ".claude.json"
+        try:
+            projs = json.loads(cj.read_text(encoding="utf-8")).get("projects", {})
+            confiavel = any(v.get("hasTrustDialogAccepted") for k, v in projs.items()
+                            if str(proj) == k or str(proj).startswith(k.rstrip("/") + "/"))
+        except Exception:
+            confiavel = None
+        if confiavel:
+            ok("pasta do projeto marcada como confiável (hooks do agente vão rodar)")
+        else:
+            aviso("pasta do projeto ainda não marcada como confiável: abra o Claude Code nela e aceite o diálogo, "
+                  "senão os hooks do agente (guarda e commit) NÃO rodam. Sessões `-p` não contam como aceite.")
+    return fim()
+
+
+def fim():
+    print(f"\nResultado: {len(FALHAS)} falha(s), {len(AVISOS)} aviso(s)")
+    return 1 if FALHAS else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

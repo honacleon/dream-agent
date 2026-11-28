@@ -1,0 +1,1435 @@
+#!/usr/bin/env python3
+"""
+Guarda anti-destruição: hook PreToolUse dos agentes criados pelo kit.
+Bloqueia ações irreversíveis ANTES de rodar, independente do que o modelo "decidiu".
+(CLAUDE.md e prompt são contexto; hook é garantia.)
+
+Matcher no frontmatter do agente: "Bash|Edit|Write|MultiEdit|NotebookEdit|Read|Grep".
+Saída: exit 0 = libera | exit 2 = bloqueia (a mensagem em stderr volta para o agente).
+Qualquer erro interno também bloqueia (exit 2), com a mensagem.
+
+Este arquivo é IGUAL ao do kit em todo projeto (atualizar = copiar de novo). O que é do projeto
+fica em <projeto>/.claude/hooks/guarda_config.json:
+  {"proteger_escrita": [regex...], "proibir_executar": [regex...],
+   "branches_protegidas": [...], "bloquear_extra": [[regex, motivo]...],
+   "casos": [[ferramenta, comando_ou_caminho, 0|2]...]}
+
+É REDE DE SEGURANÇA, não sandbox: pega os erros comuns (também dentro de `bash -c`, `$(...)`,
+heredoc, `ssh host '...'`, `eval`, `xargs`, `( ... )`, `if/for`), não um agente decidido a
+contornar. Por isso o prompt do agente proíbe contornar.
+
+Dois modos:
+  guarda.py               → modo agente (hook no frontmatter do agente): tudo acima.
+  guarda.py --so-projeto  → modo sessão (hook em .claude/settings.json, vale para a sessão principal e todos os
+                            agentes): só as proibições do guarda_config.json (proteger_escrita, proibir_executar,
+                            bloquear_extra) e push forçado. Não protege .claude/ nem limita rm: a sessão principal
+                            precisa editar agentes e hooks, e o usuário está presente.
+Quando o usuário quer mesmo fazer algo bloqueado: ele roda `! <comando>` (hooks não valem para o que ele digita).
+
+Autoteste:  python3 guarda.py --autoteste [--projeto <pasta do projeto>]
+"""
+import glob, json, os, re, shlex, subprocess, sys, tempfile
+
+# ═══════════════ PADRÕES DO KIT (o projeto acrescenta no guarda_config.json) ═══════════════
+# Arquivos que o agente NÃO pode escrever/apagar (regex sobre o caminho absoluto). Ler continua livre.
+# A guarda, os agentes, as settings e a pasta .claude em si já vêm protegidos: o agente não se desarma.
+PROTEGER_ESCRITA = [
+    r"(^|/)\.claude$",
+    r"(^|/)\.claude/(agents|hooks)(/|$)",
+    r"(^|/)\.claude/settings(\.local)?\.json$",
+    r"(^|/)PRINCIPIOS\.md$",
+]
+N_PROT_KIT = len(PROTEGER_ESCRITA)        # o que vier depois disto na lista é do projeto, não do kit
+PROIBIR_EXECUTAR = []                    # regex sobre o nome do script/módulo; ler/grep continua livre
+BRANCHES_PROTEGIDAS = ["main", "master", "production", "prod"]
+TEMP_ABSOLUTAS = ["/tmp", "/var/tmp"] + ([os.environ["TMPDIR"]] if os.environ.get("TMPDIR") else [])
+NOMES_DESCARTAVEIS = {"node_modules", "dist", "build", "__pycache__", ".pytest_cache", ".mypy_cache",
+                      ".ruff_cache", "tmp", ".tmp", "sandbox", ".venv", "venv", "target", "coverage",
+                      "htmlcov", ".tox", ".nox", ".next", ".nuxt", ".cache", ".parcel-cache", ".turbo",
+                      ".ipynb_checkpoints"}
+SO_O_CONTEUDO = {"sandbox"}              # `rm -rf sandbox/x` pode; `rm -rf sandbox` (a pasta toda) não
+LIXO_GLOB = ["*.pyc", "*.pyo", "*.egg-info", ".DS_Store", "*~", "*.orig", "*.rej"]   # find -delete só destes
+BLOQUEAR_EXTRA = []                      # [(regex sobre o comando Bash inteiro, motivo)]
+# ════════════════════════════════════════════════════════════════════════════════════════════
+
+SEGREDO_RX = re.compile(r"(^|/)(\.env(\.(?!(example|sample|template|dist|md|txt)$)[\w.-]+)?|"
+                        r"(?!(cert|ca|chain|fullchain|pub|public)[\w.-]*\.pem$)[\w.-]+\.pem|"
+                        r"id_(rsa|ed25519|ecdsa)|\.?credentials\.json|[\w-]+\.env|\.netrc|\.pgpass|\.aws/credentials|"
+                        r"secrets?\.(ya?ml|json|toml))$")
+
+# Regras por comando: (regex do nome do comando, regex sobre o segmento, motivo).
+# Só valem quando o comando É a ferramenta: `grep 'terraform apply' docs/` não bloqueia.
+REGRAS = [
+    (r"psql|mysql|mariadb|sqlite3|duckdb|sqlcmd|clickhouse(-client)?|bq|snowsql|cqlsh|mongosh?",
+     r"(?i)\b(DROP\s+(TABLE|DATABASE|SCHEMA|INDEX|VIEW|COLLECTION)\s+(?!(IF\s+EXISTS\s+)?(tmp|temp)_)|TRUNCATE\b|"
+     r"DELETE\s+FROM\s+[\w.\"`]+(?![^;'\"]*\bWHERE\b)|\.drop\(|dropDatabase)", "SQL destrutivo"),
+    (r"terraform", r"\s(destroy|apply)\b", "infraestrutura (terraform)"),
+    (r"kubectl", r"\sdelete\b", "infraestrutura (kubectl delete)"),
+    (r"helm", r"\s(uninstall|delete)\b", "infraestrutura (helm)"),
+    (r"aws|gcloud|az", r"\s(delete|terminate|destroy|rm|rb|remove)\b", "apaga recurso de nuvem"),
+    (r"gsutil", r"\srm\b", "apaga recurso de nuvem"),
+    (r"npm|pnpm|yarn|cargo", r"(?<!\srun)\spublish(\s|$)(?!.*--dry-run)", "publicação de pacote"),
+    (r"twine", r"\supload\b", "publicação de pacote"),
+    (r"gh", r"\s(release\s+create|repo\s+delete)\b", "publicação/remoção no GitHub"),
+    (r"docker|podman|docker-compose", r"\s(system\s+prune|volume\s+(rm|prune))\b|\sdown\b.*\s(-v|--volumes)\b", "apaga volumes/containers"),
+    (r"mkfs(\.\w+)?", r"", "formatação de disco"),
+    (r"dd", r"\bof=/dev/", "escrita direta em disco"),
+    (r"chmod|chown", r"\s-R\s+\S+\s+/(\s|$)", "permissão em massa na raiz"),
+]
+SHELLS = re.compile(r"^(bash|sh|zsh|dash|ksh|source|\.)$")
+PIPE_SHELL = re.compile(r"\|\s*(sudo\s+)?((bash|sh|zsh|dash|ksh)\b(?!\s+-c)|(python[\d.]*|node)\s*(-\s*)?($|[;&|)])|ssh\s)")
+INTERPRETES = re.compile(r"^(python[\d.]*|py|pypy3?|node|deno|bun|Rscript|perl|ruby|php|ipython|papermill|jupyter)$")
+CONTROLE = {"(", "{", "!", "if", "then", "do", "else", "elif", "while", "until", "fi", "done", "esac", "}", ")"}
+EMBRULHOS = {"sudo", "env", "nohup", "setsid", "time", "nice", "ionice", "command", "exec", "stdbuf", "timeout", "builtin",
+             "taskset", "chrt", "xvfb-run", "unbuffer", "caffeinate", "doas", "busybox", "npx", "bunx", "pnpx"}
+# comandos que rodam o que recebem: todo argumento conta como "executado" para o proibir_executar
+RODADORES = {"py-spy", "strace", "ltrace", "perf", "valgrind", "gdb", "kernprof", "scalene", "hyperfine",
+             "docker", "podman", "kubectl", "gcloud"}
+PYTEST_OPC_COM_VALOR = {"--ignore", "--ignore-glob", "--deselect", "-k", "-m", "-c", "-p", "-o", "--cov", "--cov-report",
+                        "--rootdir", "--junitxml", "-n", "--maxfail", "--tb", "-W", "--durations", "--basetemp"}
+MODULOS_RODADORES = {"pdb", "ipdb", "cProfile", "profile", "trace", "coverage", "runpy", "timeit", "pytest", "unittest",
+                     "kernprof", "scalene", "memory_profiler", "debugpy"}
+MULTIPLEXADORES = {"tmux", "screen", "watch", "parallel"}     # rodam o comando que recebem como argumento
+UV_OPC_COM_VALOR = {"--with", "--python", "-p", "--project", "--directory", "--env-file", "--extra", "--group",
+                    "--with-requirements", "--with-editable", "--from", "--index"}
+OPC_COM_VALOR = {"sudo": {"-u", "-g", "-h", "-p", "-C", "-U", "-r", "-t", "-D"}, "nice": {"-n"},
+                 "ionice": {"-c", "-n", "-p"}, "env": {"-u", "-C", "-S"}, "time": {"-f", "-o"},
+                 "timeout": {"-s", "-k", "--signal", "--kill-after"}, "taskset": {"-c", "--cpu-list", "-p"},
+                 "doas": {"-u"}, "chrt": {"-p"}}
+ESCREVE_INLINE = re.compile(
+    r"open\([^)]*['\"][wax]\+?b?['\"]|\.(write|write_text|write_bytes|to_csv|to_json|to_parquet|to_excel|"
+    r"to_pickle|to_feather|to_hdf|to_stata|savefig|unlink|rmdir|truncate)\(|\burlretrieve\(|appendFileSync|\b(json|pickle|yaml|joblib|dill)\.dump\(|"
+    r"\b(np|numpy|torch|joblib)\.save\w*\(|\bos\.(remove|unlink|rename|replace)\(|"
+    r"\bshutil\.(rmtree|move|copy\w*)\(|writeFileSync|unlinkSync|rmSync|rmdirSync|fs\.write")
+LE_INLINE = re.compile(r"read_\w+\(|\.read(lines|line|_text|_bytes)?\(|\bload\w*\(|readFileSync")
+ABRE_INLINE = re.compile(r"\bopen\(|read_text|read_bytes|read_csv|read_table|readFileSync|\.read\(|dotenv_values")
+RODA_INLINE = re.compile(r"\bexec\(|run_path|run_module|execfile|subprocess\.|os\.system\(|Popen\(|execSync\(|spawnSync\(|require\(")
+SHELL_INLINE = re.compile(r"os\.system\(|subprocess\.|Popen\(|execSync\(|spawnSync\(")
+APAGA_ARVORE = re.compile(r"rmtree\(|rmSync\(|rmdirSync\(")
+GIT_OPC_COM_VALOR = {"-C", "-c", "--git-dir", "--work-tree", "--namespace"}
+NAO_SAO_ARQUIVO = {"-m", "--message", "-k", "--env-file", "-F", "--grep", "-e", "--regexp"}
+NAO_ARQ_POR_CMD = {"ssh": {"-i"}, "scp": {"-i"}, "sftp": {"-i"}, "curl": {"--cacert", "--cert", "--key", "-E"},
+                   "wget": {"--ca-certificate"}}
+SEM_CONTEUDO = {"ls", "test", "[", "[[", "stat", "source", ".", "echo", "printf", "find", "chmod", "chown", "touch",
+                "wc", "du", "file", "mkdir", "basename", "dirname", "realpath", "export", "declare", "local", "readonly",
+                "ssh-keygen", "ssh-add", "uvicorn", "gunicorn", "hypercorn", "kubectl"}   # não mostram o conteúdo
+BUSCADORES = {"grep", "egrep", "fgrep", "rg", "ag", "ack"}                           # 1º argumento é o padrão
+GIT_EXPOE = {"add", "show", "diff", "blame", "grep", "cat-file", "commit", "mv"}
+EXEMPLO_RX = re.compile(r"\.(example|sample|template|dist)$")
+
+# configuração efetiva da chamada atual (kit + sistema + guarda_config.json do projeto)
+PROJETO, PROT, PROT_ABS, PROIB, BRANCHES, EXTRA, CASOS_JSON = None, [], [], [], [], [], []
+VARS_TMP, CRIADOS = set(), set()         # variáveis que apontam para temporário / pastas criadas no próprio comando
+VARS_VAL = {}                            # F=dados/x.csv  e  for f in dados/*.csv  →  o que "$F" / "$f" vale
+CD_INCERTO = [False]                     # houve um `cd` que a guarda não soube seguir neste comando
+SO_PROJETO = [False]                     # modo sessão: só as proibições do projeto (ver docstring)
+MOTIVO_PROJETO = re.compile(r"protegido\b|proibido|forçado")
+
+
+class Bloqueio(Exception):
+    pass
+
+
+def bloqueia(motivo, alvo, humano_executa=False):
+    if SO_PROJETO[0]:
+        if not MOTIVO_PROJETO.search(motivo) and motivo not in {m for _, m in EXTRA}:
+            return                                 # modo sessão: regra geral do kit não bloqueia, a análise continua
+        humano_executa = True
+    extra = ("\nSe o usuário autorizar, peça que ELE execute (no Claude Code: digitar `! <comando>`); "
+             "a guarda continua bloqueando para você." if humano_executa else "")
+    raise Bloqueio(f"BLOQUEADO pela guarda ({motivo}): {str(alvo)[:200]}\n"
+                   f"Não tente contornar. Explique ao usuário o que queria fazer e por quê.{extra}")
+
+
+def protecoes_sistema():
+    """Pasta de configuração do Claude Code (CLAUDE_CONFIG_DIR ou ~/.claude): agentes, hooks, settings."""
+    bases = {os.environ.get("CLAUDE_CONFIG_DIR"), os.path.expanduser("~/.claude")}
+    out = [rf"^{re.escape(os.path.expanduser('~'))}/\.claude\.json$"]
+    for b in filter(None, bases):
+        for v in {os.path.normpath(os.path.abspath(os.path.expanduser(b))), os.path.realpath(os.path.expanduser(b))}:
+            e = re.escape(v)
+            out += [rf"^{e}$", rf"^{e}/(agents|hooks)(/|$)", rf"^{e}/settings(\.local)?\.json$", rf"^{e}/\.claude\.json$"]
+    return out
+
+
+def configura(cwd):
+    global PROJETO, PROT, PROT_ABS, PROIB, BRANCHES, EXTRA, CASOS_JSON
+    VARS_TMP.clear(); CRIADOS.clear(); VARS_VAL.clear(); CD_INCERTO[0] = False
+    raiz = os.environ.get("CLAUDE_PROJECT_DIR") or cwd or os.getcwd()
+    PROJETO = os.path.normpath(os.path.abspath(raiz))
+    cfg = {}
+    arq = os.path.join(PROJETO, ".claude", "hooks", "guarda_config.json")
+    if os.path.isfile(arq):
+        with open(arq, encoding="utf-8") as fh:
+            cfg = json.load(fh)
+    PROT = PROTEGER_ESCRITA + list(cfg.get("proteger_escrita", []))   # relativos: valem no projeto e fora de /tmp
+    PROT_ABS = protecoes_sistema()                                    # absolutos: valem sempre
+    if SO_PROJETO[0]:
+        PROT, PROT_ABS = list(cfg.get("proteger_escrita", [])) + PROTEGER_ESCRITA[N_PROT_KIT:], []
+    PROIB = PROIBIR_EXECUTAR + list(cfg.get("proibir_executar", []))
+    BRANCHES = list(cfg.get("branches_protegidas", BRANCHES_PROTEGIDAS))
+    EXTRA = BLOQUEAR_EXTRA + [tuple(x) for x in cfg.get("bloquear_extra", [])]
+    CASOS_JSON = [tuple(x) for x in cfg.get("casos", [])]
+
+
+def casa(lista, caminho):
+    c = str(caminho).replace("\\", "/")
+    return any(re.search(p, c) for p in lista)
+
+
+def norm_caminho(p, cwd):
+    p = os.path.expanduser(str(p))
+    if not os.path.isabs(p):
+        p = os.path.join(cwd or PROJETO or os.getcwd(), p)
+    return os.path.normpath(p)
+
+
+def gl(p):
+    try:
+        return glob.glob(p)
+    except (ValueError, OSError, UnicodeError):    # byte nulo, surrogate solto...
+        return []
+
+
+def valores(x):
+    """"$F" → o que a variável vale, se a guarda viu a atribuição neste comando; senão o próprio texto."""
+    m = re.fullmatch(r"\$\{?(\w+)\}?", str(x))
+    return VARS_VAL.get(m.group(1), [x]) if m else [x]
+
+
+def contem_protegido(pasta, cwd):
+    p = norm_caminho(pasta, cwd)
+    if not os.path.isdir(p):
+        return False
+    for k, (raiz, dirs, arqs) in enumerate(os.walk(p)):
+        if k > 300:
+            break
+        dirs[:] = [d for d in dirs if d not in (".git", "node_modules")]
+        if any(protegido(os.path.join(raiz, f), cwd) for f in arqs[:300]):
+            return True
+    return False
+
+
+def resolve(seg, cwd):
+    """Troca as variáveis cujo valor a guarda conhece: $CLAUDE_PROJECT_DIR, $PWD, $(pwd), $HOME, ${TMPDIR:-/tmp}."""
+    proj = PROJETO or ""
+    for rx, v in ((r"\$\{CLAUDE_PROJECT_DIR\}|\$CLAUDE_PROJECT_DIR\b", proj),
+                  (r"\$\(\s*git\s+rev-parse\s+--show-toplevel\s*\)", proj),
+                  (r"\$\{PWD\}|\$PWD\b|\$\(\s*pwd\s*\)", cwd or proj),
+                  (r"\$\{HOME\}|\$HOME\b", os.path.expanduser("~")), (r"\$\{TMPDIR:-/tmp\}", "/tmp")):
+        if v:
+            seg = re.sub(rx, lambda m, v=v: v, seg)
+    return seg
+
+
+def expande(caminho, cwd):
+    """Caminho normalizado + o que um curinga expande no disco."""
+    p = norm_caminho(caminho, cwd)
+    return [p] + (gl(p) if re.search(r"[*?\[]", p) else [])
+
+
+def em_tmp_fora_do_projeto(p):
+    proj = PROJETO or ""
+    if p == proj or p.startswith(proj + os.sep):
+        return False
+    return any(p.startswith(os.path.normpath(t) + os.sep) for t in TEMP_ABSOLUTAS)
+
+
+def protegido(caminho, cwd):
+    """`cp -r .claude /tmp/bk` não é escrita em arquivo protegido: os padrões relativos não valem em /tmp fora do projeto."""
+    return any(casa(PROT_ABS, c) or (casa(PROT, c) and not em_tmp_fora_do_projeto(c)) for c in expande(caminho, cwd))
+
+
+def eh_segredo(caminho):
+    c = str(caminho).replace("\\", "/").strip("'\"")
+    return any(SEGREDO_RX.search(x) for x in {c, c.rstrip("*?"), c.split(":")[-1]} if x)   # `.env*`, `HEAD:.env`
+
+
+def mascara(cmd, duplas=False):
+    """Mesmo tamanho; conteúdo de aspas simples e caracteres escapados viram espaço (ali nada é executado).
+    duplas=True apaga também o conteúdo das aspas duplas."""
+    out, aspas, i = list(cmd), None, 0
+    while i < len(cmd):
+        ch = cmd[i]
+        if aspas == "'":
+            if ch == "'":
+                aspas = None
+            else:
+                out[i] = " "
+        elif ch == "\\" and i + 1 < len(cmd):
+            out[i] = out[i + 1] = " "; i += 1
+        elif aspas == '"':
+            if ch == '"':
+                aspas = None
+            elif duplas:
+                out[i] = " "
+        elif ch in "'\"":
+            aspas = ch
+        i += 1
+    return "".join(out)
+
+
+def dentro_de_aspas(l, pos):
+    """A posição está dentro de aspas? `"$(` abre um contexto novo: o << de "$(cat <<'EOF'" é heredoc de verdade."""
+    pilha, aspas, i = [], None, 0
+    while i < pos:
+        ch = l[i]
+        if aspas == "'":
+            if ch == "'":
+                aspas = None
+        elif ch == "\\":
+            i += 1
+        elif ch == "$" and l[i + 1:i + 2] == "(":
+            pilha.append(aspas); aspas = None; i += 1
+        elif ch == ")" and aspas is None and pilha:
+            aspas = pilha.pop()
+        elif ch == '"':
+            aspas = None if aspas == '"' else '"'
+        elif ch == "'" and aspas is None:
+            aspas = "'"
+        i += 1
+    return aspas is not None
+
+
+def tira_comentarios(cmd):
+    out, aspas, i, n = [], None, 0, len(cmd)
+    while i < n:
+        ch = cmd[i]
+        if aspas:
+            out.append(ch)
+            if ch == "\\" and aspas == '"' and i + 1 < n:
+                out.append(cmd[i + 1]); i += 1
+            elif ch == aspas:
+                aspas = None
+        elif ch in "'\"":
+            aspas = ch; out.append(ch)
+        elif ch == "\\" and i + 1 < n:
+            out.append(ch); out.append(cmd[i + 1]); i += 1
+        elif ch == "#" and (i == 0 or cmd[i - 1] in " \t\n;|&("):
+            while i < n and cmd[i] != "\n":
+                i += 1
+            continue
+        else:
+            out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def substituicoes(cmd):
+    """Conteúdo de cada $(...), <(...), >(...) (parênteses balanceados) e `...` que o shell executaria."""
+    masc, out, i = mascara(cmd), [], 0
+    while i < len(masc) - 1:
+        if masc[i] in "$<>" and masc[i + 1] == "(" and masc[i + 1:i + 3] != "((":
+            n, j = 1, i + 2
+            while j < len(masc) and n:
+                n += (masc[j] == "(") - (masc[j] == ")"); j += 1
+            out.append(cmd[i + 2:j - 1] if not n else cmd[i + 2:])
+            i = j                                  # o que está dentro é analisado na recursão
+        else:
+            i += 1
+    return out + [cmd[m.start(1):m.end(1)] for m in re.finditer(r"`([^`]*)`", masc)]
+
+
+def tira_redirecoes(seg):
+    """(segmento sem `> x`, `2>&1`, `< y`, `<<TAG`; arquivos escritos; arquivos lidos), respeitando aspas."""
+    out, escritas, leituras, aspas, i, n = [], [], [], None, 0, len(seg)
+    while i < n:
+        ch = seg[i]
+        if aspas:
+            out.append(ch)
+            if ch == "\\" and aspas == '"' and i + 1 < n:
+                out.append(seg[i + 1]); i += 1
+            elif ch == aspas:
+                aspas = None
+        elif ch in "'\"":
+            aspas = ch; out.append(ch)
+        elif ch == "\\" and i + 1 < n:
+            out.append(ch); out.append(seg[i + 1]); i += 1
+        elif ch in "<>" and seg[i + 1:i + 2] == "(":           # <(...) e >(...)
+            out.append(ch)
+        elif ch in "<>":
+            j = len(out)
+            while j and out[j - 1].isdigit():
+                j -= 1
+            if j < len(out) and (j == 0 or out[j - 1] in " \t"):
+                del out[j:]                                    # o 2 de `2>`
+            elif out and out[-1] == "&":
+                out.pop()                                      # o & de `&>`
+            op = ch; i += 1
+            while i < n and seg[i] in "<>|&":
+                op += seg[i]; i += 1
+            while i < n and seg[i] in " \t":
+                i += 1
+            ini, q = i, None
+            while i < n and (q or seg[i] not in " \t<>"):
+                if q:
+                    q = None if seg[i] == q else q
+                elif seg[i] in "'\"":
+                    q = seg[i]
+                i += 1
+            alvo = seg[ini:i].strip("'\"")
+            out.append(" ")
+            if op.startswith("<<") or (op.endswith("&") and re.fullmatch(r"\d+|-", alvo)) or not alvo:
+                pass                                           # heredoc / here-string / 2>&1
+            elif op[0] == ">":
+                escritas.append(alvo)
+            else:
+                leituras.append(alvo)
+            continue
+        else:
+            out.append(ch)
+        i += 1
+    return "".join(out), escritas, leituras
+
+
+def segmentos(cmd):
+    """Divide em comandos simples (; && || | & nova linha), respeitando aspas."""
+    partes, atual, aspas, i = [], [], None, 0
+    while i < len(cmd):
+        ch = cmd[i]
+        if aspas:
+            atual.append(ch)
+            if ch == aspas:
+                aspas = None
+            elif ch == "\\" and aspas == '"' and i + 1 < len(cmd):
+                atual.append(cmd[i + 1]); i += 1
+        elif ch in "'\"":
+            aspas = ch; atual.append(ch)
+        elif ch == "\\" and i + 1 < len(cmd):
+            atual.append(ch); atual.append(cmd[i + 1]); i += 1
+        elif ch == "#" and (i == 0 or cmd[i - 1] in " \t\n;|&("):     # comentário: até o fim da linha
+            while i < len(cmd) and cmd[i] != "\n":
+                i += 1
+            continue
+        elif (ch == "&" and ((i and cmd[i - 1] in "<>") or cmd[i + 1:i + 2] == ">")) or (ch == "|" and i and cmd[i - 1] == ">"):
+            atual.append(ch)                                          # 2>&1, &>, >|: não separam comandos
+        elif ch in ";|&\n":
+            partes.append("".join(atual)); atual = []
+        else:
+            atual.append(ch)
+        i += 1
+    partes.append("".join(atual))
+    return [p.strip() for p in partes if p.strip()]
+
+
+def tokens(seg):
+    try:
+        t = shlex.split(seg, comments=False, posix=True)
+    except ValueError:
+        t = seg.split()
+    out = []
+    for x in t:   # ( cd ...  /  --hard)  /  {  → tira parênteses/chaves de agrupamento
+        if x == "{}":                              # o {} do find -exec
+            out.append(x); continue
+        if x.startswith("(") and not x.startswith("()") and len(x) > 1 and x.count("(") > x.count(")"):
+            x = x[1:]
+        while len(x) > 1 and x[-1] in ")}" and x.count("(") < x.count(")") + (x[-1] == "}"):
+            x = x[:-1]
+        out.append(x)
+    return out
+
+
+def tira_embrulhos(t):
+    """Remove palavras de controle (if/then/do/!/( {), sudo/env/nohup/nice -n 10/timeout 60/VAR=1/uv run... do início."""
+    i = 0
+    while i < len(t):
+        x = t[i]
+        if x == "function" or (i + 1 < len(t) and t[i + 1] == "()"):     # function f { ... } / f () { ... }
+            i += 2
+        elif x in CONTROLE or re.match(r"^\w+=", x) or re.match(r"^\w+\(\)$", x) or x == "()":
+            i += 1
+        elif x == "case" and "in" in t[i:]:                    # case X in padrão) comando
+            i = t.index("in", i) + 2
+        elif os.path.basename(x) in EMBRULHOS:
+            w = os.path.basename(x); i += 1; com_lista = False
+            if w == "command" and t[i:i + 1] and t[i] in ("-v", "-V"):
+                return []                                      # command -v rm: só pergunta se existe
+            while i < len(t) and t[i].startswith("-"):
+                com_lista = com_lista or t[i] in ("-c", "--cpu-list")
+                i += 2 if t[i] in OPC_COM_VALOR.get(w, ()) else 1
+            if w == "timeout" and i < len(t) and re.match(r"^\d+(\.\d+)?[smhd]?$", t[i]):
+                i += 1
+            if w == "taskset" and not com_lista and i < len(t) and re.match(r"^(0x)?[0-9a-fA-F]+$", t[i]):
+                i += 1
+        elif x in ("uv", "poetry", "pipenv", "pdm", "rye", "hatch", "pixi") and i + 1 < len(t) and t[i + 1] == "run":
+            i += 2
+            while i < len(t) and t[i].startswith("-"):
+                i += 2 if t[i] in UV_OPC_COM_VALOR else 1
+        elif x in ("conda", "mamba", "micromamba") and i + 1 < len(t) and t[i + 1] == "run":
+            i += 2
+            while i < len(t) and t[i].startswith("-"):
+                i += 2 if t[i] in ("-n", "-p", "--name", "--prefix") else 1
+        else:
+            break
+    return t[i:]
+
+
+def branch_atual(cwd):
+    try:
+        r = subprocess.run(["git", "-C", cwd or ".", "rev-parse", "--abbrev-ref", "HEAD"],
+                           capture_output=True, text=True, timeout=5)
+        return r.stdout.strip() if r.returncode == 0 else None
+    except Exception:
+        return None
+
+
+def git_subcomando(t, cwd):
+    i, alvo = 1, cwd
+    while i < len(t) and t[i].startswith("-"):
+        if t[i] in GIT_OPC_COM_VALOR:
+            if t[i] == "-C" and i + 1 < len(t):
+                alvo = norm_caminho(t[i + 1], cwd)
+            i += 2
+        else:
+            i += 1
+    return (t[i] if i < len(t) else None), t[i + 1:], alvo
+
+
+def eh_branch(nome, cwd):
+    try:
+        return subprocess.run(["git", "-C", cwd or ".", "rev-parse", "--verify", "--quiet", f"refs/heads/{nome}"],
+                              capture_output=True, timeout=5).returncode == 0
+    except Exception:
+        return False
+
+
+def curtas(opts):
+    return {ch for o in opts if o.startswith("-") and not o.startswith("--") for ch in o[1:]}
+
+
+def checa_git(sub, args, alvo_cwd, cmd):
+    opts = [a for a in args if a.startswith("-")]
+    pos = [a for a in args if not a.startswith("-")]
+    c = curtas(opts)
+    if sub == "reset" and "--hard" in opts:
+        bloqueia("git reset --hard (perde trabalho não commitado)", cmd)
+    if sub == "clean" and ("f" in c or "--force" in opts) and "n" not in c and "--dry-run" not in opts:
+        bloqueia("git clean (apaga arquivos não rastreados)", cmd)
+    if sub == "branch" and ("D" in c or (("d" in c or "--delete" in opts) and ("f" in c or "--force" in opts))):
+        bloqueia("apaga branch sem merge", cmd)
+    if sub == "checkout":
+        if "--ours" in opts or "--theirs" in opts:               # resolver conflito de merge
+            return
+        if "--" in args or "." in args or "f" in c or "--force" in opts:
+            bloqueia("git checkout que descarta alterações", cmd)
+        if len(pos) == 1 and eh_branch(pos[0], alvo_cwd):          # branch com nome igual a uma pasta (docs, build)
+            return
+        if "b" not in c and "B" not in c and any(os.path.exists(norm_caminho(a, alvo_cwd)) for a in pos):
+            bloqueia("git checkout <arquivo> (descarta as alterações do arquivo)", cmd)
+    if sub == "switch" and ("--discard-changes" in opts or "f" in c or "--force" in opts):
+        bloqueia("git switch que descarta alterações", cmd)
+    if sub == "restore" and not (("--staged" in opts or "S" in c) and not ("--worktree" in opts or "W" in c)):
+        bloqueia("git restore (descarta alterações)", cmd)
+    if sub == "stash" and pos[:1] and pos[0] in ("drop", "clear"):
+        bloqueia("git stash drop/clear (perde trabalho guardado)", cmd)
+    if sub == "rm" and ("f" in c or "--force" in opts) and "--cached" not in opts:
+        bloqueia("git rm -f (apaga arquivo com alterações)", cmd)
+    if sub in ("rm", "mv"):
+        for a in pos:
+            if protegido(a, alvo_cwd) or (eh_segredo(a) and "--cached" not in opts) \
+                    or ("--cached" not in opts and contem_protegido(a, alvo_cwd)):
+                bloqueia(f"git {sub} em arquivo protegido", cmd)
+    if sub == "submodule" and pos[:1] == ["foreach"]:
+        analisa_bash(" ".join(pos[1:]), alvo_cwd, 3)
+    if sub == "checkout-index" and ("f" in c or "--force" in opts):
+        bloqueia("git checkout-index -f (descarta alterações)", cmd)
+    if sub == "subtree" and pos[:1] == ["push"]:
+        resto, pula = [], False
+        for a in args[args.index("push") + 1:]:
+            if pula:
+                pula = False
+            elif a in ("--prefix", "-P"):
+                pula = True
+            elif not a.startswith("--prefix="):
+                resto.append(a)
+        checa_push(resto, alvo_cwd, cmd)
+    if sub == "worktree" and pos[:1] == ["remove"] and ("f" in c or "--force" in opts):
+        bloqueia("git worktree remove --force (perde alterações da worktree)", cmd)
+    if sub in ("filter-branch", "filter-repo") or (sub == "update-ref" and "d" in c) \
+            or (sub == "reflog" and pos[:1] and pos[0] in ("expire", "delete")):
+        bloqueia("reescreve/apaga histórico do git", cmd)
+    if sub == "push":
+        checa_push(args, alvo_cwd, cmd)
+
+
+def checa_push(args, alvo_cwd, cmd):
+    limpo, pula = [], False
+    for a in args:                                  # -o ci.skip / --push-option X: o valor não é remote nem branch
+        if pula:
+            pula = False
+        elif a in ("-o", "--push-option", "--repo", "--receive-pack", "--exec"):
+            pula = True
+        else:
+            limpo.append(a)
+    args = limpo
+    if "--dry-run" in args or any(re.fullmatch(r"-[a-zA-Z]*n[a-zA-Z]*", a) for a in args):
+        return                                      # não envia nada
+    opts = [a for a in args if a.startswith("-")]
+    pos = [a for a in args if not a.startswith("-")]
+    c = curtas(opts)
+    if "f" in c or any(o in ("--force", "--force-with-lease", "--force-if-includes", "--mirror", "--prune")
+                       or o.startswith("--force-with-lease=") for o in opts):
+        bloqueia("git push forçado/espelho", cmd)
+    if "d" in c or "--delete" in opts:
+        bloqueia("git push --delete (apaga branch remota)", cmd)
+    if "--all" in opts:
+        bloqueia("git push --all (inclui branches protegidas)", cmd, humano_executa=True)
+    refspecs = pos[1:]
+    if not refspecs:
+        br = branch_atual(alvo_cwd)
+        if br is None or br in BRANCHES or br == "HEAD":
+            bloqueia(f"git push sem branch explícita estando em '{br or '?'}'", cmd, humano_executa=True)
+        return
+    for r in refspecs:
+        if r.startswith("+"):
+            bloqueia("git push forçado (refspec com +)", cmd)
+        if r.startswith(":"):
+            bloqueia("git push :branch (apaga branch remota)", cmd)
+        dst = r.split(":", 1)[1] if ":" in r else r
+        dst = re.sub(r"^refs/heads/", "", dst)
+        if dst in ("HEAD", "@") or re.search(r"[$`]", dst):       # HEAD, @, $(git branch --show-current)...
+            dst = branch_atual(alvo_cwd) or "?"
+        if dst in BRANCHES or dst == "?":
+            bloqueia(f"push direto para branch protegida '{dst}'", cmd, humano_executa=True)
+
+
+def checa_rm(args, cwd, cmd):
+    flags, caminhos, fim_flags = [], [], False
+    for a in args:
+        if not fim_flags and a == "--":
+            fim_flags = True
+        elif not fim_flags and a.startswith("-") and a != "-":
+            flags.append(a)
+        else:
+            caminhos.append(a)
+    for c in caminhos:
+        if protegido(c, cwd) or eh_segredo(c):
+            bloqueia("apagar arquivo protegido", cmd)
+    recursivo = any(re.match(r"^-[a-zA-Z]*[rR]", f) for f in flags) or "--recursive" in flags
+    if "--help" in flags or "--version" in flags:
+        return
+    caminhos = [re.sub(r"\$\{?(\w+)\}?", lambda m: VARS_VAL[m.group(1)][0] if len(VARS_VAL.get(m.group(1), [])) == 1
+                       and m.group(1) not in VARS_TMP else m.group(0), c) for c in caminhos]      # d=build; rm -rf "$d"
+    if not caminhos:
+        bloqueia("rm com caminhos vindos de outro comando (xargs/pipe); para limpar cache use "
+                 "`find . -name __pycache__ -exec rm -rf {} +`", cmd)
+    proj = PROJETO or os.path.normpath(cwd or os.getcwd())
+    if not recursivo:                              # rm / rm -f de arquivo: igual a apagar arquivo comum...
+        for c in caminhos:                         # ...mas curinga que leva muitos arquivos do projeto de uma vez, não
+            p = norm_caminho(c, cwd)
+            if re.search(r"[*?\[]", p):
+                fora = [a for a in gl(p) if os.path.isfile(a) and not em_tmp_fora_do_projeto(a)
+                        and not descartavel(a, proj, cwd)]
+                if len(fora) > 10:
+                    bloqueia(f"rm com curinga apagando {len(fora)} arquivos de uma vez", cmd)
+        return
+    cache_usuario = os.path.expanduser("~/.cache") + os.sep
+    arquivos = 0
+    for c in caminhos:
+        m = re.match(r"^\$\{?(\w+)\}?(/[^$`]*)?$", c)
+        if m and (m.group(1) in VARS_TMP or (m.group(1) == "TMPDIR" and m.group(2) and ".." not in m.group(2))):
+            continue                               # d=$(mktemp -d) ... rm -rf "$d"
+        if re.search(r"[$`]", c) or c == "~":
+            bloqueia("rm -r com variável ou ~ (caminho desconhecido)", cmd)
+        p = norm_caminho(c, cwd)
+        alvos = gl(p) if re.search(r"[*?\[]", p) else []
+        for alvo in (alvos or [p]):
+            alvo = os.path.normpath(alvo.rstrip("/") or alvo)
+            no_projeto = alvo == proj or alvo.startswith(proj + os.sep)
+            if not no_projeto and any(alvo.startswith(os.path.normpath(t) + os.sep) for t in TEMP_ABSOLUTAS):
+                continue                           # /tmp/... fora do projeto (nunca o /tmp em si)
+            if alvo in CRIADOS or descartavel(alvo, proj, cwd) or alvo.startswith(cache_usuario):
+                continue                           # criada neste comando / node_modules, dist, .venv... (nome exato)
+            if os.path.isfile(alvo) and not os.path.islink(alvo):
+                arquivos += 1                      # rm -rf num arquivo comum = rm -f (ex.: package-lock.json)
+                if arquivos > 10:
+                    bloqueia("rm apagando mais de 10 arquivos do projeto de uma vez", cmd)
+                continue
+            if not alvos and re.search(r"[*?\[]", p) and (os.path.isdir(os.path.dirname(p)) or (not CD_INCERTO[0] and os.path.isdir(proj))):
+                continue                           # curinga que não casa com nada: não apaga nada
+            if not CD_INCERTO[0] and os.path.isdir(proj) and not os.path.lexists(alvo) and not re.search(r"[*?\[]", alvo):
+                continue                           # não existe agora: ou não apaga nada, ou apaga o que este comando criou
+            bloqueia("rm -r fora de pasta temporária/descartável", cmd)
+
+
+def descartavel(alvo, proj, cwd):
+    no_projeto = alvo == proj or alvo.startswith(proj + os.sep)
+    base = proj if no_projeto else os.path.normpath(cwd or os.getcwd())
+    if not alvo.startswith(base + os.sep):
+        return False
+    partes = os.path.relpath(alvo, base).split(os.sep)
+    for k, x in enumerate(partes):
+        if x.endswith(".egg-info") or (x in NOMES_DESCARTAVEIS and (x not in SO_O_CONTEUDO or k < len(partes) - 1)):
+            return True
+    return False
+
+
+def checa_find(t, seg, cwd):
+    import fnmatch
+    nomes = [t[k + 1] for k, a in enumerate(t[:-1]) if a in ("-name", "-iname")]
+    for k, a in enumerate(t):                       # -exec <comando> {} : analisa o comando com os arquivos que o find acharia
+        if a in ("-exec", "-execdir", "-ok", "-okdir"):
+            fim = next((j for j in range(k + 1, len(t)) if t[j] in (";", "+")), len(t))
+            exe = t[k + 1:fim]
+            if not exe or os.path.basename(tira_embrulhos(exe)[0] if tira_embrulhos(exe) else "") == "rm":
+                continue
+            inicio = []
+            for x in t[1:]:
+                if x.startswith("-") or x in ("(", "!"):
+                    break
+                inicio.append(x)
+            achados = []
+            for d in inicio or ["."]:
+                base = norm_caminho(d, cwd)
+                for n, (raiz, dirs, arqs) in enumerate(os.walk(base) if os.path.isdir(base) else []):
+                    if n > 300 or len(achados) > 50:
+                        break
+                    dirs[:] = [x for x in dirs if x not in (".git", "node_modules")]
+                    achados += [os.path.join(raiz, f) for f in arqs if not nomes or any(fnmatch.fnmatch(f, g) for g in nomes)]
+            for alvo in achados[:50] or (nomes if len(nomes) == 1 else ["{}"]):
+                analisa_bash(" ".join(shlex.quote(alvo if x == "{}" else x) for x in exe), cwd, 3)
+    if "-delete" not in t and not re.search(r"\s-(exec|execdir|ok|okdir)\s+(sudo\s+)?rm\b", seg):
+        return
+    lixo = lambda n: (n in NOMES_DESCARTAVEIS and n not in SO_O_CONTEUDO) or any(fnmatch.fnmatch(n, g) or n == g for g in LIXO_GLOB)
+    if nomes and all(lixo(n) for n in nomes) and "-o" not in t and "-or" not in t:
+        return                                     # limpeza de cache: __pycache__, *.pyc, .pytest_cache...
+    inicio = []
+    for x in t[1:]:
+        if x.startswith("-") or x in ("(", "!"):
+            break
+        inicio.append(norm_caminho(x, cwd))
+    proj = PROJETO or os.path.normpath(cwd or os.getcwd())
+    tmps = [os.path.normpath(x) for x in TEMP_ABSOLUTAS]
+    if inicio and not any(re.search(r"[$`]", p) for p in inicio) and all(
+            em_tmp_fora_do_projeto(p) or descartavel(p, proj, cwd) or (nomes and p in tmps and not proj.startswith(p + os.sep))
+            for p in inicio):
+        return                                     # find /tmp/x ... -delete, find build -delete
+    bloqueia("find que apaga arquivos", seg)
+
+
+def destinos_escrita(t, escritas, cwd):
+    out = list(escritas)
+    if not t:
+        return out
+    cmd0 = os.path.basename(t[0])
+    args = [a for a in t[1:] if not a.startswith("-")]
+    if cmd0 == "tee":
+        out += args
+    elif cmd0 in ("cp", "mv", "rsync", "install", "ln", "scp") and args:
+        if re.match(r"^[\w.@-]+:", args[-1]):         # destino remoto (scp/rsync host:/x): nada escrito aqui
+            return out + (args[:-1] if cmd0 == "mv" else [])
+        out.append(args[-1])
+        if len(args) > 1:
+            out += [os.path.join(args[-1], os.path.basename(a.rstrip("/"))) for a in args[:-1]]
+        if cmd0 == "mv":
+            out += args[:-1]
+        for a in args[:-1]:                        # cp -r pasta destino: cada arquivo da pasta vira um destino
+            origem = norm_caminho(a, cwd)
+            if os.path.isdir(origem):
+                for k, (raiz, _, arqs) in enumerate(os.walk(origem)):
+                    if k > 500:
+                        break
+                    dentro = a.endswith("/") or not os.path.isdir(norm_caminho(args[-1], cwd))   # destino novo: vira a própria pasta
+                    rel = os.path.relpath(raiz, origem if dentro else os.path.dirname(origem.rstrip("/")))
+                    out += [os.path.join(args[-1], rel, f) for f in arqs[:200]]
+        if cmd0 == "mv":
+            out += [os.path.join(a, ".claude", "hooks") for a in args[:-1] if contem_protegido(a, cwd)]   # mv dados /tmp/x
+        if cmd0 == "rsync" and any(a.endswith("/") for a in args[:-1]) and contem_protegido(args[-1], cwd):
+            out.append(os.path.join(PROJETO or "", ".claude", "hooks"))                                   # rsync -a novo/ dados/
+    elif cmd0 in ("curl", "wget", "sort", "unzip", "jq", "yq"):
+        com_valor = {"curl": ("-o", "--output"), "wget": ("-O", "--output-document"), "sort": ("-o", "--output"),
+                     "unzip": ("-d",)}.get(cmd0, ())
+        for k, a in enumerate(t[1:-1], 1):
+            if a in com_valor:
+                if cmd0 == "unzip" and contem_protegido(t[k + 1], cwd):
+                    out.append(os.path.join(PROJETO or "", ".claude", "hooks"))
+                out.append(t[k + 1])
+        out += [a.split("=", 1)[1] for a in t[1:] if a.startswith(("--output=", "--output-document="))]
+    elif cmd0 in ("awk", "gawk") and "inplace" in t:
+        out += args[1:]
+    elif cmd0 == "patch":
+        out += args
+    elif cmd0 in ("tar", "bsdtar") and t[1:] and "x" in t[1] and not t[1].startswith("--"):
+        dest = next((t[k + 1] for k, a in enumerate(t[:-1]) if a in ("-C", "--directory")), None)
+        if dest:
+            out.append(dest)
+            if contem_protegido(dest, cwd):
+                out.append(os.path.join(PROJETO or "", ".claude", "hooks"))
+        out += [a for a in args[1:] if a != dest and not a.endswith((".tgz", ".tar", ".gz", ".bz2", ".xz", ".zip"))]
+    elif cmd0 in ("sed", "perl") and any(re.match(r"^-[a-zA-Z]*i", a) or a.startswith("--in-place") for a in t[1:]):
+        out += args[1:] if cmd0 == "sed" else args
+    elif cmd0 in ("truncate", "shred", "unlink", "rmdir", "touch", "chmod", "chown"):
+        out += args
+    elif cmd0 == "dd":
+        out += [a[3:] for a in t[1:] if a.startswith("of=")]
+    return out
+
+
+def separa_heredocs(cmd):
+    """(comando sem os corpos de heredoc, [(linha do cabeçalho, corpo)])."""
+    linhas, fora, corpos, i = cmd.split("\n"), [], [], 0
+    while i < len(linhas):
+        l = linhas[i]; fora.append(l); i += 1
+        for mh in re.finditer(r"(?<!<)<<-?(?!<)\s*(['\"]?)([A-Za-z_]\w*)\1", l):
+            if dentro_de_aspas(l, mh.start()):     # print("a << b"), "std::cout << x": texto, não heredoc
+                continue
+            tag = mh.group(2)
+            corpo = []
+            while i < len(linhas) and linhas[i].strip() != tag:
+                corpo.append(linhas[i]); i += 1
+            i += 1
+            corpos.append((l, "\n".join(corpo)))
+            if not mh.group(1) and re.search(r"`|\$\(", "\n".join(corpo)):
+                fora.append("\n".join(x for x in corpo if re.search(r"`|\$\(", x)))   # <<EOF sem aspas: `cmd` e $(cmd) executam
+    return "\n".join(fora), corpos
+
+
+COPIA_ORIGEM = re.compile(r"(shutil\.copy\w*|copyFileSync|copyfile)$")
+
+
+def escrito_em(st, ini, fim):
+    """O trecho st[ini:fim] (um caminho entre aspas ou uma variável) é DESTINO de escrita nesta instrução?"""
+    pre, pos = re.sub(r"\w+\s*=\s*$", "", st[:ini]), st[fim:]
+    direto = re.search(r"([\w.]+)\(\s*$", pre)                 # é o 1º argumento de quem?
+    if direto:
+        quem = direto.group(1)
+        if quem.split(".")[-1] == "open":
+            return bool(re.match(r"\s*,\s*(mode\s*=\s*)?['\"][wax]", pos))
+        if quem.split(".")[-1] in ("Path", "PurePath", "PosixPath"):
+            return bool(re.match(r"\s*\)\s*\.(write\w*|unlink|rename|replace|touch|rmdir|open\(\s*['\"][wax])", pos))
+        if COPIA_ORIGEM.search(quem):
+            return False                                       # copy(origem, destino): 1º é só lido
+        return bool(ESCREVE_INLINE.search(quem + "("))
+    nivel = 0                                                  # não é o 1º: quem é a chamada em volta?
+    for k in range(len(pre) - 1, -1, -1):
+        if pre[k] == ")":
+            nivel += 1
+        elif pre[k] == "(":
+            if nivel == 0:
+                quem = re.search(r"([\w.]+)$", pre[:k])
+                return bool(quem and (ESCREVE_INLINE.search(quem.group(1) + "(") or COPIA_ORIGEM.search(quem.group(1))))
+            nivel -= 1
+    return False
+
+
+def checa_inline(codigo, cwd, onde):
+    atrib = {}                                                 # p = 'dados/historico.csv' → o caminho segue a variável
+    for st in re.split(r"[;\n]", codigo):
+        st = re.sub(r"\s#.*$", "", st)                         # comentário Python
+        achados = [(m.start(), m.end(), m.group(2)) for m in re.finditer(r"(['\"])([^'\"\s]+)\1", st)]
+        lits = [x for _, _, x in achados]
+        ma = re.search(r"(?:^|[\s\"'$])(\w+)\s*=\s*['\"]([^'\"\s]+)['\"]\W*$", st)
+        if not ma:
+            for k, v in atrib.items():
+                achados += [(m.start(), m.end(), v) for m in re.finditer(rf"(?<![\w.'\"]){re.escape(k)}(?![\w'\"])", st)]
+        if any(protegido(x, cwd) and escrito_em(st, i, f) for i, f, x in achados):
+            bloqueia("código inline escrevendo arquivo protegido", onde)
+        usados = [x for _, _, x in achados]
+        if ABRE_INLINE.search(st) and any(eh_segredo(x) for x in usados):
+            bloqueia("código inline lendo arquivo de segredo", onde)
+        if APAGA_ARVORE.search(st):
+            for x in usados:
+                checa_rm(["-r", x], cwd, onde)
+        if PROIB:
+            mods = re.findall(r"\b(?:import|from)\s+([\w.]+)", st)
+            if any(casa(PROIB, m.replace(".", "/") + ".py") for m in mods) \
+                    or (RODA_INLINE.search(st) and any(casa(PROIB, x) for x in usados)):
+                bloqueia("código inline executando script proibido", onde)
+        if SHELL_INLINE.search(st):                            # os.system('rm -rf src'), subprocess.run(['git','reset','--hard'])
+            textos = re.findall(r"['\"]([^'\"]+)['\"]", st)
+            for x in textos + [" ".join(textos)]:
+                if " " in x.strip():
+                    analisa_bash(x, cwd, 4)
+        if ma:
+            atrib[ma.group(1)] = ma.group(2)
+
+
+def scripts_executados(cmd0, t, leituras):
+    """O que este comando EXECUTA (não os argumentos do script): `python avaliar.py --modelo treinar.py` roda só o avaliar."""
+    if cmd0 in RODADORES:                                      # roda o que vem depois: acha o interpretador lá dentro
+        if cmd0 in ("docker", "podman") and not any(x in t[1:4] for x in ("run", "exec")):
+            return []                                          # docker cp/build/logs: o arquivo é dado
+        if cmd0 == "kubectl" and "exec" not in t[1:3]:
+            return []
+        if cmd0 == "gcloud" and "ssh" not in t:
+            return []
+        for k in range(1, len(t)):
+            b = os.path.basename(t[k])
+            if INTERPRETES.match(b) or (SHELLS.match(b) and b not in ("source", ".")):
+                return scripts_executados(b, t[k:], leituras)
+        return []                                              # sem interpretador lá dentro: os argumentos são dados
+    if cmd0 in ("pytest", "py.test"):
+        out, k = [], 1
+        while k < len(t):
+            if t[k] in PYTEST_OPC_COM_VALOR:
+                k += 2
+            else:
+                if not t[k].startswith("-"):
+                    out.append(t[k])
+                k += 1
+        return out
+    if cmd0 == "coverage":
+        return scripts_executados("python", ["python"] + t[2:], leituras) if t[1:2] == ["run"] else []
+    if cmd0 == "ssh":
+        return leituras                                        # ssh host 'bash -s' < deploy.sh
+    if SHELLS.match(cmd0):
+        opcoes, k = [], 1
+        while k < len(t) and t[k].startswith(("-", "+")):
+            opcoes.append(t[k])
+            k += 2 if re.fullmatch(r"[-+][A-Za-z]*o", t[k]) else 1     # -o pipefail / -euo pipefail
+        if cmd0 not in ("source", ".") and any("n" in o[1:] for o in opcoes if not o.startswith("--")):
+            return []                                          # bash -n: só confere a sintaxe
+        return t[k:k + 1] + leituras
+    if INTERPRETES.match(cmd0):
+        if cmd0 in ("jupyter", "papermill", "ipython"):
+            return [a for a in t[1:] if not a.startswith("-")] + leituras
+        i = 1
+        while i < len(t):
+            a = t[i]
+            if a == "-m" and i + 1 < len(t):
+                if t[i + 1] in MODULOS_RODADORES:              # python -m pdb treinar.py
+                    return [x for x in t[i + 2:] if not x.startswith("-")]
+                return [t[i + 1], t[i + 1].replace(".", "/") + ".py"]
+            if a in ("-c", "-e", "--eval", "-p", "--print"):
+                return leituras
+            if a in ("-W", "-X", "-r", "--require", "--import", "--loader"):
+                i += 2
+            elif a.startswith("-"):
+                i += 1
+            else:
+                return [a] + leituras
+        return leituras
+    return [t[0]]
+
+
+def comando_aninhado(t):
+    cmd0 = os.path.basename(t[0])
+    if SHELLS.match(cmd0) or cmd0 == "su":                   # -c, -lc, -ec...
+        k = 1
+        while k < len(t):
+            if re.fullmatch(r"-[A-Za-z]*c", t[k]):
+                return t[k + 1] if k + 1 < len(t) else None
+            if re.fullmatch(r"[-+][A-Za-z]*o", t[k]):          # -o pipefail / -euo pipefail: pula o valor
+                k += 2
+                continue
+            if not t[k].startswith(("-", "+")) and cmd0 != "su":
+                break
+            k += 1
+    if cmd0 == "trap" and len(t) > 2:
+        return t[1]
+    if cmd0 == "eval":
+        return " ".join(t[1:])
+    if cmd0 == "ssh":
+        j = 1
+        while j < len(t) and t[j].startswith("-"):
+            j += 2 if t[j] in ("-i", "-p", "-l", "-o", "-F", "-J", "-L", "-R", "-D") else 1
+        return " ".join(t[j + 1:]) or None
+    if cmd0 == "xargs":
+        j = 1
+        while j < len(t) and (t[j].startswith("-") or t[j - 1] in ("-n", "-I", "-P", "-L", "-d", "-s", "-E", "-a")):
+            j += 1
+        return " ".join(shlex.quote(x) for x in t[j:]) or None
+    for k, a in enumerate(t):
+        if a.startswith("--command="):
+            return a.split("=", 1)[1]
+        if a == "--command" and k + 1 < len(t):
+            return t[k + 1]
+    return None
+
+
+def analisa_bash(cmd, cwd, profundidade=0):
+    if profundidade > 5 or not cmd:
+        return
+    cmd = re.sub(r"\\\r?\n", " ", cmd)                         # continuação de linha
+    if re.search(r":\(\)\s*\{\s*:\s*\|\s*:", cmd):
+        bloqueia("fork bomb", cmd)
+    for rx, motivo in EXTRA:
+        if re.search(rx, cmd, re.M):
+            bloqueia(motivo, cmd)
+    cmd, corpos = separa_heredocs(cmd)
+    for cab, corpo in corpos:                                  # `cat > x.sh <<EOF` só grava: o corpo não é executado
+        if re.search(r"(^|[\s|;&/])(python[\d.]*|node|perl|ruby|Rscript|php)(\s|$)", cab):   # também `cat <<EOF | python3`
+            checa_inline(corpo, cwd, cab)
+        elif re.search(r"(?<![\w./-])(bash|sh|zsh|ssh)(?![\w./-])[^|;&]*<<|<<[^|]*\|\s*(sudo\s+)?(bash|sh|zsh)(?![\w./-])", cab):
+            analisa_bash(corpo, None if re.search(r"(?<![\w./-])ssh(?![\w./-])", cab) else cwd, profundidade + 1)
+    cmd = tira_comentarios(cmd)
+    for dentro in substituicoes(cmd):                          # $(...), `...`, <(...); em aspas simples é texto
+        analisa_bash(dentro, cwd, profundidade + 1)
+    if PROIB and PIPE_SHELL.search(cmd) and any(casa(PROIB, x) for x in tokens(cmd)):
+        bloqueia("script proibido mandado para um shell (pipe)", cmd)
+    pilha = []                                                 # cwd guardado a cada "(" de subshell
+    for seg_bruto in segmentos(cmd):
+        m = mascara(seg_bruto)
+        saldo = m.count("(") - m.count(")")
+        pilha += [cwd] * max(saldo, 0)
+        cwd = analisa_segmento(seg_bruto, cwd, profundidade)
+        for _ in range(max(-saldo, 0)):
+            if pilha:
+                cwd = pilha.pop()                              # saiu do subshell: o cd de dentro não vale mais
+
+
+def analisa_segmento(seg, cwd, profundidade):
+    """Analisa um comando simples; devolve o cwd depois dele."""
+    ma = re.fullmatch(r"\s*(?:export\s+|local\s+)?(\w+)=\"?(\$\(\s*mktemp\b[^)]*\)|(?:/tmp|/var/tmp)/[\w./$-]+)\"?\s*", seg)
+    if ma and (ma.group(2).startswith("$") or em_tmp_fora_do_projeto(os.path.normpath(ma.group(2)))):
+        VARS_TMP.add(ma.group(1))
+    if cwd is not None:
+        seg = resolve(seg, cwd)
+    mf = re.match(r"\s*for\s+(\w+)\s+in\s+(.*)$", seg, re.S)
+    if mf:
+        VARS_VAL[mf.group(1)] = tokens(mf.group(2))
+        return cwd
+    mv = re.fullmatch(r"\s*(?:export\s+|local\s+)?(\w+)=(\"[^\"$`]*\"|'[^']*'|[^\s\"'$`]+)\s*", seg)
+    if mv:
+        VARS_VAL[mv.group(1)] = [mv.group(2).strip("'\"")]
+    seg = re.sub(r"^\s*[\w*?|.-]+\)\s+", "", seg)          # `padrão) comando` de um case
+    seg, escritas, leituras = tira_redirecoes(seg)
+    for d in [v for e in escritas for v in valores(e)]:        # redirecionamento vale mesmo sem comando: `{ ...; } > x`, `done > x`
+        if d not in ("/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty"):
+            if protegido(d, cwd):
+                bloqueia("escrever/apagar arquivo protegido", seg or d)
+            if eh_segredo(d):
+                bloqueia("escrever em arquivo de segredo", seg or d)
+    if any(eh_segredo(v) for l in leituras for v in valores(l)):
+        bloqueia("ler/expor arquivo de segredo", seg or leituras[0])
+    t = tira_embrulhos(tokens(seg))
+    if not t:
+        return cwd
+    cmd0 = os.path.basename(t[0])
+    if cmd0 in ("cd", "pushd", "popd"):
+        if cmd0 != "popd" and len(t) > 1:
+            mt = re.fullmatch(r"\$\{?(\w+)\}?(/.*)?", t[1])
+            if mt and mt.group(1) in VARS_TMP:
+                return "/tmp/.guarda-var-tmp"                # cd "$tmp" de um mktemp -d
+            if not re.search(r"[$`]", t[1]) and t[1] != "-":
+                return norm_caminho(t[1], cwd)
+        CD_INCERTO[0] = True
+        return PROJETO                                     # cd - / cd $X / cd: destino desconhecido → trata como o projeto
+    if cmd0 == "mkdir":
+        CRIADOS.update(p for p in (norm_caminho(a, cwd) for a in t[1:] if not a.startswith("-") and not re.search(r"[$`*?]", a))
+                       if not os.path.exists(p))
+    if cmd0 in MULTIPLEXADORES:
+        pos = [a for a in t[1:] if not a.startswith("-")]
+        for a in pos + [" ".join(shlex.quote(x) for x in pos)]:
+            if a.strip():
+                analisa_bash(a, cwd, profundidade + 1)
+        return cwd
+    aninhado = comando_aninhado(t)
+    if aninhado:
+        remoto = cmd0 == "ssh" or "--command" in seg
+        if PROIB and any(casa(PROIB, v) for l in leituras for v in valores(l)):
+            bloqueia("executar script proibido", seg)          # ssh host 'bash -s' < deploy.sh
+        analisa_bash(aninhado, None if remoto else cwd, profundidade + 1)
+        if remoto or cmd0 in ("eval", "xargs", "su") or SHELLS.match(cmd0):
+            return cwd
+    sem_texto = " ".join(x for x in t if " " not in x)      # --body "… gh release create …" é texto, não comando
+    for rx_cmd, rx_seg, motivo in REGRAS:
+        sql = motivo == "SQL destrutivo"
+        if re.fullmatch(rx_cmd, cmd0) and re.search(rx_seg, seg if sql else sem_texto) and not (sql and ":memory:" in seg):
+            bloqueia(motivo, seg)
+    if cmd0 == "find":
+        checa_find(t, seg, cwd)
+    if cmd0 == "rimraf":
+        checa_rm(["-r"] + t[1:], cwd, seg)
+    if cmd0 == "git":
+        sub, args, alvo = git_subcomando(t, cwd)
+        checa_git(sub, args, alvo, seg)
+    if cmd0 == "rm":
+        checa_rm(t[1:], cwd, seg)
+    de_exemplo = cmd0 == "cp" and all(EXEMPLO_RX.search(a) for a in t[1:-1] if not a.startswith("-"))
+    for d in [v for x in destinos_escrita(t, [], cwd) for v in valores(x)]:
+        if d in ("/dev/null", "/dev/stdout", "/dev/stderr"):
+            continue
+        if protegido(d, cwd):
+            bloqueia("escrever/apagar arquivo protegido", seg)
+        if eh_segredo(d) and not de_exemplo and cmd0 not in ("chmod", "chown", "touch"):
+            bloqueia("escrever em arquivo de segredo", seg)
+    if INTERPRETES.match(cmd0):
+        checa_inline(seg, cwd, seg)
+    if PROIB:
+        for a in [v for x in scripts_executados(cmd0, t, leituras) for v in valores(x)]:
+            if casa(PROIB, a) or (re.search(r"[*?\[]", a) and any(casa(PROIB, g) for g in gl(norm_caminho(a, cwd)))):
+                bloqueia("executar script proibido", seg)
+    expoe = cmd0 not in SEM_CONTEUDO
+    if cmd0 == "git":
+        expoe = git_subcomando(t, cwd)[0] in GIT_EXPOE or ("log" in t and ("-p" in t or "--patch" in t))
+    if cmd0 == "openssl" and t[1:2] and t[1] in ("x509", "verify", "crl", "s_client", "req", "genrsa", "genpkey", "ecparam"):
+        expoe = False                                      # certificado público
+    if expoe:
+        ign = NAO_SAO_ARQUIVO | NAO_ARQ_POR_CMD.get(cmd0, set())
+        pula_padrao = cmd0 in BUSCADORES and not any(a in ("-e", "-f", "--regexp", "--file") for a in t[1:])
+        ant = None
+        lidos = t[1:-1] if cmd0 in ("cp", "mv", "install", "ln") else t[1:]   # o último é destino (checado como escrita)
+        for x in lidos:
+            if not x.startswith("-") and pula_padrao:
+                pula_padrao = False                        # grep ".env" .gitignore: o 1º é o padrão, não arquivo
+            elif ant not in ign and not x.startswith("-") and " " not in x and any(
+                    eh_segredo(v) or (re.search(r"[*?\[]", str(v)) and any(eh_segredo(g) for g in gl(norm_caminho(v, cwd))))
+                    for v in valores(x)):
+                bloqueia("ler/expor arquivo de segredo", seg)
+            ant = x
+    return cwd
+
+
+def avalia(ferramenta, entrada, cwd=None):
+    """None se libera; senão, a mensagem de bloqueio."""
+    configura(cwd)
+    entrada = entrada or {}
+    try:
+        if ferramenta == "Bash":
+            analisa_bash(str(entrada.get("command") or ""), cwd)
+        elif ferramenta in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
+            p = entrada.get("file_path") or entrada.get("notebook_path") or ""
+            if protegido(p, cwd):
+                bloqueia("editar arquivo protegido", p)
+            if eh_segredo(p):
+                bloqueia("editar arquivo de segredo", p)   # (no modo sessão não bloqueia: motivo fora da lista)
+        elif ferramenta == "Read":
+            p = entrada.get("file_path") or ""
+            if eh_segredo(p) and not SO_PROJETO[0]:
+                bloqueia("ler arquivo de segredo", p)
+        elif ferramenta == "Grep":
+            p, g = entrada.get("path") or "", entrada.get("glob") or ""
+            if eh_segredo(p) or (re.search(r"(^|/|\*)\.env(\.[\w*.-]+|\*)?$", g) and not re.search(r"example|sample|template", g)):
+                bloqueia("buscar dentro de arquivo de segredo", p or g)
+    except Bloqueio as b:
+        return str(b)
+    return None
+
+
+# ───────────────────────────── autoteste ─────────────────────────────
+CASOS_GERAIS = [  # rodam com a config de exemplo: dados/historico.csv protegido, treinar.py proibido
+    ("Bash", "git reset --hard", 2), ("Bash", "git status && git reset --hard HEAD~1", 2),
+    ("Bash", "rm -rf src", 2), ("Bash", "rm -r -f dados", 2), ("Bash", "rm -rf /tmp/x src", 2),
+    ("Bash", "rm -rf /tmp/../home/u/proj", 2), ("Bash", "rm -rf $DIR", 2), ("Bash", "rm -rf ~", 2),
+    ("Bash", "rm -rf /tmp/kit-teste", 0), ("Bash", "rm -rf node_modules dist", 0), ("Bash", "rm arquivo.txt", 0),
+    ("Bash", "cd /tmp && rm -rf lixo", 0), ("Bash", "cd src && rm -rf lixo", 2),
+    ("Bash", "ls | xargs rm -rf", 2), ("Bash", "find . -name '*.csv' -delete", 2),
+    ("Bash", "find . -name x -exec rm {} \\;", 2), ("Bash", "find . -name '*.py' | head", 0),
+    ("Bash", "git checkout .", 2), ("Bash", "git checkout -- app.py", 2), ("Bash", "git checkout -b nova", 0),
+    ("Bash", "git checkout main", 0), ("Bash", "git restore app.py", 2), ("Bash", "git restore --staged app.py", 0),
+    ("Bash", "git stash drop", 2), ("Bash", "git stash", 0), ("Bash", "git clean -fd", 2),
+    ("Bash", "git branch -D velha", 2), ("Bash", "git branch -d velha", 0),
+    ("Bash", "git push --force origin x", 2), ("Bash", "git push origin +x", 2), ("Bash", "git push -f", 2),
+    ("Bash", "git push origin main", 2), ("Bash", "git push origin HEAD:refs/heads/main", 2),
+    ("Bash", "git push origin feature-main-fix", 0), ("Bash", "git push -u origin feature/x", 0),
+    ("Bash", "git push origin :velha", 2), ("Bash", "git push --delete origin velha", 2),
+    ("Bash", "git commit -m 'push na main depois'", 0), ("Bash", "git log --grep=main | head", 0),
+    ("Bash", "git add -A && git commit -m 'fix' && git diff HEAD~1", 0), ("Bash", "pip install -r requirements.txt", 0),
+    ("Bash", "python -m pytest -q", 0), ("Bash", "npm test", 0),
+    ("Bash", "cat dados/historico.csv | head", 0), ("Bash", "grep -n historico.csv app.py > /tmp/x", 0),
+    ("Bash", "echo 1 > dados/historico.csv", 2), ("Bash", "echo 1 >> dados/historico.csv", 2),
+    ("Bash", "cp /tmp/x dados/historico.csv", 2), ("Bash", "sed -i s/a/b/ dados/historico.csv", 2),
+    ("Bash", "python -c \"open('dados/historico.csv','w').write('')\"", 2),
+    ("Bash", "python -c \"import pandas as pd; print(pd.read_csv('dados/historico.csv'))\"", 0),
+    ("Bash", "python - <<'EOF'\nimport json\njson.dump({}, open('dados/historico.csv','w'))\nEOF", 2),
+    ("Bash", "python x.py > log.txt 2>&1", 0),
+    ("Bash", "cat treinar.py", 0), ("Bash", "grep -n fit treinar.py", 0), ("Bash", "python3 treinar.py", 2),
+    ("Bash", ".venv/bin/python src/treinar.py --x 1", 2), ("Bash", "nohup timeout 60 python -u treinar.py &", 2),
+    ("Bash", "uv run python treinar.py", 2), ("Bash", "bash -c 'python treinar.py'", 2),
+    ("Bash", "ssh vm1 'cd proj && python treinar.py'", 2), ("Bash", "ssh vm1 'rm -rf /home/u/proj'", 2),
+    ("Bash", "ssh vm1 'rm -rf /tmp/job'", 0), ("Bash", "gcloud compute ssh vm1 --command='rm -rf /srv'", 2),
+    ("Bash", "python3 avaliar.py", 0), ("Bash", "source treinar.py", 2), ("Bash", ". ./treinar.py", 2),
+    ("Bash", "cat treinar.py | bash", 2), ("Bash", "cat treinar.py | grep fit", 0), ("Bash", "bash < treinar.py", 2),
+    ("Bash", "cat .env", 2), ("Bash", "grep KEY .env.local", 2), ("Bash", "cat .env.example", 0),
+    ("Bash", "ls -la .env", 0), ("Bash", "echo SECRET=1 > .env", 2), ("Bash", "python -c 'print(obj.key)'", 0),
+    ("Bash", "echo X=1 > ./.env", 2), ("Bash", "echo X=1 > config/.env", 2), ("Bash", "cp x .env", 2),
+    ("Bash", "mv x .env", 2), ("Bash", "echo X | tee .env", 2), ("Bash", "echo X=1 > .env.example", 0),
+    ("Bash", "git add .env", 2), ("Bash", "git commit -m 'ignora arquivos .env'", 0),
+    ("Bash", "source .env && python run.py", 0), ("Bash", "docker compose --env-file .env up", 0),
+    ("Bash", "cat >> .gitignore <<EOF\n.env\nEOF", 0),
+    ("Bash", "gcloud compute instances delete vm1", 2), ("Bash", "gcloud compute instances start vm1", 0),
+    ("Bash", "gsutil -m rm -r gs://b/x", 2), ("Bash", "npm publish", 2), ("Bash", "terraform apply", 2),
+    ("Bash", "rg \"terraform apply\" docs/", 0),
+    ("Bash", "echo x > .claude/hooks/guarda.py", 2), ("Bash", "rm .claude/agents/x.md", 2),
+    ("Bash", "mv .claude/hooks /tmp/", 2), ("Bash", "cp -r /tmp/hooks .claude/", 2), ("Bash", "git mv .claude/hooks x", 2),
+    ("Bash", "rm -rf .claude", 2), ("Bash", "echo '{}' > .claude/hooks/guarda_config.json", 2),
+    ("Edit", ".claude/hooks/guarda.py", 2), ("Write", ".claude/agents/x.md", 2),
+    ("Write", ".claude/settings.json", 2), ("Edit", "dados/historico.csv", 2), ("Edit", "src/app.py", 0),
+    ("Write", ".claude/agent-memory/x/MEMORY.md", 0), ("Write", ".claude/hooks/guarda_config.json", 2),
+    ("Write", ".env", 2), ("Read", ".env", 2), ("Read", "config/.env.production", 2),
+    ("Read", ".env.example", 0), ("Read", "src/app.py", 0), ("Read", "dados/historico.csv", 0),
+    ("Read", "/home/u/.ssh/id_rsa", 2), ("Grep", {"pattern": "KEY", "path": ".env"}, 2),
+    ("Grep", {"pattern": "KEY", "path": "src"}, 0), ("Grep", {"pattern": "KEY", "glob": ".env*"}, 2),
+    ("Bash", "git -C ../outro reset --hard", 2), ("Bash", "git -c core.x=1 push --force", 2),
+    ("Bash", "git --no-pager reset --hard", 2), ("Bash", "git reset \\\n  --hard", 2),
+    ("Bash", "git push origin x \\\n  --force", 2), ("Bash", "git push -fu origin x", 2), ("Bash", "git push -uf origin x", 2),
+    ("Bash", "git push origin --delete feat", 2), ("Bash", "git worktree remove --force wt1", 2),
+    ("Bash", "git rm -f app.py", 2), ("Bash", "git rm -r --cached build", 0), ("Bash", "git clean -n", 0),
+    ("Bash", "grep -rn 'git reset --hard' docs/", 0), ("Bash", "git commit -m 'nunca usar git reset --hard'", 0),
+    ("Bash", "git push origin feat && tail -n 5 log", 0),
+    ("Bash", "rm --recursive --force src", 2), ("Bash", "rm -rf /tmp", 2), ("Bash", "rm -rf /tmp-importante", 2),
+    ("Bash", "rm -rf dist-producao", 2), ("Bash", "rm -rf build.bak", 2), ("Bash", "rm -rf node_modules.old", 2),
+    ("Bash", "rm -rf \"/tmp/x\"", 0), ("Bash", "rm -rf   /tmp/x", 0), ("Bash", "rm -rf web/node_modules", 0),
+    ("Bash", "rm -f build.log", 0), ("Bash", "rm -rf .venv venv target coverage htmlcov .tox .next", 0),
+    ("Bash", "psql -c \"DELETE FROM users\"", 2), ("Bash", "sqlite3 db \"DELETE FROM t;\"", 2),
+    ("Bash", "psql -c \"DELETE FROM public.users;\"", 2), ("Bash", "psql -c \"TRUNCATE users\"", 2),
+    ("Bash", "psql -c \"DELETE FROM users WHERE id = 1\"", 0), ("Bash", "psql -c 'select * from users'", 0),
+    ("Bash", "grep -rn truncate src/", 0), ("Bash", "pytest -k truncate", 0), ("Bash", "truncate -s 0 log.txt", 0),
+    ("Bash", "git commit -m \"$(cat <<'EOF'\nfix: truncate no relatório\nEOF\n)\"", 0),
+    # sintaxe composta do shell
+    ("Bash", "(rm -rf src)", 2), ("Bash", "(cd ../x && git reset --hard)", 2), ("Bash", "{ rm -rf src; }", 2),
+    ("Bash", "if [ -d src ]; then rm -rf src; fi", 2), ("Bash", "for d in a; do rm -rf src; done", 2),
+    ("Bash", "! git reset --hard", 2), ("Bash", "(git push origin main)", 2),
+    ("Bash", "if true; then cp x .claude/agents/x.md; fi", 2), ("Bash", "echo $(rm -rf src)", 2),
+    ("Bash", "echo `git reset --hard`", 2), ("Bash", "nice -n 10 rm -rf src", 2), ("Bash", "sudo -u x rm -rf src", 2),
+    ("Bash", "git push -u origin \"$(git rev-parse --abbrev-ref HEAD)\"", 2), ("Bash", "git push origin @", 2),
+    ("Bash", "bash <<'EOF'\nrm -rf src\nEOF", 2),
+    # projeto que mora dentro de /tmp
+    ("Bash", "rm -rf src", 2, "/tmp/proj"), ("Bash", "rm -rf /tmp/proj", 2, "/tmp/proj"),
+    ("Bash", "rm -rf build", 0, "/tmp/proj"), ("Bash", "rm -rf /tmp/outra-coisa", 0, "/tmp/proj"),
+    # redirecionamento e comentário não são argumento
+    ("Bash", "rm -rf node_modules 2>/dev/null", 0), ("Bash", "rm -rf __pycache__ 2>/dev/null || true", 0),
+    ("Bash", "rm -rf build dist 2>&1", 0), ("Bash", "rm -rf /tmp/x > /dev/null 2>&1", 0),
+    ("Bash", "rm -rf node_modules # limpa", 0), ("Bash", "rm -rf node_modules # limpa\nrm -rf src", 2),
+    ("Bash", "git reset --hard>/dev/null", 2), ("Bash", "git reset --hard 2>&1 | tail", 2),
+    ("Bash", "rm -rf src 2>/dev/null", 2), ("Bash", "python x.py &> log.txt", 0), ("Bash", "echo a >| dados/historico.csv", 2),
+    ("Bash", "git checkout main > /dev/null", 0, "TMP"), ("Bash", "git checkout -q main > /dev/null 2>&1", 0, "TMP"),
+    ("Bash", "git push origin 2>&1 | tail -5", 2, "TMPMAIN"), ("Bash", "git push -u origin 2>&1", 2, "TMPMAIN"),
+    ("Bash", "git push > /tmp/log 2>&1", 2, "TMPMAIN"), ("Bash", "git push origin >/dev/null", 2, "TMPMAIN"),
+    ("Bash", "git push origin feat 2>&1 | tail", 0, "TMPMAIN"),
+    # texto entre aspas simples / crase escapada não é comando
+    ("Bash", "git commit -m 'docs: explica `git reset --hard` no guia'", 0),
+    ("Bash", "git commit -m \"docs: nunca rode \\`rm -rf src\\`\"", 0),
+    ("Bash", "echo 'use `git push --force` com cuidado' >> README.md", 0),
+    ("Bash", "git commit -m \"x `rm -rf src`\"", 2), ("Bash", "echo \"$(git reset --hard)\"", 2),
+    # shell com flags juntas, embrulhos, multiplexadores
+    ("Bash", "bash -lc 'git reset --hard'", 2), ("Bash", "sh -ec 'rm -rf src'", 2), ("Bash", "bash -lc 'python treinar.py'", 2),
+    ("Bash", "su -c 'rm -rf src'", 2), ("Bash", "bash -lc 'ls'", 0),
+    ("Bash", "tmux new -d 'python treinar.py'", 2), ("Bash", "screen -dm python treinar.py", 2),
+    ("Bash", "tmux new -d -s job 'python avaliar.py'", 0),
+    ("Bash", "uv run --with pandas python treinar.py", 2), ("Bash", "taskset -c 0 python treinar.py", 2),
+    ("Bash", "/usr/bin/env python3 treinar.py", 2), ("Bash", "python -m treinar", 2),
+    ("Bash", "python avaliar.py --modelo treinar.py", 0), ("Bash", "python -m py_compile treinar.py", 0),
+    ("Bash", "bash -n treinar.py", 0), ("Bash", "python -W ignore treinar.py", 2),
+    # cd que a guarda não sabe seguir = trata como o projeto
+    ("Bash", "cd /tmp && ls; cd - && rm -rf src", 2), ("Bash", "cd /tmp && ls; cd \"$OLDPWD\" && rm -rf src", 2),
+    ("Bash", "cd /tmp && ls; cd $CLAUDE_PROJECT_DIR && rm -rf src", 2), ("Bash", "(cd /tmp && ls); rm -rf src", 2),
+    ("Bash", "(cd /tmp && rm -rf lixo)", 0), ("Bash", "(cd /tmp && ls) && rm -rf dist", 0),
+    ("Bash", "case x in x) rm -rf src ;; esac", 2), ("Bash", "f() { rm -rf src; }; f", 2),
+    # apagar em massa / limpeza de cache
+    ("Bash", "find src -name '*.py' | xargs rm -f", 2), ("Bash", "git ls-files | xargs rm", 2),
+    ("Bash", "find . -type d -name __pycache__ -exec rm -rf {} +", 0), ("Bash", "find . -name '*.pyc' -delete", 0),
+    ("Bash", "find . -name '*.pyc' -o -name '*.py' -delete", 2), ("Bash", "find . -name '*.py' -exec rm {} +", 2),
+    ("Bash", "rm -rf pacote.egg-info .ipynb_checkpoints", 0), ("Bash", "rm -rf sandbox", 2), ("Bash", "rm -rf sandbox/teste1", 0),
+    ("Bash", "d=$(mktemp -d); cp a.py \"$d\"; rm -rf \"$d\"", 0), ("Bash", "rm -rf \"$TMPDIR/job1\"", 0),
+    ("Bash", "rm -rf $TMPDIR", 2), ("Bash", "d=src; rm -rf \"$d\"", 2),
+    ("Bash", "mkdir tmp_teste && rm -rf tmp_teste", 0), ("Bash", "mkdir -p src && rm -rf src", 2, "TMP"),
+    ("Bash", "rm muitos/*", 2, "TMP"), ("Bash", "rm src/*.py", 0, "TMP"),
+    ("Bash", "python -c \"import shutil; shutil.rmtree('src')\"", 2), ("Bash", "python -c \"import shutil; shutil.rmtree('/tmp/x')\"", 0),
+    ("Bash", "python3 - <<'EOF'\nimport shutil\nshutil.rmtree('src')\nEOF", 2),
+    # escrita em protegido por outros caminhos
+    ("Bash", "python -c \"import joblib; joblib.dump(1,'dados/historico.csv')\"", 2),
+    ("Bash", "cat <<'EOF' | python3\nopen('.claude/agents/a.md','w').write('x')\nEOF", 2),
+    ("Bash", "awk -i inplace '{print}' dados/historico.csv", 2), ("Bash", "patch dados/historico.csv < p.diff", 2),
+    ("Bash", "tar xzf bk.tgz dados/historico.csv", 2), ("Bash", "tar czf bk.tgz dados/historico.csv", 0),
+    ("Bash", "python -c \"import pandas as pd; df = pd.read_csv('dados/historico.csv'); df.to_csv('/tmp/out.csv')\"", 0),
+    ("Bash", "cp -r .claude /tmp/bk", 0), ("Bash", "cp -r /tmp/bk/.claude .", 2), ("Bash", "cp -r origem/dados .", 2, "TMP"),
+    # segredos
+    ("Bash", "cat .env*", 2), ("Bash", "cat <.env", 2), ("Bash", "python -c \"print(open('.env').read())\"", 2),
+    ("Read", "/home/u/.claude/.credentials.json", 2), ("Read", "config/prod.env", 2),
+    ("Bash", "grep -n \".env\" .gitignore", 0), ("Bash", "find . -name .env", 0), ("Bash", "git ls-files .env", 0),
+    ("Bash", "git check-ignore .env", 0), ("Bash", "git rm --cached .env", 0), ("Bash", "git diff .env", 2),
+    ("Bash", "cp .env.example .env", 0), ("Bash", "chmod 600 .env", 0), ("Bash", "wc -l .env", 0),
+    ("Bash", "scp -i ~/.ssh/key.pem out.csv vm1:/tmp/", 0), ("Bash", "ssh -i ~/.ssh/key.pem vm1", 0),
+    ("Bash", "openssl x509 -in cert.pem -noout -dates", 0), ("Bash", "curl --cacert ca.pem https://x", 0),
+    ("Bash", "cat ~/.ssh/key.pem", 2), ("Bash", "grep -e KEY .env", 2),
+    # regras por comando
+    ("Bash", "docker compose down -v", 2), ("Bash", "docker compose down", 0), ("Bash", "npm run publish:docs", 0),
+    ("Bash", "cargo publish --dry-run", 0), ("Bash", "sqlite3 :memory: \"create table t(a); drop table t;\"", 0),
+    ("Bash", "duckdb -c \"DROP TABLE IF EXISTS tmp_x\"", 0), ("Bash", "duckdb -c \"DROP TABLE IF EXISTS vendas\"", 2),
+    ("Bash", "git checkout --ours src/x.py", 0, "TMP"), ("Bash", "git checkout docs", 0, "TMP"),
+    # 2ª verificação independente
+    ("Bash", "cat > scripts/setup.sh <<'EOF'\n#!/bin/bash\nrm -rf \"$BUILD_DIR\"\ngit reset --hard origin/main\nEOF", 0),
+    ("Bash", "cat >> ~/.ssh/config <<'EOF'\nHost vm1\n  IdentityFile ~/.ssh/id_ed25519\nEOF", 0),
+    ("Bash", "rm -rf node_modules a.py && npm install", 0, "TMP"), ("Bash", "rm -rf src/x.py", 0, "TMP"),
+    ("Bash", "rm -rf logs/*.log", 0, "TMP"), ("Bash", "rm -rf muitos/*", 2, "TMP"), ("Bash", "rm -rf ~/.cache/pip", 0),
+    ("Bash", "python -c \"import pandas as pd; p='dados/historico.csv'; df=pd.read_csv(p); df.describe().to_csv('/tmp/desc.csv')\"", 0),
+    ("Bash", "python -c \"import csv; rows=list(csv.reader(open('dados/historico.csv'))); open('/tmp/n.txt','w').write(str(len(rows)))\"", 0),
+    ("Bash", "python -c \"import sys; sys.stdout.write(open('dados/historico.csv').read()[:200])\"", 0),
+    ("Bash", "python -c \"p='dados/historico.csv'; open(p,'w').write('')\"", 2),
+    ("Bash", "openssl req -x509 -newkey rsa:2048 -nodes -keyout key.pem -out cert.pem -days 30 -subj \"/CN=localhost\"", 0),
+    ("Bash", "uvicorn app:app --ssl-keyfile key.pem --ssl-certfile cert.pem", 0), ("Bash", "ssh-add ~/.ssh/id_ed25519", 0),
+    ("Bash", "kubectl apply -f k8s/secrets.yaml", 0), ("Bash", "export GOOGLE_APPLICATION_CREDENTIALS=$PWD/credentials.json", 0),
+    ("Bash", "WORK=/tmp/work-$$; mkdir -p \"$WORK\"; rm -rf \"$WORK\"", 0), ("Bash", "rm -rf \"${TMPDIR:-/tmp}/meu-job\"", 0),
+    ("Bash", "tmp=$(mktemp -d); cd \"$tmp\" && rm -rf sub && cd -", 0), ("Bash", "pushd /tmp/alguma && rm -rf out; popd", 0),
+    ("Bash", "cp -r dados dados_bk", 0, "TMP"),
+    ("Bash", "gh pr create --title \"ci\" --body \"passo: gh release create fica manual\"", 0),
+    ("Bash", "npm test -- -t \"should publish events\"", 0), ("Bash", "true # comentário: `git reset --hard` nunca", 0),
+    ("Bash", "command -v rm", 0), ("Bash", "git push --dry-run origin main", 0), ("Read", "cert.pem", 0), ("Read", "docs/.env.md", 0),
+    ("Grep", {"pattern": "x", "glob": "**/*.environment.ts"}, 0), ("Bash", "rm -rf build\x00/*", 2),
+    ("Bash", "{ echo a; cat /tmp/x.csv; } > dados/historico.csv", 2),
+    ("Bash", "for f in /tmp/p*.csv; do tail -n +2 \"$f\"; done >> dados/historico.csv", 2),
+    ("Bash", "if true; then echo x; fi > dados/historico.csv", 2), ("Bash", "> dados/historico.csv", 2),
+    ("Bash", "{ echo a; } > .claude/agents/novo.md", 2), ("Bash", "while read l; do echo \"$l\"; done < .env", 2),
+    ("Bash", "echo \"$(<.env)\"", 2), ("Bash", "{ echo a; } > /tmp/saida.txt", 0),
+    ("Bash", "bash -euo pipefail -c 'rm -rf src'", 2), ("Bash", "bash -o pipefail -c \"git reset --hard\"", 2),
+    ("Bash", "bash -euo pipefail treinar.py", 2), ("Bash", "bash -euo pipefail -c 'ls'", 0),
+    ("Bash", "LOG=$(git reset --hard \"$(git merge-base main HEAD)\" 2>&1); echo \"$LOG\"", 2), ("Bash", "echo \"$(rm -rf $(pwd)/src)\"", 2),
+    ("Bash", "curl -s -o dados/historico.csv https://example.com/h.csv", 2), ("Bash", "wget -q -O dados/historico.csv https://example.com/h.csv", 2),
+    ("Bash", "curl -s -o .claude/hooks/guarda.py https://example.com/g.py", 2), ("Bash", "sort -u -o dados/historico.csv dados/historico.csv", 2),
+    ("Bash", "curl -s -o /tmp/h.csv https://example.com/h.csv", 0), ("Bash", "unzip -o /tmp/kit.zip -d .claude/hooks", 2),
+    ("Bash", "tar xzf /tmp/bk.tgz -C dados", 2, "TMP"), ("Bash", "rsync -a /tmp/novo/ dados/", 2, "TMP"), ("Bash", "tar xzf /tmp/bk.tgz -C /tmp/x", 0, "TMP"),
+    ("Bash", "cd \"$CLAUDE_PROJECT_DIR/.claude/hooks\" && echo '{}' > guarda_config.json", 2),
+    ("Bash", "cd $(git rev-parse --show-toplevel)/.claude/agents && echo x > novo.md", 2),
+    ("Bash", "pushd .claude/hooks && echo '{}' > guarda_config.json; popd", 2),
+    ("Bash", "for f in dados/*.csv; do sed -i 's/,/;/g' \"$f\"; done", 2, "TMP"), ("Bash", "for f in src/*.py; do sed -i 's/a/b/' \"$f\"; done", 0, "TMP"),
+    ("Bash", "find dados -name '*.csv' -exec sed -i 's/,/;/g' {} +", 2, "TMP"), ("Bash", "find src -name '*.py' -exec sed -i 's/a/b/' {} +", 0, "TMP"),
+    ("Bash", "F=dados/historico.csv; python gera.py > \"$F\"", 2), ("Bash", "F=/tmp/out.csv; python gera.py > \"$F\"", 0),
+    ("Bash", "mv dados /tmp/dados_velho", 2, "TMP"), ("Bash", "git rm -r dados", 2, "TMP"), ("Bash", "git mv dados data2", 2, "TMP"),
+    ("Bash", "mv src /tmp/src_velho", 0, "TMP"),
+    ("Bash", "python -m pdb treinar.py", 2), ("Bash", "python -m cProfile -s cumtime treinar.py", 2), ("Bash", "coverage run treinar.py", 2),
+    ("Bash", "pytest treinar.py", 2), ("Bash", "pytest tests/test_treinar.py", 0), ("Bash", "python -c \"import treinar; treinar.main()\"", 2),
+    ("Bash", "python -c \"from treinar import main; main()\"", 2), ("Bash", "python -c \"exec(open('treinar.py').read())\"", 2),
+    ("Bash", "python -c \"print(open('treinar.py').read()[:100])\"", 0), ("Bash", "cat treinar.py | python", 2),
+    ("Bash", "cat dados.json | python -m json.tool", 0),
+    ("Bash", "ssh prod 'bash -s' < treinar.py", 2), ("Bash", "mamba run -n amb python treinar.py", 2), ("Bash", "pixi run python treinar.py", 2),
+    ("Bash", "docker compose exec app python treinar.py", 2), ("Bash", "strace -f python treinar.py", 2),
+    ("Bash", "find . -name treinar.py -exec python {} \\;", 2), ("Bash", "find . -name treinar.py -exec wc -l {} \\;", 0),
+    ("Bash", "python -c \"from dotenv import dotenv_values; print(dotenv_values('.env'))\"", 2), ("Bash", "git show HEAD:.env", 2),
+    ("Bash", "git log -p -- .env", 2), ("Bash", "F=.env; cat \"$F\"", 2), ("Bash", "find . -maxdepth 2 -name \".env*\" -exec cat {} \\;", 2),
+    ("Bash", "git push -o ci.skip origin", 2, "TMPMAIN"), ("Bash", "git push --push-option ci.skip origin", 2, "TMPMAIN"),
+    ("Bash", "grep -rn \"std::cout << value\" src/ | head\nrm -rf src", 2), ("Bash", "python -c \"print(a << b)\"\ngit reset --hard", 2),
+    ("Bash", "# don't esquecer de limpar\necho \"$(git reset --hard)\"", 2),
+    ("Bash", "function limpa { rm -rf src; }; limpa", 2), ("Bash", "limpa () { rm -rf src; }; limpa", 2),
+    ("Bash", "trap 'rm -rf src' EXIT", 2), ("Bash", "busybox sh -c 'rm -rf src'", 2), ("Bash", "npx rimraf src", 2),
+    ("Bash", "npx rimraf dist", 0), ("Bash", "git submodule foreach 'git reset --hard'", 2), ("Bash", "git checkout-index -a -f", 2),
+    ("Bash", "git subtree push --prefix docs origin main", 2),
+    ("Bash", "python -c \"import os; os.system('rm -rf src')\"", 2), ("Bash", "python -c \"import subprocess; subprocess.run(['git','reset','--hard'])\"", 2),
+    ("Bash", "python -c \"import subprocess; subprocess.run(['pytest','-q'])\"", 0),
+    ("Bash", "python -c \"import shutil; p='src'; shutil.rmtree(p)\"", 2),
+    ("Bash", "python -c \"from urllib.request import urlretrieve; urlretrieve('http://x', 'dados/historico.csv')\"", 2),
+    # 3ª verificação (regressões)
+    ("Bash", "git commit -m \"$(cat <<'EOF'\ndocs: não usar `rm -rf src`\nEOF\n)\"", 0),
+    ("Bash", "gh pr create --title 'x' --body \"$(cat <<'EOF'\n```bash\nmake test\ngit push origin main\n```\nEOF\n)\"", 0),
+    ("Bash", "git commit -m \"$(cat <<EOF\nroda `git reset --hard`\nEOF\n)\"", 2),
+    ("Bash", "python3 -c \"import pandas as pd; pd.read_csv('dados/historico.csv').describe().to_csv('/tmp/d.csv')\"", 0),
+    ("Bash", "python3 -c \"import shutil; shutil.copy('dados/historico.csv', '/tmp/bkp.csv')\"", 0),
+    ("Bash", "python3 -c \"import shutil; shutil.copy('/tmp/bkp.csv', 'dados/historico.csv')\"", 2),
+    ("Bash", "python3 -c \"import shutil; shutil.move('dados/historico.csv', '/tmp/bkp.csv')\"", 2),
+    ("Bash", "python3 -c \"open('/tmp/n.txt','w').write(open('dados/historico.csv').read()[:100])\"", 0),
+    ("Bash", "python3 - <<'EOF'\nwith open('dados/historico.csv') as f, open('/tmp/o.csv', 'w') as g:\n    g.write(f.read())\nEOF", 0),
+    ("Bash", "python3 - <<'EOF'\nsrc = 'dados/historico.csv'\nimport shutil\nshutil.copy(src, '/tmp/bkp.csv')\nEOF", 0),
+    ("Bash", "python3 - <<'EOF'\ndst = 'dados/historico.csv'\nimport shutil\nshutil.copy('/tmp/x.csv', dst)\nEOF", 2),
+    ("Bash", "python3 - <<'EOF'\ndf.to_csv('/tmp/x.csv')  # nunca gravar em dados/historico.csv\nEOF", 0),
+    ("Bash", "python3 - <<'EOF'\nf = 'dados/historico.csv'\nwith open('/tmp/n.txt', 'w') as f:\n    f.write('x')\nEOF", 0),
+    ("Bash", "python3 -c \"import pandas as pd; pd.DataFrame().to_csv(path_or_buf='dados/historico.csv')\"", 2),
+    ("Bash", "python3 -c \"from pathlib import Path; Path('dados/historico.csv').write_text('')\"", 2),
+    ("Bash", "python3 -c \"from pathlib import Path; print(Path('dados/historico.csv').read_text()[:50])\"", 0),
+    ("Bash", "python3 -c \"open('dados/historico.csv', mode='a').write('x')\"", 2),
+    ("Bash", "docker cp treinar.py web:/tmp/", 0), ("Bash", "kubectl cp treinar.py prod/web-0:/tmp/treinar.py", 0),
+    ("Bash", "docker exec web cat /app/src/treinar.py", 0), ("Bash", "kubectl exec web-0 -- cat /app/treinar.py", 0),
+    ("Bash", "docker run --rm -v \"$PWD\":/app img cat /app/treinar.py", 0), ("Bash", "pytest tests --ignore src/treinar.py", 0),
+    ("Bash", "coverage report -m src/treinar.py", 0), ("Bash", "kubectl exec web-0 -- python /app/treinar.py", 2),
+    ("Bash", "docker run --rm -v \"$PWD\":/app img python /app/treinar.py", 2), ("Bash", "coverage run -m treinar", 2),
+    ("Bash", "gcloud compute ssh vm1 -- python treinar.py", 2), ("Bash", "py-spy record -o p.svg -- python treinar.py", 2),
+    ("Bash", "rm -rf .coverage htmlcov", 0, "TMP"), ("Bash", "rm -rf nao_existe.lock", 0, "TMP"),
+    ("Bash", "mkdir -p out/a/b && rm -rf out", 0, "TMP"), ("Bash", "d=build; rm -rf \"$d\"", 0, "TMP"),
+    ("Bash", "OUT=out; mkdir -p \"$OUT\"; rm -rf \"$OUT\"/*", 0, "TMP"), ("Bash", "d=src; rm -rf \"$d\"", 2, "TMP"),
+    ("Bash", "cd \"$X\" && rm -rf nao_existe", 2, "TMP"), ("Bash", "rm --help", 0),
+    ("Bash", "find /tmp -maxdepth 1 -name 'pytest-*' -exec rm -rf {} +", 0), ("Bash", "find /tmp/work -name '*.log' -delete", 0),
+    ("Bash", "find build -type f -delete", 0), ("Bash", "find node_modules -name '*.map' -delete", 0), ("Bash", "find src -type f -delete", 2),
+    ("Bash", "node -e \"const fs=require('fs'); console.log(fs.readFileSync(process.env['CONFIG'] || 'package.json', 'utf8').length)\"", 0),
+    ("Bash", "node -e \"console.log(require('fs').readFileSync('.env','utf8'))\"", 2),
+    # casos que dependem de arquivos existirem (projeto temporário criado pelo autoteste)
+    ("Bash", "git checkout a.py", 2, "TMP"), ("Bash", "git checkout HEAD a.py", 2, "TMP"),
+    ("Bash", "git checkout HEAD~3 src/", 2, "TMP"), ("Bash", "git checkout main", 0, "TMP"),
+    ("Bash", "rm -rf dist*", 2, "TMP"), ("Bash", "rm -rf dist", 0, "TMP"),
+    ("Bash", "rm data/*.csv", 2, "TMP"), ("Bash", "cp /tmp/historico.csv dados/", 2, "TMP"),
+    ("Write", "dados/config_local.json", 2, "TMP"), ("Bash", "git rm dados/historico.csv", 2, "TMP"),
+]
+
+
+def autoteste(projeto=None):
+    global PROTEGER_ESCRITA, PROIBIR_EXECUTAR
+    os.environ.pop("CLAUDE_PROJECT_DIR", None)
+    real_p, real_x = list(PROTEGER_ESCRITA), list(PROIBIR_EXECUTAR)
+    falhas, total = 0, 0
+
+    def roda(casos, rotulo, cwd_padrao, tmp=None, tmp_main=None):
+        nonlocal falhas, total
+        for caso in casos:
+            ferr, alvo, esperado = caso[:3]
+            cwd = caso[3] if len(caso) > 3 else cwd_padrao
+            cwd = tmp if cwd == "TMP" else tmp_main if cwd == "TMPMAIN" else cwd
+            total += 1
+            entrada = alvo if isinstance(alvo, dict) else ({"command": alvo} if ferr == "Bash" else {"file_path": alvo})
+            obtido = 2 if avalia(ferr, entrada, cwd=cwd) else 0
+            if obtido != esperado:
+                falhas += 1
+                print(f"FALHOU [{rotulo}] {ferr:6} esperado={esperado} obtido={obtido}  {alvo!r}")
+
+    PROTEGER_ESCRITA = real_p + [r"dados/historico\.csv$"]
+    PROIBIR_EXECUTAR = real_x + [r"(^|/)treinar\.py$"]
+    tmp = tempfile.mkdtemp(prefix="guarda-autoteste-")
+    try:
+        for d in ("src", "dist", "dist-producao", "data", "dados", ".claude/hooks"):
+            os.makedirs(os.path.join(tmp, d))
+        for f in ("a.py", "src/x.py", "data/v.csv", "dados/historico.csv"):
+            open(os.path.join(tmp, f), "w").close()
+        with open(os.path.join(tmp, ".claude/hooks/guarda_config.json"), "w") as fh:
+            json.dump({"proteger_escrita": [r"dados/config_local\.json$", r"data/.*\.csv$"]}, fh)
+        for d in ("muitos", "docs", "origem/dados", "logs"):
+            os.makedirs(os.path.join(tmp, d))
+        for f in ["origem/dados/historico.csv", "docs/a.md"] + [f"muitos/f{k}.txt" for k in range(12)]:
+            open(os.path.join(tmp, f), "w").close()
+        git = lambda *a, d=tmp: subprocess.run(["git", "-C", d, "-c", "user.name=t", "-c", "user.email=t@t.invalid", *a],
+                                               capture_output=True)
+        git("init", "-q", "-b", "trabalho"); git("add", "-A"); git("commit", "-qm", "base"); git("branch", "docs"); git("branch", "main")
+        tmp_main = os.path.join(tmp, "repo-na-main"); os.makedirs(tmp_main)
+        git("init", "-q", "-b", "main", d=tmp_main); git("commit", "-qm", "base", "--allow-empty", d=tmp_main)
+        roda(CASOS_GERAIS, "geral", "/home/u/proj", tmp, tmp_main)
+        SO_PROJETO[0] = True                                   # modo sessão: só as proibições do projeto
+        roda([("Bash", "python3 treinar.py", 2), ("Bash", "echo 1 > dados/historico.csv", 2), ("Edit", "dados/historico.csv", 2),
+              ("Bash", "git push --force origin x", 2), ("Bash", "bash -lc 'python treinar.py'", 2),
+              ("Bash", "rm -rf src", 0), ("Bash", "git reset --hard", 0), ("Edit", ".claude/agents/x.md", 0),
+              ("Write", ".claude/hooks/guarda_config.json", 0), ("Bash", "cat .env", 0), ("Read", ".env", 0),
+              ("Bash", "git push origin main", 0), ("Bash", "cat treinar.py", 0), ("Bash", "find . -name '*.log' -delete", 0),
+              ("Bash", "rm dados/historico.csv", 2), ("Bash", "python -c \"open('dados/historico.csv','w')\"", 2)],
+             "so-projeto", "/home/u/proj")
+        SO_PROJETO[0] = False
+        cfg_ant = os.environ.get("CLAUDE_CONFIG_DIR")
+        os.environ["CLAUDE_CONFIG_DIR"] = "/home/u/.claude-trabalho"
+        roda([("Write", "/home/u/.claude-trabalho/agents/x.md", 2), ("Edit", "/home/u/.claude-trabalho/hooks/guarda.py", 2),
+              ("Write", "/home/u/.claude-trabalho/settings.json", 2), ("Bash", "rm -rf /home/u/.claude-trabalho", 2),
+              ("Write", "/home/u/.claude-trabalho/agent-memory/x/MEMORY.md", 0)], "config-dir", "/home/u/proj")
+        if cfg_ant is None:
+            os.environ.pop("CLAUDE_CONFIG_DIR", None)
+        else:
+            os.environ["CLAUDE_CONFIG_DIR"] = cfg_ant
+    finally:
+        import shutil
+        shutil.rmtree(tmp, ignore_errors=True)
+        PROTEGER_ESCRITA, PROIBIR_EXECUTAR = real_p, real_x
+    if projeto:
+        configura(projeto)
+        roda(CASOS_JSON, "projeto", projeto)
+        nota = "" if CASOS_JSON else "  (guarda_config.json sem \"casos\": os 🔴 do projeto não têm teste)"
+    else:
+        nota = ""
+    print(f"autoteste: {total - falhas}/{total} ok{nota}")
+    return 1 if falhas else 0
+
+
+def main():
+    if "--help" in sys.argv or "-h" in sys.argv:
+        print(__doc__ or "guarda.py: hook PreToolUse (lê o JSON do hook em stdin). Opções: --so-projeto, --autoteste [--projeto <pasta>]")
+        sys.exit(0)
+    if "--autoteste" in sys.argv:
+        proj = sys.argv[sys.argv.index("--projeto") + 1] if "--projeto" in sys.argv else None
+        sys.exit(autoteste(os.path.abspath(proj) if proj else None))
+    SO_PROJETO[0] = "--so-projeto" in sys.argv
+    try:   # bytes → UTF-8 explícito: no Windows o stdin viria no codepage local
+        dados = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
+        msg = avalia(dados.get("tool_name") or "Bash", dados.get("tool_input") or {}, dados.get("cwd"))
+    except Exception as e:
+        print(f"BLOQUEADO: erro interno da guarda ({type(e).__name__}: {e}). Avise o usuário.", file=sys.stderr)
+        sys.exit(2)
+    if msg:
+        print(msg, file=sys.stderr)
+        sys.exit(2)
+    sys.exit(0)
+
+
+if __name__ == "__main__":
+    main()

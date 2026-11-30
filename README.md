@@ -3,10 +3,18 @@
 Faz o Claude Code criar agentes sob medida para qualquer projeto, no estilo que a Lamis Mukta (Anthropic) mostrou: memória em Markdown, aprendizado a partir das sessões passadas, consolidação periódica (dreaming), e com regras de trabalho embutidas (não esquecer, não repetir erro, regra mais recente vale, teste não é regra, autonomia sem destruição).
 
 ## Como usar
-**Instalar uma vez** (a pasta inteira já é uma skill do Claude Code). Precisa de `git`, `bash` e Python 3.10 ou mais novo (no Windows, o Git Bash serve). Baixe uma versão publicada, não a `main`:
+**Instalar uma vez** (a pasta inteira já é uma skill do Claude Code). Precisa do Claude Code (o comando `claude` no terminal), `git`, `bash` e Python 3.10 ou mais novo (no Windows, o Git Bash serve). O `gh` logado só é preciso se você escolher o quadro no GitHub.
+
+**O jeito mais simples: peça ao Claude Code.** Abra o Claude Code em qualquer pasta e cole:
+
+> Instale o kit criar-agente de https://github.com/honacleon/dream-agent: clone em `~/Downloads/criar-agente` na última versão publicada (se ainda não houver versão, fique na `main`), ligue essa pasta como skill em `~/.claude/skills/criar-agente` com link ou junção (não cópia) e copie `templates/kit-analista.md` para `~/.claude/agents/`. Confira que deu certo e me avise para abrir uma sessão nova.
+
+Depois abra uma sessão nova do Claude Code no seu projeto e peça o primeiro agente: é ali que ele faz as perguntas de configuração.
+
+**À mão**, se preferir. Baixe uma versão publicada, não a `main`:
 ```bash
 git clone https://github.com/honacleon/dream-agent.git ~/Downloads/criar-agente
-cd ~/Downloads/criar-agente && git checkout "$(git describe --tags --abbrev=0)"   # a última versão publicada
+cd ~/Downloads/criar-agente && git checkout "$(git describe --tags --abbrev=0 2>/dev/null || echo main)"   # a última versão publicada; sem nenhuma ainda, a main
 ```
 Para atualizar depois: `git fetch --tags` e `git checkout <versão>`; o que mudou em cada versão está no `CHANGELOG.md` e nas [releases](https://github.com/honacleon/dream-agent/releases). Os comandos abaixo supõem o kit em `Downloads/criar-agente`; se pôs em outro lugar, troque o caminho.
 ```powershell
@@ -66,7 +74,7 @@ O resto vira pergunta: nome e e-mail do git quando faltarem (`git.identidade_fal
 | `templates/` | Modelo do agente, relatório de diagnóstico, do `MEMORY.md`, da ficha da entrevista e o `kit-analista` (leitor de volume) | humano |
 | `scripts/minerar_sessoes.py` | Junta as últimas N sessões do projeto (worktrees e clones) em digests enxutos. Com `--todos`: todos os projetos. Com `--agente <nome>`: cada chamada do agente e a sua reação logo depois | — |
 | `scripts/guarda.py` | Hook que bloqueia ações destrutivas (Bash, Edit, Write, Read, Grep). Igual em todo projeto; as regras do projeto ficam em `.claude/hooks/guarda_config.json` | humano (o `guarda_config.json`) |
-| `scripts/quadro_local.py` | Quadro em arquivos locais, com uma página que se atualiza sozinha (nível `html`: só leitura, sem conta nem login). Mesmos comandos do quadro do GitHub. `python3 scripts/quadro_local.py servir --global` liga o **painel de todos os projetos** numa página só: filtro de projeto e de agente no topo, os agentes de cada projeto (o que fazem, regras, memória, últimas atividades; dá para **editar** cada seção e cada arquivo de memória ali mesmo, com prévia do que muda, confirmação e commit, e depois **alinhar** a guarda ao texto), o **status** (o relatório do dia de cada agente, no formato que você define por projeto, com link para o card de cada pendência) e os cards de cada projeto que usa o quadro local | — |
+| `scripts/quadro_local.py` | Quadro em arquivos locais, com uma página que se atualiza sozinha (nível `html`: só leitura, sem conta nem login). Mesmos comandos do quadro do GitHub. `python3 <pasta do kit>/scripts/quadro_local.py servir --global [porta]` liga o **painel de todos os projetos** numa página só (abra o endereço completo que ele imprime; a porta padrão é 8765): projetos na barra lateral e, em cada um, as telas Status, Agentes e Quadro. Os agentes de cada projeto (o que fazem, regras, memória, últimas atividades; dá para **editar** cada seção e cada arquivo de memória ali mesmo, com prévia do que muda, confirmação e commit, e depois **alinhar** a guarda ao texto), o **status** (o relatório do dia de cada agente, no formato que você define por projeto, com link para o card de cada pendência) e os cards de cada projeto que usa o quadro local | — |
 | `scripts/quadro.py` | Quadro no GitHub Projects (nível `github`; a escolha do nível é perguntada uma vez por projeto): colunas Precisa de você · Aguardando agente · A fazer · Fazendo · Feito; cada card é uma issue de um repositório privado e vocês conversam nos comentários (você comenta, ele marca 👀 e responde; volta para Precisa de você até resolver). `pedidos` move o card que você comentou (vigia opcional de 5 em 5 min); `--autoteste` confere a lógica sem tocar no GitHub | — |
 | `scripts/commit_memoria.sh` | Hook que commita a memória do agente e nunca falha calado | — |
 | `scripts/memoria.py` | Memória entre agentes: mural do projeto, "o que mudou desde a minha última execução" (todos os commits, não só os últimos), trava que não deixa o agente terminar sem anotar, e o gatilho que roda o dreaming sozinho quando vence | — |

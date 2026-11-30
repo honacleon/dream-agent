@@ -88,25 +88,6 @@ Comentário num card entregue = novo pedido em cima do que foi feito: mesma sess
 ## Ligação com a memória
 Uma tarefa despachada é uma execução normal do agente: `novidades` ao começar, mural, arquivo de tarefa, diário. A trava do diário hoje lê `agent_transcript_path`, que só existe quando o agente roda como subagente; rodando com `--agent` o evento é `Stop` e o campo é `transcript_path`: o `memoria.py parar` precisa aceitar os dois. As pendências do dreaming automático passam a virar cards também no quadro local.
 
-## Medido em 2026-11-29 (Claude Code 2.1.332, WSL2)
-- Agente rodando com `--agent` numa worktree em `<projeto>/.claude/worktrees/` executa os hooks dele.
-- Com `--permission-mode acceptEdits --allowedTools Bash Read Edit Write`, a guarda bloqueou `git reset --hard` e a escrita em `.claude/hooks/guarda.py`; comandos inofensivos rodaram.
-- Agente parou numa dúvida sem escrever código; `--resume <sessão>` só com "opção 2" continuou com o contexto, implementou, testou, commitou e deu push de `tarefa/dobro` para um remoto local.
-- `--output-format json` traz `session_id` e `total_cost_usd`.
-- Em pasta sem confiança marcada, os hooks do agente não rodam: a worktree tem de ficar dentro do projeto.
-
-## Não medido (testar antes de dar como pronto)
-- `gh pr create`, fechar PR e PR de reversão (exige repositório real no GitHub).
-- Link `vscode://` abrindo arquivo a partir do WSL.
-- Se `total_cost_usd` numa retomada é da execução ou acumulado da sessão.
-- `--max-budget-usd` interrompendo no meio e como o card relata isso.
-- Duas tarefas ao mesmo tempo em worktrees diferentes.
-
-## Abordagens consideradas
-- **A. Só a tela local**: barata, mas não muda o papel do usuário.
-- **B. Só o despachante, no quadro do GitHub**: prova a parte difícil sem tela, mas o GitHub não desenha formulário de dúvida.
-- **C. Tela local + despachante (escolhida)**: o dono definiu os três níveis, com o localhost como o único completo.
-
 ## Ordem de construção
 1. Cards em arquivo, comandos iguais aos do GitHub, página só leitura (nível HTML completo).
 2. Servidor com código secreto e comentários.
@@ -134,18 +115,6 @@ Uma tarefa despachada é uma execução normal do agente: `novidades` ao começa
 ## Fica para quem construir
 Aparência da página; nomes dos endpoints; formato exato do texto que o despachante passa ao agente; como a página mostra o diff quando não há remote.
 
-## Andamento
-- **Etapa 1, feita em 2026-11-29**: `scripts/quadro_local.py` (cards em arquivo, comandos iguais aos do GitHub, `comentar`, página só leitura com escape de todo texto, autoteste). Nível `html` ligado ao kit: `CONFIG.md` (`quadro.usar`), pergunta do guia 00, guia 07 passo 4b, template do agente, ficha, validador. Não testado: um agente real usando o quadro `html` numa sessão; a página aberta num navegador.
-- **Etapa 2, feita em 2026-11-29**: `quadro.py servir [porta]`: servidor em 127.0.0.1, código secreto em `.token` (permissão 600) exigido em leitura e escrita, recusa por `Host` e `Origin`, Content-Security-Policy com nonce, página ao vivo (busca o miolo a cada 2 s, não apaga texto sendo digitado) e formulário de comentário por card. Testado: autoteste com as recusas, e o servidor real com `curl`. Não testado: a página num navegador de verdade (só a sintaxe do JavaScript).
-- **Etapa 3, feita em 2026-11-29**: despachante no `quadro_local.py`: `pedir`, `despachar`, execução solta por pedido, worktree em `.claude/worktrees/<chave>` na branch `tarefa/<chave>`, plano primeiro, retomada com `--resume`, modelo/esforço/teto por card, `.env` só quando ligado, uma execução por agente, recado do quadro quando algo impede (agente não commitado, `claude` ausente, tempo, teto). Página: formulário "Novo pedido" e linha de execução no card. `servir` roda o despachante a cada 2 s. Testado: autoteste com `claude` de mentira; execução real em projeto descartável (plano sem código → aprovação → implementou, testou e commitou na branch; a principal ficou intocada; mesma sessão nas três execuções; nenhuma trava sobrando). **Medido: `total_cost_usd` numa sessão retomada é o acumulado da sessão** (0,0092 → 0,0097 → 0,0102 em respostas triviais); o card guarda esse acumulado. Não testado: o formulário "Novo pedido" num navegador; `--max-budget-usd` numa retomada (não sei se o limite conta a sessão inteira ou só a execução); agente com a guarda instalada despachado pelo quadro; duas tarefas ao mesmo tempo.
-- **Etapa 4, feita em 2026-11-29**: dúvidas em card e aprovação do plano.
-  - `pergunta <chave do pedido> "<pergunta>" --opcao "<título>|<explicação>" (2 a 6) --recomendo <n>` cria um card `pergunta` em `Precisa de você` (chave `<pedido>-dN`). O comando, com caminho absoluto, vai no primeiro prompt do agente.
-  - Na página: lista de seleção com a recomendada já marcada, opção "Outra resposta" (exige texto) e campo de comentário. `responder <chave> <n|0> [comentário]` faz o mesmo pelo terminal.
-  - A resposta vira mensagem do dono no pedido pai. O pedido só volta para `Aguardando agente` quando a última dúvida aberta é respondida.
-  - Botão "Aprovar plano" no diálogo do pedido (`plano_primeiro` ligado, plano entregue, ainda não aprovado). Sem aprovação, toda retomada leva o lembrete "o código só começa depois de aprovado".
-  - Defeito corrigido de passagem: comentário do dono feito **durante** uma execução era dado como lido e se perdia. Agora fica pendente e o pedido volta para a fila.
-  - `comentar` e `responder` recusam quando chamados por um agente despachado (`KIT_DESPACHO`): o agente não aprova o próprio plano.
-  - Medido no navegador com um `claude` de mentira: pedido pelo formulário, duas dúvidas, escolha mantida durante as atualizações, "outra resposta" sem texto não envia, pedido retomado com as respostas, plano aprovado pelo botão. Achado no teste: comparar o HTML vivo desfazia a escolha quando algo de fora mexia na página (a captura de tela; uma extensão faria igual); a conversa e as opções agora ficam em `<template>`, que é inerte.
-  - Medido com agente real (Haiku, pedido feito pelo formulário no navegador, US$ 0,01 no total): na primeira execução abriu sozinho duas dúvidas em card, com 3 opções explicadas e recomendação, e não escreveu código; com as respostas, revisou o plano e abriu uma terceira dúvida (o número do teto); com o plano aprovado e essa dúvida ainda aberta, implementou o que não dependia dela, testou e commitou na `tarefa/<chave>`, deixando a principal intocada. Mesma sessão nas três execuções.
-- Etapas 5 a 7: não começadas (entrega com PR e links, desfazer, perguntas iniciais). O nível `local` ainda **não é oferecido** nas perguntas.
-- **Conversa em diálogo (pedido do dono, 2026-11-29).** No quadro servido, clicar no card abre um diálogo com a conversa em balões (agente à esquerda, dono à direita) e o campo de resposta; o card só mostra o resumo. As respostas dos agentes são exibidas com Markdown (`_md`, feito à mão e seguro: escapa tudo antes). No nível `html` (arquivo) a conversa continua dentro do card. Medido no navegador (Chromium sem tela): abrir, digitar durante duas atualizações sem perder o texto, enviar com Ctrl+Enter, fechar com Esc, sem erro de console.
+## Estado
+- Prontos: cards em arquivo, a página (nível `html`), o servidor (`servir`), o despachante, as dúvidas em card com aprovação do plano, e o painel de todos os projetos (`servir --global`).
+- Não começados: entrega com PR e links, desfazer, e oferecer o nível `local` nas perguntas iniciais (hoje ele se liga com `"despacho": true` no `quadro.json`).

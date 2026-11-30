@@ -847,10 +847,6 @@ class Painel:
         """Projeto → agentes que podem receber pedido (só projeto com tarefas pelo quadro)."""
         return {nome: p["quadro"].agentes() for nome, p in sorted(self.projetos.items()) if p["quadro"] and p["quadro"].despacho and p["quadro"].agentes()}
 
-    def filtros(self) -> dict[str, list[str]]:
-        nomes = {a for p in self.projetos.values() for a in p["agentes"]} | {c.get("agente", "") for c in self.cards()}
-        return {"p": sorted(self.projetos), "a": sorted(nomes - {"", "-"})}
-
 
 CSS = """
 :root{color-scheme:dark;--bg:#000;--gelo:rgba(214,232,255,.045);--gelo2:rgba(214,232,255,.085);--lin:rgba(214,232,255,.11);
@@ -1588,11 +1584,6 @@ def _servidor(quadro: "Quadro | Painel", porta: int) -> ThreadingHTTPServer:
             f = {k: v[0] for k, v in urllib.parse.parse_qs(consulta).items() if k in ("p", "a", "v")} if painel else {}
             if painel and caminho == "/tela":
                 return self._responde(200, json.dumps(_tela(painel, f), ensure_ascii=False), "application/json")
-            if painel and caminho == "/status":
-                return self._responde(200, _visao_status(painel, f.get("p", ""), f.get("a", "")), "text/html")
-            if painel and caminho == "/projetos":
-                um = f.get("a", "") in (painel.projetos.get(f.get("p", "")) or {"arquivos": {}})["arquivos"]
-                return self._responde(200, _visao_agente(painel, f["p"], f["a"]) if um else _visao_projetos(painel, f.get("p", ""), f.get("a", "")), "text/html")
             cards = painel.cards(f.get("p", ""), f.get("a", "")) if painel else quadro.cards()
             if caminho == "/cards":
                 return self._responde(200, _colunas(cards, True), "text/html")
@@ -1863,7 +1854,6 @@ def _autoteste() -> int:
             assert all(x in va for x in (">Regras<", ">Autonomia<", "não faz push", "regra aprendida", "coletei 10", "2026-01-02-0900-coleta", "<b>modelo</b>sonnet")) and va.count("data-sec=") == 5 and ">exemplo<" not in va
             assert {c["projeto"] for c in pn.cards()} == {"b", "p"} and [c["titulo"] for c in pn.cards("b")] == ["Do b"]
             assert [c["projeto"] for c in pn.cards(agente="b-dev")] == ["b"] and not pn.cards("so-agentes")
-            assert {"b-dev", "p-dev", "x"} <= set(pn.filtros()["a"]) and pn.filtros()["p"] == ["b", "p", "so-agentes"]
             assert "b" not in pn.agentes() and "p-dev" in pn.agentes()["p"]  # pedido só em projeto com despacho
             assert _raiz_de(Path(tmp), Path(tmp)) is None and 'data-j="b"' in _colunas(pn.cards("b"), True)
             import http.client
@@ -1893,12 +1883,9 @@ def _autoteste() -> int:
                 ta = tela(p="so-agentes", v="agentes", a="x")
                 assert 'class="agente"' in ta["miolo"] and 'data-na="x" class="it sub sel"' in ta["lado"] and 'class="agc"' in tela(p="so-agentes", v="agentes")["miolo"]
                 assert tela(p="nao-existe")["p"] == "b" and pede("GET", "/tela")[0] == 403
-                assert 'class="rel' in pede("GET", f"/status?t={tk}")[1] and pede("GET", "/status")[0] == 403
                 fm = {"projeto": "b", "alvo": "f:formato do relatório"}
                 assert pede("POST", "/gravar", {**fm, "base": json.loads(pede("POST", "/editar", fm, tk)[1])["base"], "texto": "## Por segmento"}, tk)[0] == 200
                 assert Quadro(b).modelo_status() == "## Por segmento\n"
-                assert 'class="agente"' in pede("GET", f"/projetos?t={tk}&p=so-agentes&a=x")[1] and 'class="proj"' in pede("GET", f"/projetos?t={tk}&a=x")[1]
-                assert pede("GET", "/projetos")[0] == 403
                 assert pede("POST", "/comentar", {"projeto": "b", "chave": "api", "texto": "só no b"}, tk)[0] == 200
                 assert Quadro(b)._ler("api")["coluna"] == AGUARDANDO and "só no b" not in json.dumps(q._ler("api"), ensure_ascii=False)
                 assert pede("POST", "/comentar", {"chave": "api", "texto": "sem projeto"}, tk)[0] == 400

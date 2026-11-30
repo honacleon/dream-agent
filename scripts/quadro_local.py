@@ -13,8 +13,8 @@ quando o nível do quadro é `html` ou `local` (guia 07, 4b).
     python3 .claude/quadro.py servir [porta]   (só o humano) liga a página interativa em
                                            http://127.0.0.1:<porta> (padrão 8765): comentar e pedir tarefas
     python3 quadro_local.py servir --global [porta]   (só o humano) o painel de todos os projetos numa
-                                           página só, com filtro de projeto e de agente no topo e as
-                                           sessões ao vivo do herdr (se instalado). Roda de qualquer pasta
+                                           página só, com filtro de projeto e de agente no topo.
+                                           Roda de qualquer pasta
     python3 .claude/quadro.py pedir <agente> <título> <pedido> [--modelo M] [--esforco E] [--teto US$] [--env] [--sem-plano]
                                            (só o humano) abre um pedido de tarefa pontual para um agente
     python3 .claude/quadro.py despachar    (só o humano) roda os pedidos e respostas pendentes, cada um
@@ -510,7 +510,6 @@ class Quadro:
 
 
 GLOBAIS = "(globais)"
-ESTADOS_HERDR = {"working": "trabalhando", "idle": "parado", "blocked": "esperando você", "done": "terminou"}
 
 
 def _raiz_de(pasta: Path, limite: Path) -> Path | None:
@@ -619,7 +618,6 @@ class Painel:
         globais = {f.stem: f for f in sorted((_config() / "agents").glob("*.md"))}
         if globais:  # os agentes da pasta do usuário valem em todo projeto: entram como um projeto à parte
             self.projetos[GLOBAIS] = {"raiz": _config(), "quadro": None, "agentes": list(globais), "arquivos": globais}
-        self._sessoes: tuple[float, list[dict]] = (0.0, [])
 
     def quadro(self, nome: str) -> Quadro:
         q = (self.projetos.get(nome) or {}).get("quadro")
@@ -641,20 +639,6 @@ class Painel:
     def filtros(self) -> dict[str, list[str]]:
         nomes = {a for p in self.projetos.values() for a in p["agentes"]} | {c.get("agente", "") for c in self.cards()}
         return {"p": sorted(self.projetos), "a": sorted(nomes - {"", "-"})}
-
-    def sessoes(self, projeto: str = "") -> list[dict]:
-        agora = datetime.now().timestamp()
-        if agora - self._sessoes[0] > 2:  # a página pede a cada 2 s; mais de uma aba não multiplica as chamadas ao herdr
-            self._sessoes = (agora, _herdr())
-        saida = []
-        for s in self._sessoes[1]:
-            pasta = Path(s.get("cwd") or "")
-            donos = [(len(str(p["raiz"])), nome) for nome, p in self.projetos.items() if pasta == p["raiz"] or p["raiz"] in pasta.parents]
-            dono = max(donos)[1] if donos else ""
-            if projeto in ("", dono):
-                saida.append({"projeto": dono or pasta.name, "titulo": s.get("name") or s.get("terminal_title_stripped") or s.get("agent", ""),
-                              "estado": s.get("agent_status", ""), "pasta": str(pasta)})  # fmt: skip
-        return saida
 
 
 CSS = """
@@ -753,12 +737,6 @@ border-radius:11px;background:var(--gelo)}label.op:has(input){cursor:pointer}
 .filtros{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.filtros label{display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--mut)}
 .filtros select{font:inherit;font-size:13px;padding:5px 10px;border:1px solid var(--lin);border-radius:99px;background:var(--gelo);color:var(--tx);max-width:240px}
 .filtros select:focus-visible{outline:2px solid var(--ac2);outline-offset:2px}
-.sessoes{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
-.ses{display:inline-flex;align-items:center;gap:7px;font-size:12.5px;padding:5px 12px;border-radius:10px;background:var(--gelo);border:1px solid var(--lin);color:var(--mut);max-width:100%}
-.ses::before{content:"";flex:none;width:7px;height:7px;border-radius:50%;background:var(--fila)}.ses b{color:var(--tx);font-weight:600}
-.ses span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:280px}
-.ses.s-working::before{background:var(--fazendo)}.ses.s-blocked{border-color:color-mix(in srgb,var(--voce) 45%,transparent)}.ses.s-blocked::before{background:var(--voce)}
-.ses.s-done::before{background:var(--feito)}
 .pj{padding:1px 8px;border:1px solid var(--lin);border-radius:99px;font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .abas{display:flex;gap:4px;padding:3px;border:1px solid var(--lin);border-radius:99px;background:var(--gelo)}
 .abas button{background:transparent;color:var(--mut);font-weight:500;font-size:13px;padding:4px 14px;border-radius:99px}
@@ -907,13 +885,6 @@ def _opcoes(c: dict, interativo: bool) -> str:
     return f'<div class="ops">{"".join(itens)}</div>'
 
 
-def _sessoes(sessoes: list[dict]) -> str:
-    e = html.escape
-    return ('<div class="sessoes" aria-label="Sessões abertas no herdr">' + "".join(
-        f'<div class="ses s-{e(s["estado"])}" title="{e(s["pasta"])}"><b>{e(s["projeto"])}</b><span>{e(s["titulo"])}</span>'
-        f'{e(ESTADOS_HERDR.get(s["estado"], s["estado"]))}</div>' for s in sessoes) + "</div>") if sessoes else ""  # fmt: skip
-
-
 def _ler_texto(arq: Path, limite: int = 40000) -> str:
     try:
         texto = arq.read_text(encoding="utf-8", errors="replace")
@@ -922,7 +893,7 @@ def _ler_texto(arq: Path, limite: int = 40000) -> str:
     return texto if len(texto) <= limite else texto[:limite] + "\n\n… (cortado: arquivo grande)"
 
 
-def _visao_projetos(painel: "Painel", projeto: str = "", agente: str = "", sessoes: list[dict] | None = None) -> str:
+def _visao_projetos(painel: "Painel", projeto: str = "", agente: str = "") -> str:
     """Cada projeto com os seus agentes e o que cada um faz, nas palavras do `description` do próprio arquivo do agente."""
     e, blocos = html.escape, []
     for nome, p in sorted(painel.projetos.items(), key=lambda par: (par[0] == GLOBAIS, par[0].lower())):
@@ -935,7 +906,7 @@ def _visao_projetos(painel: "Painel", projeto: str = "", agente: str = "", sesso
         onde = "valem em todos os projetos" if nome == GLOBAIS else str(p["raiz"])
         blocos.append(f'<section class="proj"><h2>{e(nome)}<small>{e(onde)}</small></h2>'
                       f'<div class="ags">{itens or "<div class=vazio>Nenhum agente neste projeto</div>"}</div></section>')  # fmt: skip
-    return _sessoes(sessoes or []) + ("".join(blocos) or '<div class="vazio">Nenhum projeto com esse filtro</div>')
+    return "".join(blocos) or '<div class="vazio">Nenhum projeto com esse filtro</div>'
 
 
 def _visao_agente(painel: "Painel", projeto: str, agente: str) -> str:
@@ -975,7 +946,7 @@ def _visao_agente(painel: "Painel", projeto: str, agente: str) -> str:
     )
 
 
-def _colunas(cards: list[dict], interativo: bool = False, sessoes: list[dict] | None = None) -> str:
+def _colunas(cards: list[dict], interativo: bool = False) -> str:
     """O miolo da página. Todo texto de card passa por escape: vem de agentes e pode trazer HTML."""
     e = html.escape
     faixas, contagem = [], {}
@@ -1021,7 +992,7 @@ def _colunas(cards: list[dict], interativo: bool = False, sessoes: list[dict] | 
     resumo = (f'<span class="{"r-voce" if contagem[COLUNAS[0]] else ""}"><b>{contagem[COLUNAS[0]]}</b>precisa{"m" if contagem[COLUNAS[0]] != 1 else ""} de você</span>'
               f'<span><b>{contagem[AGUARDANDO]}</b>aguardando agente</span><span><b>{contagem["Fazendo"]}</b>em andamento</span>'
               f'<span><b>{contagem["Feito"]}</b>feito{"s" if contagem["Feito"] != 1 else ""}</span>')
-    return f'{_sessoes(sessoes or [])}<div class="resumo">{resumo}</div><div class="quadro">{"".join(faixas)}</div>'
+    return f'<div class="resumo">{resumo}</div><div class="quadro">{"".join(faixas)}</div>'
 
 
 JS = """
@@ -1136,8 +1107,7 @@ def _novo(agentes: list[str] | dict[str, list[str]]) -> str:
 
 
 def _html(titulo: str, cards: list[dict], interativo: bool = False, nonce: str = "", agentes: list[str] | dict[str, list[str]] | None = None,
-          filtros: dict[str, list[str]] | None = None, escolha: dict[str, str] | None = None, sessoes: list[dict] | None = None,
-          miolo: str | None = None) -> str:  # fmt: skip
+          filtros: dict[str, list[str]] | None = None, escolha: dict[str, str] | None = None, miolo: str | None = None) -> str:  # fmt: skip
     """Página inteira. Como arquivo: só leitura, recarrega sozinha. Servida: ao vivo, com formulário de comentário."""
     e = html.escape
     barra = ('<div class="filtros">' + "".join(
@@ -1153,7 +1123,7 @@ def _html(titulo: str, cards: list[dict], interativo: bool = False, nonce: str =
         + f'<title>Quadro {e(titulo)}</title><style>{CSS}</style></head><body>'
         f'<header><h1><small>{"Painel" if filtros else "Quadro"}</small>{e(titulo)}</h1>{abas}{barra}{topo}</header>'
         + (f'<div class="antes">{_novo(agentes)}</div>' if interativo and agentes else "")
-        + f'<main>{_colunas(cards, interativo, sessoes) if miolo is None else miolo}</main>'
+        + f'<main>{_colunas(cards, interativo) if miolo is None else miolo}</main>'
         + ('<dialog id="dlg" aria-labelledby="dlg-t"><div class="dh"><div><h2 id="dlg-t"></h2><div class="quem" id="dlg-s"></div><div id="dlg-v"></div>'
            '<button id="dlg-p" type="button" hidden>Aprovar plano</button></div>'
            '<button class="fechar" type="button" aria-label="Fechar">Fechar</button></div><div class="chat" id="dlg-c"></div>'
@@ -1204,19 +1174,17 @@ def _servidor(quadro: "Quadro | Painel", porta: int) -> ThreadingHTTPServer:
             miolo = None
             if painel and (caminho == "/projetos" or (caminho == "/" and f.get("v") != "quadro")):
                 um = f.get("a", "") in (painel.projetos.get(f.get("p", "")) or {"arquivos": {}})["arquivos"]
-                miolo = (_visao_agente(painel, f["p"], f["a"]) if um else
-                         _visao_projetos(painel, f.get("p", ""), f.get("a", ""), painel.sessoes(f.get("p", ""))))  # fmt: skip
+                miolo = _visao_agente(painel, f["p"], f["a"]) if um else _visao_projetos(painel, f.get("p", ""), f.get("a", ""))
             if caminho == "/projetos" and painel:
                 return self._responde(200, miolo, "text/html")
             cards = painel.cards(f.get("p", ""), f.get("a", "")) if painel else quadro.cards()
-            sessoes = painel.sessoes(f.get("p", "")) if painel else None
             if caminho == "/cards":
-                return self._responde(200, _colunas(cards, True, sessoes), "text/html")
+                return self._responde(200, _colunas(cards, True), "text/html")
             if caminho == "/":
                 nonce = secrets.token_urlsafe(12)
                 csp = f"default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-{nonce}'; connect-src 'self'; base-uri 'none'; form-action 'none'"
                 agentes = quadro.agentes() if quadro.despacho else None
-                pag = _html(quadro.titulo, cards, True, nonce, agentes, painel.filtros() if painel else None, f, sessoes, miolo)
+                pag = _html(quadro.titulo, cards, True, nonce, agentes, painel.filtros() if painel else None, f, miolo)
                 return self._responde(200, pag, "text/html", {"Content-Security-Policy": csp})
             self._responde(404, "não existe")
 

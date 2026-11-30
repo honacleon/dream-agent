@@ -28,12 +28,10 @@ Filtro de projeto e de agente no topo, valendo para todas as telas.
 6. **Acabamento**: projeto novo aparece sem religar; quadro do GitHub lido pelo painel; `CONFIG.md` sem conflito
    ao atualizar o kit; primeira versão publicada.
 
-## Decisões em aberto (do dono)
+## Decisões do dono (2026-11-30)
 
-- **Fase 3, permissões**: a permissão de um agente está em dois lugares, o texto da seção de autonomia e a
-  guarda (`guarda.py`), que é quem bloqueia de verdade. Editar só o texto não libera nada. O "alinhar" precisa
-  mudar os dois, e isso é o ponto mais sensível do painel.
-- **Fase 3, git**: cada edição vira commit sozinha, ou fica pendente até o dono mandar?
-- **Fase 4, de onde vem o status**: os agentes do BrandReputation reportam no quadro do GitHub, que o painel
-  ainda não lê. Ou o painel passa a ler o quadro do GitHub, ou o projeto migra para o quadro local.
-- **Fase 4, formato**: o que o relatório diário de cada projeto precisa trazer.
+- **Permissões**: o painel pode alterar a guarda. Editar a permissão de um agente muda o texto dele e a guarda juntos.
+- **Git**: cada edição vira commit sozinha, depois de o dono confirmar na hora.
+- **Status**: os agentes passam a usar o kit completo; o status vem do padrão do kit, não do quadro do GitHub.
+- **Formato do relatório diário**: definido por projeto e editável no painel.
+- **Sessões do herdr**: a faixa de sessões saiu da tela. O herdr segue usado para achar projetos e, na fase 5, para abrir o terminal.

@@ -12,6 +12,9 @@ quando o nível do quadro é `html` ou `local` (guia 07, 4b).
     python3 .claude/quadro.py faxina       arquiva os cards em `Feito` há mais de N dias
     python3 .claude/quadro.py servir [porta]   (só o humano) liga a página interativa em
                                            http://127.0.0.1:<porta> (padrão 8765): comentar e pedir tarefas
+    python3 quadro_local.py servir --global [porta]   (só o humano) o painel de todos os projetos numa
+                                           página só, com filtro de projeto e de agente no topo e as
+                                           sessões ao vivo do herdr (se instalado). Roda de qualquer pasta
     python3 .claude/quadro.py pedir <agente> <título> <pedido> [--modelo M] [--esforco E] [--teto US$] [--env] [--sem-plano]
                                            (só o humano) abre um pedido de tarefa pontual para um agente
     python3 .claude/quadro.py despachar    (só o humano) roda os pedidos e respostas pendentes, cada um
@@ -57,6 +60,7 @@ import subprocess
 import sys
 import tempfile
 import unicodedata
+import urllib.parse
 from datetime import date, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -72,7 +76,7 @@ LIMITE_EXECUCAO = 2 * 3600  # uma execução sem ninguém na frente é interromp
 TRAVA_VELHA = LIMITE_EXECUCAO + 600
 FERRAMENTAS = ("Bash", "Read", "Edit", "Write", "Grep", "Glob", "Agent")
 USO = (
-    "uso: quadro.py criar | ver | pedidos | faxina | servir [porta] | despachar | --autoteste | comentar <chave> <texto> |"
+    "uso: quadro.py criar | ver | pedidos | faxina | servir [--global] [porta] | despachar | --autoteste | comentar <chave> <texto> |"
     " pedir <agente> <título> <pedido> [--modelo M] [--esforco E] [--teto US$] [--env] [--sem-plano] |"
     ' pergunta <chave do pedido> <pergunta> --opcao "<título>|<explicação>" (2 a 6) --recomendo <n> | responder <chave> <n|0> [comentário] |'
     " card <chave> <coluna> <agente> <hash|novo> <título> <você|-> <situação> <linha de hoje>"
@@ -87,6 +91,8 @@ class Recusa(Exception):
 
 def _validar(args: list[str]) -> None:
     sub = args[0] if args else ""
+    if sub == "servir" and args[1:2] == ["--global"]:
+        args = [sub, *args[2:]]  # a porta é conferida do mesmo jeito
     if sub == "servir" and len(args) <= 2 and (len(args) == 1 or (args[1].isdigit() and 1024 <= int(args[1]) <= 65535)):
         return
     if (sub == "despachar" and len(args) == 1) or (sub == "_executar" and len(args) == 2) or (sub == "pedir" and len(args) >= 4):
@@ -140,9 +146,14 @@ def _git(cwd: Path, *args: str) -> tuple[int, str]:
     return r.returncode, (r.stdout if r.returncode == 0 else r.stderr or r.stdout).strip()
 
 
-def _pasta() -> tuple[Path, dict, Path]:
+def _config() -> Path:
+    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+
+
+def _pasta(inicio: Path | None = None) -> tuple[Path, dict, Path]:
     """Pasta dos cards: sempre a da checkout principal, para a worktree de uma tarefa ver o mesmo quadro."""
-    for pasta in (Path.cwd(), *Path.cwd().parents):
+    inicio = inicio or Path.cwd()
+    for pasta in (inicio, *inicio.parents):
         arq = pasta / ".claude" / "quadro.json"
         if arq.is_file():
             conf = json.loads(arq.read_text(encoding="utf-8"))
@@ -156,7 +167,7 @@ def _pasta() -> tuple[Path, dict, Path]:
     if conf.get("memoria", "user") == "project":
         base = raiz / ".claude" / "agent-memory"
     else:
-        base = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "agent-memory"
+        base = _config() / "agent-memory"
     return base / f"{conf['projeto']}-comum" / "quadro", conf, raiz
 
 
@@ -170,11 +181,12 @@ def _gravar(arq: Path, texto: str) -> None:
 
 
 class Quadro:
-    def __init__(self) -> None:
-        self.pasta, conf, self.raiz = _pasta()
+    def __init__(self, inicio: Path | None = None, criar: bool = True) -> None:
+        self.pasta, conf, self.raiz = _pasta(inicio)
         self.titulo, self.dias = conf["projeto"], int(conf.get("arquivar_dias", 14))
         self.despacho = bool(conf.get("despacho"))
-        self.pasta.mkdir(parents=True, exist_ok=True)
+        if criar:  # o painel global só olha: não cria pasta de quadro em projeto que não usa o quadro local
+            self.pasta.mkdir(parents=True, exist_ok=True)
 
     def cards(self) -> list[dict]:
         saida = []
@@ -497,6 +509,115 @@ class Quadro:
             print("---")
 
 
+ESTADOS_HERDR = {"working": "trabalhando", "idle": "parado", "blocked": "esperando você", "done": "terminou"}
+
+
+def _raiz_de(pasta: Path, limite: Path) -> Path | None:
+    """A raiz do projeto que contém `pasta`: a primeira pasta, subindo, com quadro ou agentes. Worktree vira a checkout principal."""
+    for p in (pasta, *pasta.parents):
+        if p == limite or p == p.parent:  # `limite` é a pasta do usuário: os agentes de lá são os globais, não um projeto
+            return None
+        if (p / ".claude" / "quadro.json").is_file() or any((p / ".claude" / "agents").glob("*.md")):
+            if (p / ".git").is_file():
+                rc, lista = _git(p, "worktree", "list", "--porcelain")
+                m = re.search(r"^worktree (.+)$", lista, re.M) if rc == 0 else None
+                return Path(m.group(1)) if m else p
+            return p
+    return None
+
+
+def _herdr() -> list[dict]:
+    """As sessões de agente abertas no herdr. Sem herdr, ou com ele desligado: lista vazia."""
+    try:
+        r = subprocess.run(["herdr", "agent", "list"], capture_output=True, text=True, timeout=3, check=False)
+        return list(json.loads(r.stdout)["result"]["agents"]) if r.returncode == 0 else []
+    except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired):
+        return []
+
+
+def _pastas_conhecidas() -> list[Path]:
+    """Onde o Claude Code já trabalhou (o `cwd` da sessão mais recente de cada pasta de `projects/`) e onde o herdr tem sessão."""
+    pastas = [Path(s["cwd"]) for s in _herdr() if s.get("cwd")]
+    for d in (_config() / "projects").glob("*/"):
+        sessoes = sorted(d.glob("*.jsonl"), key=lambda f: f.stat().st_mtime, reverse=True)
+        for f in sessoes[:1]:
+            try:
+                with f.open(encoding="utf-8", errors="replace") as fh:
+                    for _, linha in zip(range(40), fh):
+                        m = re.search(r'"cwd":\s*("(?:[^"\\]|\\.)*")', linha)
+                        if m:
+                            pastas.append(Path(json.loads(m.group(1))))
+                            break
+            except (OSError, ValueError):
+                continue
+    return pastas
+
+
+class Painel:
+    """Todos os projetos numa página só. Cada projeto continua dono dos seus cards; o painel só junta, filtra e encaminha."""
+
+    titulo, despacho = "todos os projetos", True
+
+    def __init__(self, pastas: list[Path] | None = None) -> None:
+        # shortcut: os projetos são descobertos ao ligar; projeto novo só aparece religando o painel. Redescobrir de tempos em tempos se incomodar.
+        self.pasta = _config() / "agent-memory" / "painel"
+        self.pasta.mkdir(parents=True, exist_ok=True)
+        self.projetos: dict[str, dict] = {}
+        limite, vistas = Path.home(), set()
+        for pasta in pastas if pastas is not None else _pastas_conhecidas():
+            raiz = _raiz_de(pasta, limite) if pasta.is_dir() else None
+            if not raiz or raiz in vistas:
+                continue
+            vistas.add(raiz)
+            try:
+                quadro = Quadro(raiz, criar=False)
+            except (Recusa, OSError, ValueError):
+                quadro = None  # projeto com agentes e sem quadro local: aparece nos filtros e nas sessões, sem cards
+            nome = base = quadro.titulo if quadro else raiz.name
+            n = 1
+            while nome in self.projetos:
+                n += 1
+                nome = f"{base} ({n})"
+            self.projetos[nome] = {"raiz": raiz, "quadro": quadro, "agentes": sorted(a.stem for a in (raiz / ".claude" / "agents").glob("*.md"))}
+        self.globais = sorted(a.stem for a in (_config() / "agents").glob("*.md"))
+        self._sessoes: tuple[float, list[dict]] = (0.0, [])
+
+    def quadro(self, nome: str) -> Quadro:
+        q = (self.projetos.get(nome) or {}).get("quadro")
+        if not q:
+            raise Recusa(2, f"quadro: o projeto [{nome}] não tem quadro local")
+        return q
+
+    def quadros(self) -> list[Quadro]:
+        return [p["quadro"] for p in self.projetos.values() if p["quadro"]]
+
+    def cards(self, projeto: str = "", agente: str = "") -> list[dict]:
+        saida = [{**c, "projeto": nome} for nome, p in self.projetos.items() if p["quadro"] and projeto in ("", nome) for c in p["quadro"].cards()]
+        return sorted((c for c in saida if agente in ("", c.get("agente"))), key=lambda c: c.get("atualizado", ""), reverse=True)
+
+    def agentes(self) -> dict[str, list[str]]:
+        """Projeto → agentes que podem receber pedido (só projeto com tarefas pelo quadro)."""
+        return {nome: p["agentes"] for nome, p in sorted(self.projetos.items()) if p["quadro"] and p["quadro"].despacho and p["agentes"]}
+
+    def filtros(self) -> dict[str, list[str]]:
+        nomes = {a for p in self.projetos.values() for a in p["agentes"]} | set(self.globais) | {c.get("agente", "") for c in self.cards()}
+        return {"p": sorted(self.projetos), "a": sorted(nomes - {"", "-"})}
+
+    def sessoes(self, projeto: str = "") -> list[dict]:
+        agora = datetime.now().timestamp()
+        if agora - self._sessoes[0] > 2:  # a página pede a cada 2 s; mais de uma aba não multiplica as chamadas ao herdr
+            self._sessoes = (agora, _herdr())
+        saida = []
+        for s in self._sessoes[1]:
+            pasta = Path(s.get("cwd") or "")
+            donos = [(len(str(p["raiz"])), nome) for nome, p in self.projetos.items() if pasta == p["raiz"] or p["raiz"] in pasta.parents]
+            dono = max(donos)[1] if donos else ""
+            if projeto in ("", dono):
+                saida.append({"projeto": dono or pasta.name, "titulo": s.get("name") or s.get("terminal_title_stripped") or s.get("agent", ""),
+                              "estado": s.get("agent_status", ""), "pasta": str(pasta)})  # fmt: skip
+        return saida
+
+
 CSS = """
 :root{color-scheme:dark;--bg:#000;--gelo:rgba(214,232,255,.045);--gelo2:rgba(214,232,255,.085);--lin:rgba(214,232,255,.11);
 --tx:#edf2f9;--mut:rgba(222,233,250,.52);--ac:#3d8bff;--ac2:#62a3ff;
@@ -590,6 +711,16 @@ border-radius:11px;background:var(--gelo)}label.op:has(input){cursor:pointer}
 .op small{display:block;color:var(--mut);font-size:13px;margin-top:2px}
 .op em{font-style:normal;font-size:10.5px;font-weight:650;letter-spacing:.06em;text-transform:uppercase;color:var(--feito);margin-left:8px;white-space:nowrap}
 #dlg-f{flex-wrap:wrap}#dlg-o{flex:0 0 100%;max-height:38vh;overflow-y:auto}#dlg-o .ops{margin:0 0 4px}#dlg-p{margin-top:10px}
+.filtros{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.filtros label{display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--mut)}
+.filtros select{font:inherit;font-size:13px;padding:5px 10px;border:1px solid var(--lin);border-radius:99px;background:var(--gelo);color:var(--tx);max-width:240px}
+.filtros select:focus-visible{outline:2px solid var(--ac2);outline-offset:2px}
+.sessoes{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+.ses{display:inline-flex;align-items:center;gap:7px;font-size:12.5px;padding:5px 12px;border-radius:10px;background:var(--gelo);border:1px solid var(--lin);color:var(--mut);max-width:100%}
+.ses::before{content:"";flex:none;width:7px;height:7px;border-radius:50%;background:var(--fila)}.ses b{color:var(--tx);font-weight:600}
+.ses span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:280px}
+.ses.s-working::before{background:var(--fazendo)}.ses.s-blocked{border-color:color-mix(in srgb,var(--voce) 45%,transparent)}.ses.s-blocked::before{background:var(--voce)}
+.ses.s-done::before{background:var(--feito)}
+.pj{padding:1px 8px;border:1px solid var(--lin);border-radius:99px;font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .chave{margin-top:10px;font:11px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:rgba(222,233,250,.32)}
 """
 
@@ -718,7 +849,14 @@ def _opcoes(c: dict, interativo: bool) -> str:
     return f'<div class="ops">{"".join(itens)}</div>'
 
 
-def _colunas(cards: list[dict], interativo: bool = False) -> str:
+def _sessoes(sessoes: list[dict]) -> str:
+    e = html.escape
+    return ('<div class="sessoes" aria-label="Sessões abertas no herdr">' + "".join(
+        f'<div class="ses s-{e(s["estado"])}" title="{e(s["pasta"])}"><b>{e(s["projeto"])}</b><span>{e(s["titulo"])}</span>'
+        f'{e(ESTADOS_HERDR.get(s["estado"], s["estado"]))}</div>' for s in sessoes) + "</div>") if sessoes else ""  # fmt: skip
+
+
+def _colunas(cards: list[dict], interativo: bool = False, sessoes: list[dict] | None = None) -> str:
     """O miolo da página. Todo texto de card passa por escape: vem de agentes e pode trazer HTML."""
     e = html.escape
     faixas, contagem = [], {}
@@ -736,6 +874,8 @@ def _colunas(cards: list[dict], interativo: bool = False) -> str:
             )
             aberto, n = " open" if nome in COLUNAS[:2] else "", len(c.get("eventos", []))
             dados = f' data-k="{chave}" data-t="{e(c.get("titulo", ""))}" data-s="{e(agente)} · {e(nome)}"' if interativo else ""
+            if interativo and c.get("projeto"):
+                dados += f' data-j="{e(c["projeto"])}"'
             ped, ex, ops = c.get("pedido") or {}, c.get("execucao") or {}, _opcoes(c, interativo)
             if ops and interativo:
                 dados += f' data-q="{"a" if c.get("resposta") is None else "r"}"'
@@ -743,6 +883,7 @@ def _colunas(cards: list[dict], interativo: bool = False) -> str:
                 dados += ' data-p="1"'
             blocos.append(
                 f'<article class="card"{dados}><div class="topo"><span class="ag" style="--h:{matiz}"><i>{sigla}</i>{e(agente)}</span>'
+                + (f'<span class="pj">{e(c["projeto"])}</span>' if c.get("projeto") else "") +
                 f'<time title="{e(c.get("atualizado", ""))}">{e(_quando(c.get("atualizado", "")))}</time></div>'
                 f'<h3>{e(c.get("titulo", ""))}</h3>'
                 + (f'<div class="voce"><span>Precisa de você</span>{e(c["voce"])}</div>' if c.get("voce", "-") != "-" else "")
@@ -761,7 +902,7 @@ def _colunas(cards: list[dict], interativo: bool = False) -> str:
     resumo = (f'<span class="{"r-voce" if contagem[COLUNAS[0]] else ""}"><b>{contagem[COLUNAS[0]]}</b>precisa{"m" if contagem[COLUNAS[0]] != 1 else ""} de você</span>'
               f'<span><b>{contagem[AGUARDANDO]}</b>aguardando agente</span><span><b>{contagem["Fazendo"]}</b>em andamento</span>'
               f'<span><b>{contagem["Feito"]}</b>feito{"s" if contagem["Feito"] != 1 else ""}</span>')
-    return f'<div class="resumo">{resumo}</div><div class="quadro">{"".join(faixas)}</div>'
+    return f'{_sessoes(sessoes or [])}<div class="resumo">{resumo}</div><div class="quadro">{"".join(faixas)}</div>'
 
 
 JS = """
@@ -770,9 +911,11 @@ const dlg = document.getElementById('dlg'), dc = document.getElementById('dlg-c'
 const dp = document.getElementById('dlg-p');
 const envia = (rota, corpo) => fetch(rota, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Quadro-Token': t}, body: JSON.stringify(corpo)});
 const falhou = r => { aviso.textContent = 'Não consegui enviar (' + r.status + ')'; aviso.className = 'estado caido'; };
-let aberto = null;
+let aberto = null, proj = null;
+const filtros = [...document.querySelectorAll('.filtros select')];
+const consulta = () => filtros.map(s => s.value ? '&' + s.name + '=' + encodeURIComponent(s.value) : '').join('');
 function pintar(rolar) {  // o diálogo mostra o card aberto; a cada atualização só troca o que mudou e não mexe no que está sendo escrito
-  const c = aberto && main.querySelector('article[data-k="' + CSS.escape(aberto) + '"]');
+  const c = aberto && main.querySelector('article[data-k="' + CSS.escape(aberto) + '"]' + (proj ? '[data-j="' + CSS.escape(proj) + '"]' : ''));
   if (!c) { if (dlg.open) dlg.close(); return; }
   document.getElementById('dlg-t').textContent = c.dataset.t;
   document.getElementById('dlg-s').textContent = c.dataset.s;
@@ -791,7 +934,7 @@ function pintar(rolar) {  // o diálogo mostra o card aberto; a cada atualizaç�
 }
 async function atualizar() {
   try {
-    const r = await fetch('/cards?t=' + encodeURIComponent(t));
+    const r = await fetch('/cards?t=' + encodeURIComponent(t) + consulta());
     if (!r.ok) throw new Error(r.status);
     main.innerHTML = await r.text();
     pintar();
@@ -801,18 +944,18 @@ async function atualizar() {
 main.addEventListener('click', ev => {
   const c = ev.target.closest('article[data-k]');
   if (!c || String(getSelection())) return;  // selecionar texto do card não abre o diálogo
-  aberto = c.dataset.k; dc._h = null; dlg.showModal(); pintar(true); df.querySelector('textarea').focus();
+  aberto = c.dataset.k; proj = c.dataset.j || null; dc._h = null; dlg.showModal(); pintar(true); df.querySelector('textarea').focus();
 });
 dlg.addEventListener('click', ev => { if (ev.target === dlg || ev.target.closest('.fechar')) dlg.close(); });
-dlg.addEventListener('close', () => { aberto = null; });
+dlg.addEventListener('close', () => { aberto = proj = null; });
 df.addEventListener('submit', async ev => {
   ev.preventDefault();
   const a = df.querySelector('textarea'), op = df.querySelector('#dlg-o input:checked'), lista = df.querySelector('#dlg-o input');
   if (!aberto || (lista ? !op || (op.value === '0' && !a.value.trim()) : !a.value.trim())) { a.focus(); return; }
-  const r = lista ? await envia('/responder', {chave: aberto, opcao: +op.value, comentario: a.value}) : await envia('/comentar', {chave: aberto, texto: a.value});
+  const r = lista ? await envia('/responder', {projeto: proj, chave: aberto, opcao: +op.value, comentario: a.value}) : await envia('/comentar', {projeto: proj, chave: aberto, texto: a.value});
   if (r.ok) { a.value = ''; await atualizar(); dc.scrollTop = dc.scrollHeight; } else falhou(r);
 });
-dp.addEventListener('click', async () => { const r = await envia('/aprovar', {chave: aberto}); if (r.ok) await atualizar(); else falhou(r); });
+dp.addEventListener('click', async () => { const r = await envia('/aprovar', {projeto: proj, chave: aberto}); if (r.ok) await atualizar(); else falhou(r); });
 df.addEventListener('keydown', ev => { if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) df.requestSubmit(); });
 const novo = document.getElementById('novo');
 if (novo) novo.addEventListener('submit', async ev => {
@@ -823,15 +966,24 @@ if (novo) novo.addEventListener('submit', async ev => {
   if (r.ok) { novo.titulo.value = ''; novo.texto.value = ''; novo.closest('details').open = false; atualizar(); }
   else { aviso.textContent = 'Pedido recusado: ' + (await r.text()).slice(0, 120); aviso.className = 'estado caido'; }
 });
+filtros.forEach(s => s.addEventListener('change', () => { history.replaceState(null, '', '?t=' + encodeURIComponent(t) + consulta()); atualizar(); }));
+const np = novo && novo.elements.projeto;
+if (np) {  // painel: os agentes do pedido são os do projeto escolhido
+  const mapa = JSON.parse(np.dataset.ag), enche = () => { novo.elements.agente.replaceChildren(...(mapa[np.value] || []).map(a => new Option(a))); };
+  np.addEventListener('change', enche); enche();
+}
 setInterval(atualizar, 2000);
 """
 
 
-def _novo(agentes: list[str]) -> str:
+def _novo(agentes: list[str] | dict[str, list[str]]) -> str:
+    """Uma lista: os agentes deste projeto. Um dicionário projeto → agentes (painel): escolhe-se o projeto primeiro."""
     e = html.escape
+    projeto = (f'<label class="largo">Projeto<select name="projeto" required data-ag="{e(json.dumps(agentes, ensure_ascii=False))}">'
+               + "".join(f"<option>{e(p)}</option>" for p in agentes) + "</select></label>") if isinstance(agentes, dict) else ""  # fmt: skip
     return (
-        '<details class="novo"><summary>Novo pedido</summary><form id="novo">'
-        '<label>Agente<select name="agente" required>' + "".join(f"<option>{e(a)}</option>" for a in agentes) + "</select></label>"
+        '<details class="novo"><summary>Novo pedido</summary><form id="novo">' + projeto +
+        '<label>Agente<select name="agente" required>' + "".join(f"<option>{e(a)}</option>" for a in ([] if projeto else agentes)) + "</select></label>"
         '<label>Modelo<select name="modelo"><option value="">o do agente</option><option value="claude-opus-5-5">Opus 5.5</option>'
         '<option value="claude-sonnet-5-5">Sonnet 5.5</option><option value="claude-haiku-5-5">Haiku 5.5</option></select></label>'
         '<label>Esforço<select name="esforco"><option value="">o do agente</option>'
@@ -845,18 +997,23 @@ def _novo(agentes: list[str]) -> str:
     )
 
 
-def _html(titulo: str, cards: list[dict], interativo: bool = False, nonce: str = "", agentes: list[str] | None = None) -> str:
+def _html(titulo: str, cards: list[dict], interativo: bool = False, nonce: str = "", agentes: list[str] | dict[str, list[str]] | None = None,
+          filtros: dict[str, list[str]] | None = None, escolha: dict[str, str] | None = None, sessoes: list[dict] | None = None) -> str:  # fmt: skip
     """Página inteira. Como arquivo: só leitura, recarrega sozinha. Servida: ao vivo, com formulário de comentário."""
     e = html.escape
+    barra = ('<div class="filtros">' + "".join(
+        f'<label>{rotulo}<select name="{nome}"><option value="">todos</option>'
+        + "".join(f'<option{" selected" if x == (escolha or {}).get(nome) else ""}>{e(x)}</option>' for x in filtros[nome]) + "</select></label>"
+        for nome, rotulo in (("p", "Projeto"), ("a", "Agente"))) + "</div>") if filtros else ""  # fmt: skip
     topo = ('<span class="estado vivo" id="aviso">Ao vivo</span>' if interativo else
             f'<span class="estado">Só leitura · atualiza a cada 5 s · {datetime.now():%H:%M:%S}</span>')
     return (
         '<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
         + ("" if interativo else '<meta http-equiv="refresh" content="5">')
         + f'<title>Quadro {e(titulo)}</title><style>{CSS}</style></head><body>'
-        f'<header><h1><small>Quadro</small>{e(titulo)}</h1>{topo}</header>'
+        f'<header><h1><small>{"Painel" if filtros else "Quadro"}</small>{e(titulo)}</h1>{barra}{topo}</header>'
         + (f'<div class="antes">{_novo(agentes)}</div>' if interativo and agentes else "")
-        + f'<main>{_colunas(cards, interativo)}</main>'
+        + f'<main>{_colunas(cards, interativo, sessoes)}</main>'
         + ('<dialog id="dlg" aria-labelledby="dlg-t"><div class="dh"><div><h2 id="dlg-t"></h2><div class="quem" id="dlg-s"></div><div id="dlg-v"></div>'
            '<button id="dlg-p" type="button" hidden>Aprovar plano</button></div>'
            '<button class="fechar" type="button" aria-label="Fechar">Fechar</button></div><div class="chat" id="dlg-c"></div>'
@@ -874,8 +1031,9 @@ def _token(pasta: Path) -> str:
     return arq.read_text(encoding="utf-8").strip()
 
 
-def _servidor(quadro: "Quadro", porta: int) -> ThreadingHTTPServer:
-    token = _token(quadro.pasta)
+def _servidor(quadro: "Quadro | Painel", porta: int) -> ThreadingHTTPServer:
+    """Serve um quadro (um projeto) ou o painel (todos): no painel, toda escrita diz de que projeto é o card."""
+    token, painel = _token(quadro.pasta), quadro if isinstance(quadro, Painel) else None
 
     class Pedido(BaseHTTPRequestHandler):
         def log_message(self, *a):  # silencioso: o terminal do humano não vira log de acesso
@@ -902,13 +1060,17 @@ def _servidor(quadro: "Quadro", porta: int) -> ThreadingHTTPServer:
             recebido = next((p[2:] for p in consulta.split("&") if p.startswith("t=")), "")
             if not self._permitido(recebido):
                 return self._responde(403, "recusado: use o endereço completo que o `quadro.py servir` imprimiu")
+            f = {k: v[0] for k, v in urllib.parse.parse_qs(consulta).items() if k in ("p", "a")} if painel else {}
+            cards = painel.cards(f.get("p", ""), f.get("a", "")) if painel else quadro.cards()
+            sessoes = painel.sessoes(f.get("p", "")) if painel else None
             if caminho == "/cards":
-                return self._responde(200, _colunas(quadro.cards(), True), "text/html")
+                return self._responde(200, _colunas(cards, True, sessoes), "text/html")
             if caminho == "/":
                 nonce = secrets.token_urlsafe(12)
                 csp = f"default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-{nonce}'; connect-src 'self'; base-uri 'none'; form-action 'none'"
                 agentes = quadro.agentes() if quadro.despacho else None
-                return self._responde(200, _html(quadro.titulo, quadro.cards(), True, nonce, agentes), "text/html", {"Content-Security-Policy": csp})
+                pag = _html(quadro.titulo, cards, True, nonce, agentes, painel.filtros() if painel else None, f, sessoes)
+                return self._responde(200, pag, "text/html", {"Content-Security-Policy": csp})
             self._responde(404, "não existe")
 
         def do_POST(self):
@@ -919,21 +1081,22 @@ def _servidor(quadro: "Quadro", porta: int) -> ThreadingHTTPServer:
                 if not 0 < tamanho <= 20000:
                     raise ValueError
                 dados = json.loads(self.rfile.read(tamanho))
+                alvo = painel.quadro(str(dados.get("projeto") or "")) if painel else quadro
                 if self.path == "/pedir":
-                    quadro.pedir(str(dados.get("agente", "")), str(dados.get("titulo", "")), str(dados.get("texto", "")),
+                    alvo.pedir(str(dados.get("agente", "")), str(dados.get("titulo", "")), str(dados.get("texto", "")),
                                  str(dados.get("modelo", "")), str(dados.get("esforco", "")), float(dados.get("teto") or 0),
                                  dados.get("env") is True, dados.get("plano") is not False)  # fmt: skip
                     return self._responde(200, "ok")
                 if self.path == "/responder":
-                    quadro.responder(str(dados.get("chave", "")), int(dados.get("opcao", -1)), str(dados.get("comentario", "")))
+                    alvo.responder(str(dados.get("chave", "")), int(dados.get("opcao", -1)), str(dados.get("comentario", "")))
                     return self._responde(200, "ok")
                 if self.path == "/aprovar":
-                    quadro.aprovar(str(dados.get("chave", "")))
+                    alvo.aprovar(str(dados.get("chave", "")))
                     return self._responde(200, "ok")
                 if self.path != "/comentar":
                     return self._responde(404, "não existe")
                 _validar(["comentar", str(dados.get("chave", "")), str(dados.get("texto", ""))])
-                quadro.comentar(dados["chave"], dados["texto"], calado=True)
+                alvo.comentar(dados["chave"], dados["texto"], calado=True)
             except Recusa as r:
                 return self._responde(400, str(r))
             except (ValueError, TypeError, AttributeError):
@@ -1112,6 +1275,43 @@ def _autoteste() -> int:
                 raise AssertionError("agente despachado conseguiu despachar")
             pag = _html("p", q.cards(), True, "n", q.agentes())
             assert 'id="novo"' in pag and "<option>p-dev</option>" in pag and "US$ 0.50 de 0.40" in pag
+            # painel: três projetos (um achado de uma subpasta, um só com agentes, um com card de mesma chave)
+            so_ag, b = Path(tmp) / "so-agentes", Path(tmp) / "b"
+            (so_ag / ".claude" / "agents").mkdir(parents=True)
+            (so_ag / ".claude" / "agents" / "x.md").write_text("x", encoding="utf-8")
+            (b / ".claude").mkdir(parents=True)
+            (b / ".claude" / "quadro.json").write_text('{"projeto": "b", "memoria": "project"}', encoding="utf-8")
+            Quadro(b).card("api", "A fazer", "b-dev", "novo", "Do b", "-", "s", "l")
+            pn = Painel([proj / "sub", so_ag, b, proj, Path(tmp) / "nao-existe"])
+            assert sorted(pn.projetos) == ["b", "p", "so-agentes"] and pn.projetos["so-agentes"]["quadro"] is None
+            assert {c["projeto"] for c in pn.cards()} == {"b", "p"} and [c["titulo"] for c in pn.cards("b")] == ["Do b"]
+            assert [c["projeto"] for c in pn.cards(agente="b-dev")] == ["b"] and not pn.cards("so-agentes")
+            assert {"b-dev", "p-dev", "x"} <= set(pn.filtros()["a"]) and pn.filtros()["p"] == ["b", "p", "so-agentes"]
+            assert "b" not in pn.agentes() and "p-dev" in pn.agentes()["p"]  # pedido só em projeto com despacho
+            assert _raiz_de(Path(tmp), Path(tmp)) is None and 'data-j="b"' in _colunas(pn.cards("b"), True)
+            import http.client
+            import threading
+
+            srv = _servidor(pn, 0)
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            try:
+                def pede(metodo: str, rota: str, corpo: dict | None = None, chave: str = "") -> tuple[int, str]:
+                    lig = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=5)
+                    lig.request(metodo, rota, json.dumps(corpo) if corpo else None, {"X-Quadro-Token": chave, "Content-Type": "application/json"})
+                    r = lig.getresponse()
+                    return r.status, r.read().decode()
+
+                tk = _token(pn.pasta)
+                assert pede("GET", "/cards?t=errado")[0] == 403 and pede("POST", "/comentar", {"projeto": "b", "chave": "api", "texto": "oi"})[0] == 403
+                so_b = pede("GET", f"/cards?t={tk}&p=b")[1]
+                assert "Do b" in so_b and "Tela" not in so_b and 'name="p"' in pede("GET", f"/?t={tk}&p=b")[1]
+                assert pede("POST", "/comentar", {"projeto": "b", "chave": "api", "texto": "só no b"}, tk)[0] == 200
+                assert Quadro(b)._ler("api")["coluna"] == AGUARDANDO and "só no b" not in json.dumps(q._ler("api"), ensure_ascii=False)
+                assert pede("POST", "/comentar", {"chave": "api", "texto": "sem projeto"}, tk)[0] == 400
+                assert pede("POST", "/comentar", {"projeto": "so-agentes", "chave": "api", "texto": "x"}, tk)[0] == 400
+            finally:
+                srv.shutdown()
+            assert _validar(["servir", "--global", "9000"]) is None
             q.faxina()
             assert not (q.pasta / "api.json").exists() and (q.pasta / "arquivo" / "api.json").exists()
         finally:
@@ -1127,7 +1327,11 @@ def principal(args: list[str]) -> int:
         return _autoteste()
     try:
         _validar(args)
-        quadro = Quadro()
+        geral = args[:2] == ["servir", "--global"]
+        if geral and os.environ.get("KIT_DESPACHO"):
+            raise Recusa(2, "quadro: `servir` é do humano")
+        args = [args[0], *args[2:]] if geral else args
+        quadro = Painel() if geral else Quadro()
         if args[0] == "card":
             quadro.card(*args[1:])
         elif args[0] in ("comentar", "responder") and os.environ.get("KIT_DESPACHO"):
@@ -1176,14 +1380,16 @@ def principal(args: list[str]) -> int:
                 def ronda():
                     while True:
                         try:
-                            quadro.despachar()
+                            for q in quadro.quadros() if geral else [quadro]:
+                                if q.despacho:
+                                    q.despachar()
                         except Exception as erro:  # a ronda nunca derruba a página
                             print(f"despachante: {erro}", file=sys.stderr)
                         time.sleep(2)
 
                 threading.Thread(target=ronda, daemon=True).start()
             srv = _servidor(quadro, int(args[1]) if len(args) > 1 else 8765)
-            print(f"quadro ao vivo: http://127.0.0.1:{srv.server_port}/?t={_token(quadro.pasta)}\n"
+            print(f"{'painel de ' + str(len(quadro.projetos)) + ' projeto(s)' if geral else 'quadro'} ao vivo: http://127.0.0.1:{srv.server_port}/?t={_token(quadro.pasta)}\n"
                   "Abra esse endereço completo no navegador (o código no fim é a chave; não compartilhe). Ctrl+C desliga.", flush=True)
             try:
                 srv.serve_forever()

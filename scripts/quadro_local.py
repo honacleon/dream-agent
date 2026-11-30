@@ -611,12 +611,16 @@ def _raiz_de(pasta: Path, limite: Path) -> Path | None:
     return None
 
 
+def _checkouts(raiz: Path) -> list[Path]:
+    """A pasta e todas as worktrees do mesmo repositório, sem repetir."""
+    rc, lista = _git(raiz, "worktree", "list", "--porcelain")
+    return list(dict.fromkeys([raiz, *(Path(x) for x in (re.findall(r"^worktree (.+)$", lista, re.M) if rc == 0 else []))]))
+
+
 def _arquivos_agentes(raiz: Path) -> dict[str, Path]:
     """Agente → arquivo, olhando a checkout principal e todas as worktrees: há projeto em que os agentes vivem só numa branch.
     Vale o da principal; sem ele, o mexido por último."""
-    rc, lista = _git(raiz, "worktree", "list", "--porcelain")
-    pastas = [raiz, *(Path(x) for x in (re.findall(r"^worktree (.+)$", lista, re.M) if rc == 0 else []))]
-    arquivos = [f for pasta in dict.fromkeys(pastas) for f in (pasta / ".claude" / "agents").glob("*.md") if f.is_file()]
+    arquivos = [f for pasta in _checkouts(raiz) for f in (pasta / ".claude" / "agents").glob("*.md") if f.is_file()]
     achados: dict[str, Path] = {}
     for f in sorted(arquivos, key=lambda f: (f.parents[2] != raiz, -f.stat().st_mtime)):
         achados.setdefault(f.stem, f)
@@ -763,10 +767,13 @@ class Painel:
             if not raiz or raiz in vistas:
                 continue
             vistas.add(raiz)
-            try:
-                quadro = Quadro(raiz, criar=False)
-            except (Recusa, OSError, ValueError):
-                quadro = None  # projeto com agentes e sem quadro local: aparece nos filtros e nas sessões, sem cards
+            quadro = None  # projeto com agentes e sem quadro local: aparece nos filtros e nas sessões, sem cards
+            for checkout in _checkouts(raiz):  # o quadro.json pode viver só numa branch, como os agentes
+                try:
+                    quadro = Quadro(checkout, criar=False)
+                    break
+                except (Recusa, OSError, ValueError):
+                    continue
             nome = base = quadro.titulo if quadro else raiz.name
             n = 1
             while nome in self.projetos:
@@ -1829,6 +1836,14 @@ def _autoteste() -> int:
             (b / ".claude").mkdir(parents=True)
             (b / ".claude" / "quadro.json").write_text('{"projeto": "b", "memoria": "project"}', encoding="utf-8")
             Quadro(b).card("api", "A fazer", "b-dev", "novo", "Do b", "-", "s", "l")
+            so_wt = Path(tmp) / "so-wt"  # quadro.json só numa worktree: o painel acha o quadro mesmo assim
+            so_wt.mkdir()
+            for cmd in (["init", "-q"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "i"], ["worktree", "add", "-q", str(Path(tmp) / "so-wt-b"), "-b", "b"]):
+                assert _git(so_wt, *cmd)[0] == 0
+            (Path(tmp) / "so-wt-b" / ".claude").mkdir()
+            (Path(tmp) / "so-wt-b" / ".claude" / "quadro.json").write_text('{"projeto": "w", "memoria": "project"}', encoding="utf-8")
+            pw = Painel([Path(tmp) / "so-wt-b"]).projetos["w"]
+            assert pw["quadro"] is not None and pw["raiz"] == so_wt.resolve()
             pn = Painel([proj / "sub", so_ag, b, proj, Path(tmp) / "nao-existe"])
             assert sorted(pn.projetos) == ["b", "p", "so-agentes"] and pn.projetos["so-agentes"]["quadro"] is None
             ag = so_ag / ".claude" / "agents" / "x.md"

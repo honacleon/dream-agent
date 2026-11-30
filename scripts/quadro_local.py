@@ -10,6 +10,9 @@ quando o nível do quadro é `html` ou `local` (guia 07, 4b).
                                            coluna `Aguardando agente`
     python3 .claude/quadro.py comentar <chave> <texto>   comentário do humano (pelo terminal)
     python3 .claude/quadro.py faxina       arquiva os cards em `Feito` há mais de N dias
+    python3 .claude/quadro.py status-modelo   mostra o formato do relatório do dia que o dono definiu para o projeto
+    python3 .claude/quadro.py status <agente> <relatório>   publica o relatório do dia do agente (um por dia: o último
+                                           vale). Chave de card entre colchetes, ex. `[coleta-1234]`, vira link
     python3 .claude/quadro.py servir [porta]   (só o humano) liga a página interativa em
                                            http://127.0.0.1:<porta> (padrão 8765): comentar e pedir tarefas
     python3 quadro_local.py servir --global [porta]   (só o humano) o painel de todos os projetos numa
@@ -77,7 +80,7 @@ LIMITE_EXECUCAO = 2 * 3600  # uma execução sem ninguém na frente é interromp
 TRAVA_VELHA = LIMITE_EXECUCAO + 600
 FERRAMENTAS = ("Bash", "Read", "Edit", "Write", "Grep", "Glob", "Agent")
 USO = (
-    "uso: quadro.py criar | ver | pedidos | faxina | servir [--global] [porta] | despachar | --autoteste | comentar <chave> <texto> |"
+    "uso: quadro.py criar | ver | pedidos | faxina | servir [--global] [porta] | despachar | --autoteste | comentar <chave> <texto> | status-modelo | status <agente> <relatório> |"
     " pedir <agente> <título> <pedido> [--modelo M] [--esforco E] [--teto US$] [--env] [--sem-plano] |"
     ' pergunta <chave do pedido> <pergunta> --opcao "<título>|<explicação>" (2 a 6) --recomendo <n> | responder <chave> <n|0> [comentário] |'
     " card <chave> <coluna> <agente> <hash|novo> <título> <você|-> <situação> <linha de hoje>"
@@ -100,7 +103,11 @@ def _validar(args: list[str]) -> None:
         return
     if (sub == "pergunta" and len(args) >= 9) or (sub == "responder" and len(args) in (3, 4) and args[2].isdigit()):
         return
-    if (sub, len(args)) not in (("ver", 1), ("faxina", 1), ("criar", 1), ("pedidos", 1),
+    if sub == "status" and len(args) == 3:
+        if not AGENTE.fullmatch(args[1]) or not args[2].strip() or len(args[2]) > 20000:
+            raise Recusa(2, "quadro: status <agente> <relatório de 1 a 20000 caracteres>")
+        return
+    if (sub, len(args)) not in (("ver", 1), ("faxina", 1), ("criar", 1), ("pedidos", 1), ("status-modelo", 1),
                                 ("card", 9), ("comentar", 3)):  # fmt: skip
         raise Recusa(2, USO)
     if sub == "comentar":
@@ -476,6 +483,20 @@ class Quadro:
         c["atualizado"] = agora
         self._salvar(c)
 
+    def modelo_status(self) -> str:
+        arq = self.pasta / "status-modelo.md"
+        return arq.read_text(encoding="utf-8") if arq.is_file() else MODELO_STATUS
+
+    def status(self, agente: str, texto: str) -> None:
+        """O relatório do dia de um agente. Um arquivo por agente por dia: publicar de novo no mesmo dia troca o anterior."""
+        _gravar(self.pasta / "status" / f"{date.today().isoformat()}_{agente}.md", texto.strip() + "\n")
+        print(f"status de {agente} publicado ({date.today().isoformat()})")
+
+    def ultimo_status(self, agente: str) -> tuple[str, str] | None:
+        """(dia, texto) do relatório mais recente do agente, ou nada se ele nunca reportou."""
+        arqs = sorted((self.pasta / "status").glob(f"*_{agente}.md"), reverse=True)
+        return (arqs[0].name[:10], arqs[0].read_text(encoding="utf-8", errors="replace")) if arqs else None
+
     def pedidos(self) -> None:
         for c in self.cards():
             if _pedidos(c) and c["coluna"] != AGUARDANDO:
@@ -511,6 +532,16 @@ class Quadro:
 
 
 GLOBAIS = "(globais)"
+MODELO_STATUS = """## O que foi feito
+
+## Números
+Quanto, por frente de trabalho.
+
+## O que faltou e por quê
+
+## Precisa do dono
+Uma linha por assunto, com a chave do card entre colchetes. Exemplo: [coleta-1234] falta a chave nova do serviço.
+"""
 TETO_ALINHAR = 2.0  # US$ por clique em "Alinhar": é manutenção curta; passou disso, algo está errado
 
 
@@ -572,6 +603,10 @@ def _secoes(texto: str) -> list[tuple[str, int, int]]:
 def _alvo_edicao(painel: "Painel", projeto: str, agente: str, alvo: str):
     """O que o dono pode editar pelo painel: uma seção `## ` do agente (`s:<título>`) ou um arquivo da memória dele (`m:<nome>.md`).
     O caminho nunca vem da página: sai do que o painel descobriu. Devolve (arquivo, texto do trecho, arquivo inteiro, monta(novo))."""
+    if alvo == "f:formato do relatório":  # do projeto, não de um agente
+        f = painel.quadro(projeto).pasta / "status-modelo.md"
+        inteiro = f.read_text(encoding="utf-8") if f.is_file() else ""
+        return f, inteiro or MODELO_STATUS, inteiro, lambda novo: novo.rstrip("\n") + "\n"
     arq = (painel.projetos.get(projeto) or {"arquivos": {}})["arquivos"].get(agente)
     if not arq:
         raise Recusa(2, "painel: agente desconhecido")
@@ -593,6 +628,7 @@ def _alvo_edicao(painel: "Painel", projeto: str, agente: str, alvo: str):
 
 def _onde(arq: Path) -> str:
     """Onde a edição vai parar, para o dono confirmar sabendo: repositório e branch, ou o aviso de que não há commit."""
+    arq.parent.mkdir(parents=True, exist_ok=True)
     rc, raiz = _git(arq.parent, "rev-parse", "--show-toplevel")
     if rc != 0:
         return "pasta sem git: grava o arquivo, sem commit"
@@ -887,6 +923,11 @@ border-radius:11px;background:var(--gelo)}label.op:has(input){cursor:pointer}
 #ed-d{flex:1;overflow:auto;margin:0;padding:12px;border:1px solid var(--lin);border-radius:10px;background:rgba(0,0,0,.45);font:12.5px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap}
 #ed-d .mais{color:var(--feito)}#ed-d .menos{color:var(--voce)}#ed-d .trecho{color:var(--mut)}
 #ed-o{font-size:13px;color:var(--espera)}#ed .botoes{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+.rel{background:var(--gelo);border:1px solid var(--lin);border-radius:14px;padding:14px 16px;margin:0 0 12px;max-width:980px;clear:both}
+.rel h3{display:flex;align-items:center;gap:10px;font-size:15px;font-weight:600;margin:0 0 10px}.rel h3 span{font-size:12px;font-weight:500;color:var(--feito);padding:2px 9px;border:1px solid var(--lin);border-radius:99px}
+.rel.velho h3 span{color:var(--espera)}.rel.velho h3:only-child{margin:0}.rel .balao{background:transparent;border:0;padding:0}
+.elo{display:inline;background:transparent;color:var(--ac2);font-weight:500;padding:0;border-radius:4px;text-decoration:underline;text-underline-offset:2px}.elo:hover{background:transparent;color:var(--tx)}
+.esperam{max-width:980px;clear:both}.esperam ul{margin:0;padding-left:18px}.esperam small{display:block;color:var(--mut);font-weight:400}
 .chave{margin-top:10px;font:11px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:rgba(222,233,250,.32)}
 """
 
@@ -1039,6 +1080,44 @@ def _visao_projetos(painel: "Painel", projeto: str = "", agente: str = "") -> st
     return "".join(blocos) or '<div class="vazio">Nenhum projeto com esse filtro</div>'
 
 
+def _visao_status(painel: "Painel", projeto: str = "", agente: str = "") -> str:
+    """O relatório do dia de cada agente, por projeto, e o que está parado esperando o dono. Chave de card citada vira link para o card."""
+    e, hoje, blocos = html.escape, date.today(), []
+    for nome, p in sorted(painel.projetos.items(), key=lambda par: par[0].lower()):
+        q = p["quadro"]
+        if not q or projeto not in ("", nome):
+            continue
+        cards = q.cards()
+        chaves = {c.get("chave") for c in cards}
+
+        def liga(m: re.Match) -> str:
+            return f'<button type="button" class="elo" data-card="{m.group(1)}" data-j="{e(nome)}">{m.group(1)}</button>' if m.group(1) in chaves else m.group(0)
+
+        relatos = ""
+        for a in sorted({*p["agentes"], *(f.stem[11:] for f in (q.pasta / "status").glob("*_*.md")), *(c.get("agente") or "-" for c in cards)} - {"-"}):
+            if agente not in ("", a):
+                continue
+            ult = q.ultimo_status(a)
+            if not ult:
+                relatos += f'<article class="rel velho"><h3>{e(a)}<span>nunca reportou</span></h3></article>'
+                continue
+            dias = (hoje - date.fromisoformat(ult[0])).days
+            quando = "hoje" if dias == 0 else "ontem" if dias == 1 else f"há {dias} dias"
+            texto = re.sub(r"\[([a-z0-9-]{1,60})\]", liga, _md(ult[1]))  # fora da f-string: Python 3.10 não aceita `\` dentro dela
+            relatos += (f'<article class="rel{"" if dias == 0 else " velho"}"><h3>{e(a)}<span title="{ult[0]}">{quando}</span></h3>'
+                        f'<div class="balao">{texto}</div></article>')  # fmt: skip
+        pedem = "".join(
+            f'<li><button type="button" class="elo" data-card="{e(c["chave"])}" data-j="{e(nome)}">{e(c.get("titulo", ""))}</button>'
+            f'<small>{e(c.get("agente", ""))} · {e(c.get("voce", "") if c.get("voce", "-") != "-" else c.get("situacao", ""))}</small></li>'
+            for c in cards if c.get("coluna") == COLUNAS[0] and agente in ("", c.get("agente")))  # fmt: skip
+        blocos.append(
+            f'<section class="proj" data-p="{e(nome)}"><h2>{e(nome)}</h2>'
+            '<button type="button" class="editar" data-ed="f:formato do relatório">Editar formato do relatório</button>'
+            + (f'<div class="voce esperam"><span>Precisa de você</span><ul>{pedem}</ul></div>' if pedem else '<p class="onde">Nada esperando você neste projeto.</p>')
+            + (relatos or '<div class="vazio">Nenhum agente neste projeto</div>') + "</section>")
+    return "".join(blocos) or '<div class="vazio">Nenhum projeto com quadro local nesse filtro</div>'
+
+
 def _visao_agente(painel: "Painel", projeto: str, agente: str) -> str:
     """Um agente por dentro: cada seção do arquivo dele, a memória e as últimas atividades. Só leitura."""
     e, arq = html.escape, painel.projetos[projeto]["arquivos"][agente]
@@ -1171,7 +1250,7 @@ function pintar(rolar) {  // o diálogo mostra o card aberto; a cada atualizaç�
 }
 async function atualizar() {
   try {
-    const r = await fetch((visao === 'quadro' ? '/cards' : '/projetos') + '?t=' + encodeURIComponent(t) + consulta());
+    const r = await fetch((visao === 'quadro' ? '/cards' : visao === 'status' ? '/status' : '/projetos') + '?t=' + encodeURIComponent(t) + consulta());
     if (!r.ok) throw new Error(r.status);
     const h = await r.text();
     if (main._h !== h) main.innerHTML = main._h = h;  // sem mudança, não redesenha: a seção aberta e a rolagem ficam onde estão
@@ -1181,7 +1260,13 @@ async function atualizar() {
 }
 main.addEventListener('click', ev => {
   const ir = ev.target.closest('button[data-a]'), sec = ev.target.closest('button[data-sec]'), bed = ev.target.closest('button[data-ed]');
-  if (bed) return abreEdicao(bed.closest('.agente').dataset, bed.dataset.ed);
+  if (bed) return abreEdicao(bed.closest('[data-p]').dataset, bed.dataset.ed);
+  const elo = ev.target.closest('button[data-card]');
+  if (elo) {  // do status direto para a conversa do card, no quadro do projeto dele
+    filtros.forEach(s => { s.value = s.name === 'p' ? elo.dataset.j : ''; });
+    visao = 'quadro'; aberto = elo.dataset.card; proj = elo.dataset.j;
+    return mostra().then(() => { if (main.querySelector('article[data-k="' + CSS.escape(aberto) + '"]')) { dc._h = null; dlg.showModal(); pintar(true); } });
+  }
   if (ev.target.id === 'alinhar') {
     const d = ev.target.closest('.agente').dataset;
     if (confirm('Alinhar o agente ' + d.a + '? O kit ajusta a guarda ao texto atual, testa e commita. Isso usa o modelo (até US$ 2).'))
@@ -1231,7 +1316,7 @@ async function abreEdicao(d, alvo) {
   if (!r.ok) return falhou(r);
   const j = await r.json();
   edicao = {projeto: d.p, agente: d.a, alvo, base: j.base};
-  document.getElementById('ed-t').textContent = d.a + ' · ' + alvo.slice(2);
+  document.getElementById('ed-t').textContent = (d.a || d.p) + ' · ' + alvo.slice(2);
   ed.querySelector('textarea').value = j.texto; etapa(false); ed.showModal(); ed.querySelector('textarea').focus();
 }
 if (ed) {
@@ -1290,7 +1375,7 @@ def _html(titulo: str, cards: list[dict], interativo: bool = False, nonce: str =
         f'<label>{rotulo}<select name="{nome}"><option value="">todos</option>'
         + "".join(f'<option{" selected" if x == (escolha or {}).get(nome) else ""}>{e(x)}</option>' for x in filtros[nome]) + "</select></label>"
         for nome, rotulo in (("p", "Projeto"), ("a", "Agente"))) + "</div>") if filtros else ""  # fmt: skip
-    abas = '<nav class="abas" aria-label="Visão"><button type="button" data-v="projetos">Projetos</button><button type="button" data-v="quadro">Quadro</button></nav>' if filtros else ""
+    abas = '<nav class="abas" aria-label="Visão"><button type="button" data-v="projetos">Projetos</button><button type="button" data-v="status">Status</button><button type="button" data-v="quadro">Quadro</button></nav>' if filtros else ""
     topo = ('<span class="estado vivo" id="aviso">Ao vivo</span>' if interativo else
             f'<span class="estado">Só leitura · atualiza a cada 5 s · {datetime.now():%H:%M:%S}</span>')
     return (
@@ -1353,10 +1438,12 @@ def _servidor(quadro: "Quadro | Painel", porta: int) -> ThreadingHTTPServer:
                 return self._responde(403, "recusado: use o endereço completo que o `quadro.py servir` imprimiu")
             f = {k: v[0] for k, v in urllib.parse.parse_qs(consulta).items() if k in ("p", "a", "v")} if painel else {}
             miolo = None
-            if painel and (caminho == "/projetos" or (caminho == "/" and f.get("v") != "quadro")):
+            if painel and (caminho == "/status" or (caminho == "/" and f.get("v") == "status")):
+                miolo = _visao_status(painel, f.get("p", ""), f.get("a", ""))
+            elif painel and (caminho == "/projetos" or (caminho == "/" and f.get("v") != "quadro")):
                 um = f.get("a", "") in (painel.projetos.get(f.get("p", "")) or {"arquivos": {}})["arquivos"]
                 miolo = _visao_agente(painel, f["p"], f["a"]) if um else _visao_projetos(painel, f.get("p", ""), f.get("a", ""))
-            if caminho == "/projetos" and painel:
+            if caminho in ("/projetos", "/status") and painel:
                 return self._responde(200, miolo, "text/html")
             cards = painel.cards(f.get("p", ""), f.get("a", "")) if painel else quadro.cards()
             if caminho == "/cards":
@@ -1392,7 +1479,7 @@ def _servidor(quadro: "Quadro | Painel", porta: int) -> ThreadingHTTPServer:
                     if self.path == "/gravar":
                         if novo == inteiro:
                             return self._responde(400, "nada muda")
-                        return self._responde(200, _gravar_commit(arq, inteiro, novo, f"painel: {ag}: edita {onde[2:]}"))
+                        return self._responde(200, _gravar_commit(arq, inteiro, novo, f"painel: {ag or dados.get('projeto')}: edita {onde[2:]}"))
                     diff = "".join(
                         f'<span class="{"mais" if x[:1] == "+" else "menos" if x[:1] == "-" else "trecho" if x[:1] == "@" else ""}">{html.escape(x)}</span>\n'
                         for x in list(difflib.unified_diff(inteiro.split("\n"), novo.split("\n"), lineterm="", n=2))[2:])
@@ -1643,6 +1730,10 @@ def _autoteste() -> int:
                 assert pede("GET", "/cards?t=errado")[0] == 403 and pede("POST", "/comentar", {"projeto": "b", "chave": "api", "texto": "oi"})[0] == 403
                 so_b = pede("GET", f"/cards?t={tk}&p=b")[1]
                 assert "Do b" in so_b and "Tela" not in so_b and 'name="p"' in pede("GET", f"/?t={tk}&p=b")[1]
+                assert 'class="rel' in pede("GET", f"/status?t={tk}")[1] and 'class="rel' in pede("GET", f"/?t={tk}&v=status")[1] and pede("GET", "/status")[0] == 403
+                fm = {"projeto": "b", "alvo": "f:formato do relatório"}
+                assert pede("POST", "/gravar", {**fm, "base": json.loads(pede("POST", "/editar", fm, tk)[1])["base"], "texto": "## Por segmento"}, tk)[0] == 200
+                assert Quadro(b).modelo_status() == "## Por segmento\n"
                 assert 'class="agente"' in pede("GET", f"/projetos?t={tk}&p=so-agentes&a=x")[1] and 'class="proj"' in pede("GET", f"/projetos?t={tk}&a=x")[1]
                 assert pede("GET", "/projetos")[0] == 403 and 'class="quadro"' in pede("GET", f"/?t={tk}&v=quadro")[1] and 'class="proj"' in pede("GET", f"/?t={tk}")[1]
                 assert pede("POST", "/comentar", {"projeto": "b", "chave": "api", "texto": "só no b"}, tk)[0] == 200
@@ -1684,7 +1775,27 @@ def _autoteste() -> int:
                     assert "Último alinhamento" in _visao_agente(pn, "so-agentes", "x")
             finally:
                 srv.shutdown()
-            assert _validar(["servir", "--global", "9000"]) is None
+            assert _validar(["servir", "--global", "9000"]) is None and _validar(["status", "p-dev", "x"]) is None
+            for ruim in (["status", "p dev", "x"], ["status", "p-dev", " "], ["status", "p-dev"], ["status-modelo", "x"]):
+                try:
+                    _validar(ruim)
+                except Recusa as r:
+                    assert r.codigo == 2
+                else:
+                    raise AssertionError(ruim)
+            # status: o relatório do dia, o atrasado, quem nunca reportou, e a chave de card virando link
+            assert "Precisa do dono" in q.modelo_status() and q.ultimo_status("p-dev") is None
+            (q.pasta / "status").mkdir(exist_ok=True)
+            (q.pasta / "status" / "2020-01-01_p-dev.md").write_text("velho", encoding="utf-8")
+            vs = _visao_status(pn, "p")
+            assert "há " in vs and "velho" in vs and 'data-ed="f:formato do relatório"' in vs
+            assert principal(["status", "p-dev", "## Coleta\nbancos: 10 <b>ok</b>\nfalhou [api] e [nao-existe]"]) == 0
+            assert q.ultimo_status("p-dev")[0] == date.today().isoformat() and principal(["status-modelo"]) == 0
+            vs = _visao_status(pn)
+            assert ">hoje<" in vs and 'data-card="api" data-j="p"' in vs and "[nao-existe]" in vs and "&lt;b&gt;ok" in vs
+            assert "nunca reportou" in _visao_status(pn, "b") and "p-dev" not in _visao_status(pn, "p", "outro") and "so-agentes" not in vs
+            alvo_f = _alvo_edicao(pn, "p", "", "f:formato do relatório")
+            assert alvo_f[1] == MODELO_STATUS and alvo_f[2] == "" and alvo_f[3]("## Coleta por segmento") == "## Coleta por segmento\n"
             q.faxina()
             assert not (q.pasta / "api.json").exists() and (q.pasta / "arquivo" / "api.json").exists()
         finally:
@@ -1726,6 +1837,10 @@ def principal(args: list[str]) -> int:
             quadro.faxina()
         elif args[0] == "ver":
             quadro.ver()
+        elif args[0] == "status-modelo":
+            print(quadro.modelo_status())
+        elif args[0] == "status":
+            quadro.status(args[1], args[2])
         elif args[0] == "pedir":
             if os.environ.get("KIT_DESPACHO"):
                 raise Recusa(2, "quadro: `pedir` é do humano")

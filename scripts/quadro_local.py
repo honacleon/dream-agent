@@ -13,8 +13,8 @@ quando o nível do quadro é `html` ou `local` (guia 07, 4b).
     python3 .claude/quadro.py servir [porta]   (só o humano) liga a página interativa em
                                            http://127.0.0.1:<porta> (padrão 8765): comentar e pedir tarefas
     python3 quadro_local.py servir --global [porta]   (só o humano) o painel de todos os projetos numa
-                                           página só, com filtro de projeto e de agente no topo e as
-                                           sessões ao vivo do herdr (se instalado). Roda de qualquer pasta
+                                           página só, com filtro de projeto e de agente no topo.
+                                           Roda de qualquer pasta
     python3 .claude/quadro.py pedir <agente> <título> <pedido> [--modelo M] [--esforco E] [--teto US$] [--env] [--sem-plano]
                                            (só o humano) abre um pedido de tarefa pontual para um agente
     python3 .claude/quadro.py despachar    (só o humano) roda os pedidos e respostas pendentes, cada um
@@ -509,7 +509,7 @@ class Quadro:
             print("---")
 
 
-ESTADOS_HERDR = {"working": "trabalhando", "idle": "parado", "blocked": "esperando você", "done": "terminou"}
+GLOBAIS = "(globais)"
 
 
 def _raiz_de(pasta: Path, limite: Path) -> Path | None:
@@ -523,6 +523,41 @@ def _raiz_de(pasta: Path, limite: Path) -> Path | None:
                 m = re.search(r"^worktree (.+)$", lista, re.M) if rc == 0 else None
                 return Path(m.group(1)) if m else p
             return p
+    return None
+
+
+def _arquivos_agentes(raiz: Path) -> dict[str, Path]:
+    """Agente → arquivo, olhando a checkout principal e todas as worktrees: há projeto em que os agentes vivem só numa branch.
+    Vale o da principal; sem ele, o mexido por último."""
+    rc, lista = _git(raiz, "worktree", "list", "--porcelain")
+    pastas = [raiz, *(Path(x) for x in (re.findall(r"^worktree (.+)$", lista, re.M) if rc == 0 else []))]
+    arquivos = [f for pasta in dict.fromkeys(pastas) for f in (pasta / ".claude" / "agents").glob("*.md")]
+    achados: dict[str, Path] = {}
+    for f in sorted(arquivos, key=lambda f: (f.parents[2] != raiz, -f.stat().st_mtime)):
+        achados.setdefault(f.stem, f)
+    return dict(sorted(achados.items()))
+
+
+def _cabecalho(texto: str) -> tuple[dict[str, str], str]:
+    """O frontmatter de um agente (só as chaves de primeiro nível, de uma linha) e o corpo."""
+    m = re.match(r"---\r?\n(.*?)\r?\n---[ \t]*\r?\n?(.*)", texto, re.S)
+    if not m:
+        return {}, texto
+    cab = {}
+    for linha in m.group(1).splitlines():
+        par = re.match(r"([A-Za-z_][\w-]*):[ \t]*(.*)", linha)
+        if par:
+            v = par.group(2).strip()
+            cab[par.group(1)] = v[1 : v.rfind(v[0])] if v[:1] in ("'", '"') and v.rfind(v[0]) > 0 else re.sub(r"\s+#.*$", "", v)
+    return cab, m.group(2)
+
+
+def _memoria_de(arquivo: Path, nome: str) -> Path | None:
+    """A pasta de memória do agente, onde quer que o escopo a tenha posto (guia 05)."""
+    checkout = arquivo.parents[2]
+    for pasta in (_config() / "agent-memory" / nome, checkout / ".claude" / "agent-memory" / nome, checkout / ".claude" / "agent-memory-local" / nome):
+        if pasta.is_dir():
+            return pasta
     return None
 
 
@@ -578,9 +613,11 @@ class Painel:
             while nome in self.projetos:
                 n += 1
                 nome = f"{base} ({n})"
-            self.projetos[nome] = {"raiz": raiz, "quadro": quadro, "agentes": sorted(a.stem for a in (raiz / ".claude" / "agents").glob("*.md"))}
-        self.globais = sorted(a.stem for a in (_config() / "agents").glob("*.md"))
-        self._sessoes: tuple[float, list[dict]] = (0.0, [])
+            arquivos = _arquivos_agentes(raiz)
+            self.projetos[nome] = {"raiz": raiz, "quadro": quadro, "agentes": list(arquivos), "arquivos": arquivos}
+        globais = {f.stem: f for f in sorted((_config() / "agents").glob("*.md"))}
+        if globais:  # os agentes da pasta do usuário valem em todo projeto: entram como um projeto à parte
+            self.projetos[GLOBAIS] = {"raiz": _config(), "quadro": None, "agentes": list(globais), "arquivos": globais}
 
     def quadro(self, nome: str) -> Quadro:
         q = (self.projetos.get(nome) or {}).get("quadro")
@@ -597,25 +634,11 @@ class Painel:
 
     def agentes(self) -> dict[str, list[str]]:
         """Projeto → agentes que podem receber pedido (só projeto com tarefas pelo quadro)."""
-        return {nome: p["agentes"] for nome, p in sorted(self.projetos.items()) if p["quadro"] and p["quadro"].despacho and p["agentes"]}
+        return {nome: p["quadro"].agentes() for nome, p in sorted(self.projetos.items()) if p["quadro"] and p["quadro"].despacho and p["quadro"].agentes()}
 
     def filtros(self) -> dict[str, list[str]]:
-        nomes = {a for p in self.projetos.values() for a in p["agentes"]} | set(self.globais) | {c.get("agente", "") for c in self.cards()}
+        nomes = {a for p in self.projetos.values() for a in p["agentes"]} | {c.get("agente", "") for c in self.cards()}
         return {"p": sorted(self.projetos), "a": sorted(nomes - {"", "-"})}
-
-    def sessoes(self, projeto: str = "") -> list[dict]:
-        agora = datetime.now().timestamp()
-        if agora - self._sessoes[0] > 2:  # a página pede a cada 2 s; mais de uma aba não multiplica as chamadas ao herdr
-            self._sessoes = (agora, _herdr())
-        saida = []
-        for s in self._sessoes[1]:
-            pasta = Path(s.get("cwd") or "")
-            donos = [(len(str(p["raiz"])), nome) for nome, p in self.projetos.items() if pasta == p["raiz"] or p["raiz"] in pasta.parents]
-            dono = max(donos)[1] if donos else ""
-            if projeto in ("", dono):
-                saida.append({"projeto": dono or pasta.name, "titulo": s.get("name") or s.get("terminal_title_stripped") or s.get("agent", ""),
-                              "estado": s.get("agent_status", ""), "pasta": str(pasta)})  # fmt: skip
-        return saida
 
 
 CSS = """
@@ -714,13 +737,26 @@ border-radius:11px;background:var(--gelo)}label.op:has(input){cursor:pointer}
 .filtros{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.filtros label{display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--mut)}
 .filtros select{font:inherit;font-size:13px;padding:5px 10px;border:1px solid var(--lin);border-radius:99px;background:var(--gelo);color:var(--tx);max-width:240px}
 .filtros select:focus-visible{outline:2px solid var(--ac2);outline-offset:2px}
-.sessoes{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
-.ses{display:inline-flex;align-items:center;gap:7px;font-size:12.5px;padding:5px 12px;border-radius:10px;background:var(--gelo);border:1px solid var(--lin);color:var(--mut);max-width:100%}
-.ses::before{content:"";flex:none;width:7px;height:7px;border-radius:50%;background:var(--fila)}.ses b{color:var(--tx);font-weight:600}
-.ses span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:280px}
-.ses.s-working::before{background:var(--fazendo)}.ses.s-blocked{border-color:color-mix(in srgb,var(--voce) 45%,transparent)}.ses.s-blocked::before{background:var(--voce)}
-.ses.s-done::before{background:var(--feito)}
 .pj{padding:1px 8px;border:1px solid var(--lin);border-radius:99px;font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.abas{display:flex;gap:4px;padding:3px;border:1px solid var(--lin);border-radius:99px;background:var(--gelo)}
+.abas button{background:transparent;color:var(--mut);font-weight:500;font-size:13px;padding:4px 14px;border-radius:99px}
+.abas button:hover{background:var(--gelo2);color:var(--tx)}.abas button.ativa{background:var(--ac);color:#fff}
+.proj{margin-bottom:28px}.proj h2,.agente h2{font-size:17px;font-weight:600;margin:0 0 12px;letter-spacing:-.01em}
+.proj h2 small{display:block;font-weight:400;font-size:12px;color:var(--mut);margin-top:2px;overflow-wrap:anywhere}
+.ags{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px}
+.agc{display:block;text-align:left;font-weight:400;background:var(--gelo);border:1px solid var(--lin);border-radius:14px;padding:14px 16px;color:var(--tx)}
+.agc:hover{background:var(--gelo2);border-color:color-mix(in srgb,var(--ac) 45%,var(--lin))}.agc b{display:block;font-size:15px;font-weight:600;margin-bottom:5px}
+.agc span{display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;color:var(--mut);font-size:13.5px}
+.voltar{background:transparent;color:var(--mut);border:1px solid var(--lin);font-weight:500;font-size:12.5px;padding:5px 11px;margin-bottom:14px}
+.voltar:hover{background:var(--gelo2);color:var(--tx)}.agente h2{font-size:20px;margin-bottom:6px}.desc{margin:0 0 12px;color:var(--mut);max-width:900px}
+.fichas{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:22px}.fichas span{font-size:12.5px;padding:4px 11px;border-radius:99px;background:var(--gelo);border:1px solid var(--lin);overflow-wrap:anywhere}
+.fichas b{color:var(--mut);font-weight:500;margin-right:6px}
+.duas{display:grid;grid-template-columns:220px minmax(0,1fr);gap:24px;align-items:start}.duas nav{display:grid;gap:2px;position:sticky;top:76px}
+.duas nav button{text-align:left;background:transparent;color:var(--mut);font-weight:500;font-size:13.5px;padding:7px 12px;border-radius:9px}
+.duas nav button:hover{background:var(--gelo);color:var(--tx)}.duas nav button.ativa{background:var(--gelo2);color:var(--tx)}
+.sec h3{font-size:15.5px;font-weight:600;margin:0 0 12px}.sec .balao{border-radius:13px;padding:14px 16px;max-width:900px}.sec details{margin:0 0 10px;border:0;padding:0}
+.sec details .balao{margin-top:8px}.onde{font:12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--mut);margin:0 0 12px;overflow-wrap:anywhere}
+@media (max-width:720px){.duas{grid-template-columns:1fr}.duas nav{position:static;grid-auto-flow:column;overflow-x:auto}}
 .chave{margin-top:10px;font:11px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:rgba(222,233,250,.32)}
 """
 
@@ -849,14 +885,68 @@ def _opcoes(c: dict, interativo: bool) -> str:
     return f'<div class="ops">{"".join(itens)}</div>'
 
 
-def _sessoes(sessoes: list[dict]) -> str:
-    e = html.escape
-    return ('<div class="sessoes" aria-label="Sessões abertas no herdr">' + "".join(
-        f'<div class="ses s-{e(s["estado"])}" title="{e(s["pasta"])}"><b>{e(s["projeto"])}</b><span>{e(s["titulo"])}</span>'
-        f'{e(ESTADOS_HERDR.get(s["estado"], s["estado"]))}</div>' for s in sessoes) + "</div>") if sessoes else ""  # fmt: skip
+def _ler_texto(arq: Path, limite: int = 40000) -> str:
+    try:
+        texto = arq.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    return texto if len(texto) <= limite else texto[:limite] + "\n\n… (cortado: arquivo grande)"
 
 
-def _colunas(cards: list[dict], interativo: bool = False, sessoes: list[dict] | None = None) -> str:
+def _visao_projetos(painel: "Painel", projeto: str = "", agente: str = "") -> str:
+    """Cada projeto com os seus agentes e o que cada um faz, nas palavras do `description` do próprio arquivo do agente."""
+    e, blocos = html.escape, []
+    for nome, p in sorted(painel.projetos.items(), key=lambda par: (par[0] == GLOBAIS, par[0].lower())):
+        if projeto not in ("", nome) or (agente and agente not in p["arquivos"]):
+            continue
+        itens = "".join(
+            f'<button type="button" class="agc" data-p="{e(nome)}" data-a="{e(a)}"><b>{e(a)}</b>'
+            f'<span>{e(_cabecalho(_ler_texto(arq, 6000))[0].get("description", "") or "Sem descrição no arquivo do agente.")}</span></button>'
+            for a, arq in p["arquivos"].items() if agente in ("", a))  # fmt: skip
+        onde = "valem em todos os projetos" if nome == GLOBAIS else str(p["raiz"])
+        blocos.append(f'<section class="proj"><h2>{e(nome)}<small>{e(onde)}</small></h2>'
+                      f'<div class="ags">{itens or "<div class=vazio>Nenhum agente neste projeto</div>"}</div></section>')  # fmt: skip
+    return "".join(blocos) or '<div class="vazio">Nenhum projeto com esse filtro</div>'
+
+
+def _visao_agente(painel: "Painel", projeto: str, agente: str) -> str:
+    """Um agente por dentro: cada seção do arquivo dele, a memória e as últimas atividades. Só leitura."""
+    e, arq = html.escape, painel.projetos[projeto]["arquivos"][agente]
+    cab, corpo = _cabecalho(_ler_texto(arq))
+    marca = re.search(r"<!--\s*criar-agente[^>]*-->\s*$", corpo)
+    secoes, cerca = [["Apresentação", []]], False
+    for linha in corpo.splitlines():
+        cerca ^= linha.lstrip().startswith("```")  # `## ` dentro de bloco de código é exemplo, não seção
+        titulo = None if cerca else re.match(r"## +(.+?)[ \t]*$", linha)
+        if titulo:
+            secoes.append([titulo.group(1), []])
+        elif secoes[-1][1] or not linha.startswith("# "):  # o `# Nome` do topo já está no cabeçalho da tela
+            secoes[-1][1].append(linha)
+    paineis = [(titulo, f'<div class="balao">{_md(texto)}</div>') for titulo, linhas in secoes if (texto := "\n".join(linhas).strip())]
+    mem = _memoria_de(arq, cab.get("name") or agente)
+    if mem:
+        arquivos = "".join(f'<details><summary>{e(f.name)}</summary><div class="balao">{_md(_ler_texto(f))}</div></details>' for f in sorted(mem.glob("*.md")))
+        paineis.append(("Arquivos de memória", f'<p class="onde">{e(str(mem))}</p>' + (arquivos or '<div class="vazio">Pasta de memória vazia</div>')))
+        diario = sorted((mem / "diario").glob("*.md"), reverse=True)[:10]
+        paineis.append(("Últimas atividades", "".join(
+            f'<details{" open" if i == 0 else ""}><summary>{e(f.stem)}</summary><div class="balao">{_md(_ler_texto(f))}</div></details>'
+            for i, f in enumerate(diario)) or '<div class="vazio">Nenhuma nota no diário ainda</div>'))  # fmt: skip
+    else:
+        paineis.append(("Arquivos de memória", '<div class="vazio">Este agente não tem pasta de memória</div>'))
+    fichas = [("modelo", cab.get("model")), ("ferramentas", cab.get("tools")), ("memória", cab.get("memory")),
+              ("padrão do kit", "sim" if marca else "não"), ("arquivo", str(arq))]  # fmt: skip
+    return (
+        f'<div class="agente"><button type="button" class="voltar" data-p="{e(projeto)}" data-a="">← {e(projeto)}</button>'
+        f'<h2>{e(cab.get("name") or agente)}</h2><p class="desc">{e(cab.get("description", ""))}</p>'
+        '<div class="fichas">' + "".join(f"<span><b>{e(k)}</b>{e(v)}</span>" for k, v in fichas if v) + "</div>"
+        '<div class="duas"><nav aria-label="Seções do agente">'
+        + "".join(f'<button type="button" data-sec="{i}"{" class=ativa" if i == 0 else ""}>{e(titulo)}</button>' for i, (titulo, _) in enumerate(paineis))
+        + "</nav><div>" + "".join(f'<section class="sec"{"" if i == 0 else " hidden"}><h3>{e(titulo)}</h3>{conteudo}</section>' for i, (titulo, conteudo) in enumerate(paineis))
+        + "</div></div></div>"
+    )
+
+
+def _colunas(cards: list[dict], interativo: bool = False) -> str:
     """O miolo da página. Todo texto de card passa por escape: vem de agentes e pode trazer HTML."""
     e = html.escape
     faixas, contagem = [], {}
@@ -902,7 +992,7 @@ def _colunas(cards: list[dict], interativo: bool = False, sessoes: list[dict] | 
     resumo = (f'<span class="{"r-voce" if contagem[COLUNAS[0]] else ""}"><b>{contagem[COLUNAS[0]]}</b>precisa{"m" if contagem[COLUNAS[0]] != 1 else ""} de você</span>'
               f'<span><b>{contagem[AGUARDANDO]}</b>aguardando agente</span><span><b>{contagem["Fazendo"]}</b>em andamento</span>'
               f'<span><b>{contagem["Feito"]}</b>feito{"s" if contagem["Feito"] != 1 else ""}</span>')
-    return f'{_sessoes(sessoes or [])}<div class="resumo">{resumo}</div><div class="quadro">{"".join(faixas)}</div>'
+    return f'<div class="resumo">{resumo}</div><div class="quadro">{"".join(faixas)}</div>'
 
 
 JS = """
@@ -914,6 +1004,15 @@ const falhou = r => { aviso.textContent = 'Não consegui enviar (' + r.status + 
 let aberto = null, proj = null;
 const filtros = [...document.querySelectorAll('.filtros select')];
 const consulta = () => filtros.map(s => s.value ? '&' + s.name + '=' + encodeURIComponent(s.value) : '').join('');
+const abas = [...document.querySelectorAll('.abas button')], antes = document.querySelector('.antes');
+let visao = abas.length ? new URLSearchParams(location.search).get('v') || 'projetos' : 'quadro';
+function mostra() {  // a visão e os filtros ficam no endereço: recarregar ou mandar o link abre no mesmo lugar
+  abas.forEach(b => b.classList.toggle('ativa', b.dataset.v === visao));
+  if (antes) antes.hidden = visao !== 'quadro';
+  if (abas.length) history.replaceState(null, '', '?t=' + encodeURIComponent(t) + '&v=' + visao + consulta());
+  return atualizar();
+}
+abas.forEach(b => b.addEventListener('click', () => { visao = b.dataset.v; mostra(); }));
 function pintar(rolar) {  // o diálogo mostra o card aberto; a cada atualização só troca o que mudou e não mexe no que está sendo escrito
   const c = aberto && main.querySelector('article[data-k="' + CSS.escape(aberto) + '"]' + (proj ? '[data-j="' + CSS.escape(proj) + '"]' : ''));
   if (!c) { if (dlg.open) dlg.close(); return; }
@@ -934,14 +1033,23 @@ function pintar(rolar) {  // o diálogo mostra o card aberto; a cada atualizaç�
 }
 async function atualizar() {
   try {
-    const r = await fetch('/cards?t=' + encodeURIComponent(t) + consulta());
+    const r = await fetch((visao === 'quadro' ? '/cards' : '/projetos') + '?t=' + encodeURIComponent(t) + consulta());
     if (!r.ok) throw new Error(r.status);
-    main.innerHTML = await r.text();
+    const h = await r.text();
+    if (main._h !== h) main.innerHTML = main._h = h;  // sem mudança, não redesenha: a seção aberta e a rolagem ficam onde estão
     pintar();
     aviso.textContent = 'Ao vivo'; aviso.className = 'estado vivo';
   } catch (e) { aviso.textContent = 'Servidor desligado: os dados podem estar velhos'; aviso.className = 'estado caido'; }
 }
 main.addEventListener('click', ev => {
+  const ir = ev.target.closest('button[data-a]'), sec = ev.target.closest('button[data-sec]');
+  if (ir) { filtros.forEach(s => { s.value = ir.dataset[s.name]; }); scrollTo(0, 0); return mostra(); }  // abre o agente (ou volta para o projeto)
+  if (sec) {
+    const area = sec.closest('.duas');
+    area.querySelectorAll('nav button').forEach(b => b.classList.toggle('ativa', b === sec));
+    area.querySelectorAll('.sec').forEach((s, i) => { s.hidden = i !== +sec.dataset.sec; });
+    return;
+  }
   const c = ev.target.closest('article[data-k]');
   if (!c || String(getSelection())) return;  // selecionar texto do card não abre o diálogo
   aberto = c.dataset.k; proj = c.dataset.j || null; dc._h = null; dlg.showModal(); pintar(true); df.querySelector('textarea').focus();
@@ -966,12 +1074,13 @@ if (novo) novo.addEventListener('submit', async ev => {
   if (r.ok) { novo.titulo.value = ''; novo.texto.value = ''; novo.closest('details').open = false; atualizar(); }
   else { aviso.textContent = 'Pedido recusado: ' + (await r.text()).slice(0, 120); aviso.className = 'estado caido'; }
 });
-filtros.forEach(s => s.addEventListener('change', () => { history.replaceState(null, '', '?t=' + encodeURIComponent(t) + consulta()); atualizar(); }));
+filtros.forEach(s => s.addEventListener('change', mostra));
 const np = novo && novo.elements.projeto;
 if (np) {  // painel: os agentes do pedido são os do projeto escolhido
   const mapa = JSON.parse(np.dataset.ag), enche = () => { novo.elements.agente.replaceChildren(...(mapa[np.value] || []).map(a => new Option(a))); };
   np.addEventListener('change', enche); enche();
 }
+mostra();
 setInterval(atualizar, 2000);
 """
 
@@ -998,22 +1107,23 @@ def _novo(agentes: list[str] | dict[str, list[str]]) -> str:
 
 
 def _html(titulo: str, cards: list[dict], interativo: bool = False, nonce: str = "", agentes: list[str] | dict[str, list[str]] | None = None,
-          filtros: dict[str, list[str]] | None = None, escolha: dict[str, str] | None = None, sessoes: list[dict] | None = None) -> str:  # fmt: skip
+          filtros: dict[str, list[str]] | None = None, escolha: dict[str, str] | None = None, miolo: str | None = None) -> str:  # fmt: skip
     """Página inteira. Como arquivo: só leitura, recarrega sozinha. Servida: ao vivo, com formulário de comentário."""
     e = html.escape
     barra = ('<div class="filtros">' + "".join(
         f'<label>{rotulo}<select name="{nome}"><option value="">todos</option>'
         + "".join(f'<option{" selected" if x == (escolha or {}).get(nome) else ""}>{e(x)}</option>' for x in filtros[nome]) + "</select></label>"
         for nome, rotulo in (("p", "Projeto"), ("a", "Agente"))) + "</div>") if filtros else ""  # fmt: skip
+    abas = '<nav class="abas" aria-label="Visão"><button type="button" data-v="projetos">Projetos</button><button type="button" data-v="quadro">Quadro</button></nav>' if filtros else ""
     topo = ('<span class="estado vivo" id="aviso">Ao vivo</span>' if interativo else
             f'<span class="estado">Só leitura · atualiza a cada 5 s · {datetime.now():%H:%M:%S}</span>')
     return (
         '<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
         + ("" if interativo else '<meta http-equiv="refresh" content="5">')
         + f'<title>Quadro {e(titulo)}</title><style>{CSS}</style></head><body>'
-        f'<header><h1><small>{"Painel" if filtros else "Quadro"}</small>{e(titulo)}</h1>{barra}{topo}</header>'
+        f'<header><h1><small>{"Painel" if filtros else "Quadro"}</small>{e(titulo)}</h1>{abas}{barra}{topo}</header>'
         + (f'<div class="antes">{_novo(agentes)}</div>' if interativo and agentes else "")
-        + f'<main>{_colunas(cards, interativo, sessoes)}</main>'
+        + f'<main>{_colunas(cards, interativo) if miolo is None else miolo}</main>'
         + ('<dialog id="dlg" aria-labelledby="dlg-t"><div class="dh"><div><h2 id="dlg-t"></h2><div class="quem" id="dlg-s"></div><div id="dlg-v"></div>'
            '<button id="dlg-p" type="button" hidden>Aprovar plano</button></div>'
            '<button class="fechar" type="button" aria-label="Fechar">Fechar</button></div><div class="chat" id="dlg-c"></div>'
@@ -1060,16 +1170,21 @@ def _servidor(quadro: "Quadro | Painel", porta: int) -> ThreadingHTTPServer:
             recebido = next((p[2:] for p in consulta.split("&") if p.startswith("t=")), "")
             if not self._permitido(recebido):
                 return self._responde(403, "recusado: use o endereço completo que o `quadro.py servir` imprimiu")
-            f = {k: v[0] for k, v in urllib.parse.parse_qs(consulta).items() if k in ("p", "a")} if painel else {}
+            f = {k: v[0] for k, v in urllib.parse.parse_qs(consulta).items() if k in ("p", "a", "v")} if painel else {}
+            miolo = None
+            if painel and (caminho == "/projetos" or (caminho == "/" and f.get("v") != "quadro")):
+                um = f.get("a", "") in (painel.projetos.get(f.get("p", "")) or {"arquivos": {}})["arquivos"]
+                miolo = _visao_agente(painel, f["p"], f["a"]) if um else _visao_projetos(painel, f.get("p", ""), f.get("a", ""))
+            if caminho == "/projetos" and painel:
+                return self._responde(200, miolo, "text/html")
             cards = painel.cards(f.get("p", ""), f.get("a", "")) if painel else quadro.cards()
-            sessoes = painel.sessoes(f.get("p", "")) if painel else None
             if caminho == "/cards":
-                return self._responde(200, _colunas(cards, True, sessoes), "text/html")
+                return self._responde(200, _colunas(cards, True), "text/html")
             if caminho == "/":
                 nonce = secrets.token_urlsafe(12)
                 csp = f"default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-{nonce}'; connect-src 'self'; base-uri 'none'; form-action 'none'"
                 agentes = quadro.agentes() if quadro.despacho else None
-                pag = _html(quadro.titulo, cards, True, nonce, agentes, painel.filtros() if painel else None, f, sessoes)
+                pag = _html(quadro.titulo, cards, True, nonce, agentes, painel.filtros() if painel else None, f, miolo)
                 return self._responde(200, pag, "text/html", {"Content-Security-Policy": csp})
             self._responde(404, "não existe")
 
@@ -1284,6 +1399,16 @@ def _autoteste() -> int:
             Quadro(b).card("api", "A fazer", "b-dev", "novo", "Do b", "-", "s", "l")
             pn = Painel([proj / "sub", so_ag, b, proj, Path(tmp) / "nao-existe"])
             assert sorted(pn.projetos) == ["b", "p", "so-agentes"] and pn.projetos["so-agentes"]["quadro"] is None
+            ag = so_ag / ".claude" / "agents" / "x.md"
+            ag.write_text('---\nname: x\ndescription: "Cuida de <b>X</b>: coleta."\nmodel: sonnet   # barato\nmemory: project\n---\n# X\nOi.\n## Regras\n- uma\n## Autonomia\nnão faz push\n```\n## exemplo\n```\n', encoding="utf-8")
+            assert _cabecalho(ag.read_text(encoding="utf-8"))[0] == {"name": "x", "description": "Cuida de <b>X</b>: coleta.", "model": "sonnet", "memory": "project"}
+            (so_ag / ".claude" / "agent-memory" / "x" / "diario").mkdir(parents=True)
+            (so_ag / ".claude" / "agent-memory" / "x" / "regras.md").write_text("- regra aprendida", encoding="utf-8")
+            (so_ag / ".claude" / "agent-memory" / "x" / "diario" / "2026-01-02-0900-coleta.md").write_text("coletei 10", encoding="utf-8")
+            vp, va = _visao_projetos(pn), _visao_agente(pn, "so-agentes", "x")
+            assert "Cuida de &lt;b&gt;X&lt;/b&gt;: coleta." in vp and 'data-p="so-agentes" data-a="x"' in vp and "<b>X</b>" not in vp
+            assert "x.md" not in _visao_projetos(pn, "b") and "so-agentes" not in _visao_projetos(pn, agente="p-dev")
+            assert all(x in va for x in (">Regras<", ">Autonomia<", "não faz push", "regra aprendida", "coletei 10", "2026-01-02-0900-coleta", "<b>modelo</b>sonnet")) and va.count("data-sec=") == 5 and ">exemplo<" not in va
             assert {c["projeto"] for c in pn.cards()} == {"b", "p"} and [c["titulo"] for c in pn.cards("b")] == ["Do b"]
             assert [c["projeto"] for c in pn.cards(agente="b-dev")] == ["b"] and not pn.cards("so-agentes")
             assert {"b-dev", "p-dev", "x"} <= set(pn.filtros()["a"]) and pn.filtros()["p"] == ["b", "p", "so-agentes"]
@@ -1305,6 +1430,8 @@ def _autoteste() -> int:
                 assert pede("GET", "/cards?t=errado")[0] == 403 and pede("POST", "/comentar", {"projeto": "b", "chave": "api", "texto": "oi"})[0] == 403
                 so_b = pede("GET", f"/cards?t={tk}&p=b")[1]
                 assert "Do b" in so_b and "Tela" not in so_b and 'name="p"' in pede("GET", f"/?t={tk}&p=b")[1]
+                assert 'class="agente"' in pede("GET", f"/projetos?t={tk}&p=so-agentes&a=x")[1] and 'class="proj"' in pede("GET", f"/projetos?t={tk}&a=x")[1]
+                assert pede("GET", "/projetos")[0] == 403 and 'class="quadro"' in pede("GET", f"/?t={tk}&v=quadro")[1] and 'class="proj"' in pede("GET", f"/?t={tk}")[1]
                 assert pede("POST", "/comentar", {"projeto": "b", "chave": "api", "texto": "só no b"}, tk)[0] == 200
                 assert Quadro(b)._ler("api")["coluna"] == AGUARDANDO and "só no b" not in json.dumps(q._ler("api"), ensure_ascii=False)
                 assert pede("POST", "/comentar", {"chave": "api", "texto": "sem projeto"}, tk)[0] == 400

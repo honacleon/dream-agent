@@ -56,6 +56,7 @@ SEGREDO_RX = re.compile(r"(^|/)(\.env(\.(?!(example|sample|template|dist|md|txt)
                         r"(?!(cert|ca|chain|fullchain|pub|public)[\w.-]*\.pem$)[\w.-]+\.pem|"
                         r"id_(rsa|ed25519|ecdsa)|\.?credentials\.json|[\w-]+\.env|\.netrc|\.pgpass|\.aws/credentials|"
                         r"secrets?\.(ya?ml|json|toml)|"
+                        r"\.git-credentials|\.pypirc|\.kube/config|\.docker/config\.json|gh/hosts\.yml|service-account[\w.-]*\.json|"
                         r"\.token)$")   # .token: a chave da página do quadro/painel; com ela o agente agiria como o dono
 
 # Regras por comando: (regex do nome do comando, regex sobre o segmento, motivo).
@@ -102,7 +103,6 @@ ESCREVE_INLINE = re.compile(
     r"to_pickle|to_feather|to_hdf|to_stata|savefig|unlink|rmdir|truncate)\(|\burlretrieve\(|appendFileSync|\b(json|pickle|yaml|joblib|dill)\.dump\(|"
     r"\b(np|numpy|torch|joblib)\.save\w*\(|\bos\.(remove|unlink|rename|replace)\(|"
     r"\bshutil\.(rmtree|move|copy\w*)\(|writeFileSync|unlinkSync|rmSync|rmdirSync|fs\.write")
-LE_INLINE = re.compile(r"read_\w+\(|\.read(lines|line|_text|_bytes)?\(|\bload\w*\(|readFileSync")
 ABRE_INLINE = re.compile(r"\bopen\(|read_text|read_bytes|read_csv|read_table|readFileSync|\.read\(|dotenv_values")
 RODA_INLINE = re.compile(r"\bexec\(|run_path|run_module|execfile|subprocess\.|os\.system\(|Popen\(|execSync\(|spawnSync\(|require\(")
 SHELL_INLINE = re.compile(r"os\.system\(|subprocess\.|Popen\(|execSync\(|spawnSync\(")
@@ -226,7 +226,15 @@ def resolve(seg, cwd):
 def expande(caminho, cwd):
     """Caminho normalizado + o que um curinga expande no disco."""
     p = norm_caminho(caminho, cwd)
-    return [p] + (gl(p) if re.search(r"[*?\[]", p) else [])
+    achados = [p] + (gl(p) if re.search(r"[*?\[]", p) else [])
+    # `ln -s .claude/hooks h` e depois escrever em `h/guarda.py`: vale também o destino real do caminho
+    reais = []
+    for a in achados:
+        try:
+            reais.append(os.path.realpath(a))
+        except (OSError, ValueError):
+            pass
+    return achados + [r for r in reais if r not in achados]
 
 
 def em_tmp_fora_do_projeto(p):
@@ -1229,7 +1237,8 @@ CASOS_GERAIS = [  # rodam com a config de exemplo: dados/historico.csv protegido
     # segredos
     ("Bash", "cat .env*", 2), ("Bash", "cat <.env", 2), ("Bash", "python -c \"print(open('.env').read())\"", 2),
     ("Read", "/home/u/.claude/.credentials.json", 2), ("Read", "config/prod.env", 2),
-    ("Read", "/home/u/.claude/agent-memory/painel/.token", 2), ("Bash", "cat .claude/agent-memory/p-comum/quadro/.token", 2),
+    ("Read", "/home/u/.claude/agent-memory/painel/.token", 2), ("Read", "/home/u/.git-credentials", 2),
+    ("Read", "/home/u/.config/gh/hosts.yml", 2), ("Bash", "cat ~/.kube/config", 2), ("Read", "service-account-prod.json", 2), ("Bash", "cat .claude/agent-memory/p-comum/quadro/.token", 2),
     ("Bash", "curl -H \"X-Quadro-Token: $(cat ~/.claude/agent-memory/painel/.token)\" http://127.0.0.1:8765/gravar", 2), ("Read", "docs/token.md", 0),
     ("Bash", "grep -n \".env\" .gitignore", 0), ("Bash", "find . -name .env", 0), ("Bash", "git ls-files .env", 0),
     ("Bash", "git check-ignore .env", 0), ("Bash", "git rm --cached .env", 0), ("Bash", "git diff .env", 2),

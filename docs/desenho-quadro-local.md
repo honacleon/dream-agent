@@ -56,7 +56,7 @@ Mesmos comandos do `quadro.py` do GitHub (`criar`, `ver`, `card`, `pedidos`, `fa
 Um arquivo HTML com o JavaScript embutido. Aberta como arquivo: dados embutidos, recarrega a cada 5 s, sem formulários. Servida: busca os cards a cada 2 s e mostra os formulários (novo pedido, comentário, resposta de dúvida, aprovar plano, desfazer, parar).
 
 ### 4. O servidor (`quadro.py servir`)
-`http.server` em `127.0.0.1`, porta configurável. O usuário liga quando quer o painel interativo. **Segurança obrigatória**: código secreto aleatório gravado em `<pasta comum>/quadro/.token`, exigido em toda escrita; recusa de pedido com `Origin` ou `Host` diferente do próprio endereço. No ritmo `na_hora`, o servidor também roda o despachante a cada 2 s.
+`http.server` em `127.0.0.1`, porta configurável. O usuário liga quando quer o painel interativo. **Segurança obrigatória**: código secreto aleatório, novo a cada vez que o servidor liga e guardado só na memória dele, exigido em toda leitura e escrita; recusa de pedido com `Origin` ou `Host` diferente do próprio endereço. No ritmo `na_hora`, o servidor também roda o despachante a cada 2 s.
 
 ### 5. O despachante (`quadro.py despachar`)
 Para cada card em `Aguardando agente` com pedido ou resposta nova, uma execução por agente por vez:
@@ -117,4 +117,5 @@ Aparência da página; nomes dos endpoints; formato exato do texto que o despach
 
 ## Estado
 - Prontos: cards em arquivo, a página (nível `html`), o servidor (`servir`), o despachante, as dúvidas em card com aprovação do plano, e o painel de todos os projetos (`servir --global`).
-- Não começados: entrega com PR e links, desfazer, e oferecer o nível `local` nas perguntas iniciais (hoje ele se liga com `"despacho": true` no `quadro.json`).
+- O nível `local` é oferecido nas perguntas iniciais (guia 00, passo 4; guia 07, passo 4b), com o teto de gasto por pedido.
+- Não começados: entrega com PR e links, desfazer.

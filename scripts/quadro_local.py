@@ -47,7 +47,7 @@ Saídas: 2 argumento recusado, 3 configuração não achada, 4 card mudou desde 
 
 Segurança do `servir`: a página comanda agentes, então qualquer site aberto no navegador é um
 atacante em potencial. O servidor escuta só em 127.0.0.1; toda leitura e toda escrita exigem o
-código secreto de `<pasta comum>/quadro/.token` (vai no endereço que o `servir` imprime); pedidos
+código secreto novo a cada vez que liga, só na memória (vai no endereço que o `servir` imprime); pedidos
 com `Host` ou `Origin` que não sejam o próprio endereço são recusados; a página não carrega nada
 de fora (Content-Security-Policy) e todo texto de card passa por escape.
 """
@@ -208,6 +208,10 @@ class Quadro:
         self.pasta, conf, self.raiz = _pasta(inicio)
         self.titulo, self.dias = conf["projeto"], int(conf.get("arquivar_dias", 14))
         self.despacho = bool(conf.get("despacho"))
+        try:  # teto de gasto de um pedido quando o dono não diz outro (0 = livre)
+            self.teto = min(max(float(conf.get("teto_pedido") or 0), 0.0), 10000.0)
+        except (TypeError, ValueError):
+            self.teto = 0.0
         if criar:  # o painel global só olha: não cria pasta de quadro em projeto que não usa o quadro local
             self.pasta.mkdir(parents=True, exist_ok=True)
 
@@ -1445,7 +1449,7 @@ df.addEventListener('keydown', ev => { if (ev.key === 'Enter' && (ev.ctrlKey || 
 if (novo) novo.addEventListener('submit', async ev => {
   ev.preventDefault();
   const d = Object.fromEntries(new FormData(novo));
-  d.plano = novo.plano.checked; d.env = novo.env.checked; d.teto = parseFloat(d.teto) || 0;
+  d.plano = novo.plano.checked; d.env = novo.env.checked; d.teto = d.teto === '' ? null : parseFloat(d.teto) || 0;
   const r = await fetch('/pedir', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Quadro-Token': t}, body: JSON.stringify(d)});
   if (r.ok) { novo.titulo.value = ''; novo.texto.value = ''; novo.closest('details').open = false; atualizar(); }
   else { aviso.textContent = 'Pedido recusado: ' + (await r.text()).slice(0, 120); aviso.className = 'estado caido'; }
@@ -1498,7 +1502,7 @@ def _novo(agentes: list[str] | dict[str, list[str]]) -> str:
         '<option value="claude-sonnet-5-5">Sonnet 5.5</option><option value="claude-haiku-5-5">Haiku 5.5</option></select></label>'
         '<label>Esforço<select name="esforco"><option value="">o do agente</option>'
         + "".join(f"<option>{x}</option>" for x in ESFORCOS[1:]) + "</select></label>"
-        '<label>Teto US$ (0 = livre)<input name="teto" type="number" min="0" step="0.5" value="0"></label>'
+        '<label>Teto US$ (vazio = o do projeto; 0 = livre)<input name="teto" type="number" min="0" step="0.5" placeholder="o do projeto"></label>'
         '<label class="largo">Título<input name="titulo" maxlength="120" required placeholder="Ex.: Tela de preços"></label>'
         '<label class="largo">O que você quer<textarea name="texto" maxlength="6000" required placeholder="Descreva bem: o que é, para quem, o que conta como pronto."></textarea></label>'
         '<label class="marca"><input type="checkbox" name="plano" checked>Plano antes do código</label>'
@@ -1536,17 +1540,11 @@ def _html(titulo: str, cards: list[dict], interativo: bool = False, nonce: str =
     )
 
 
-def _token(pasta: Path) -> str:
-    arq = pasta / ".token"
-    if not arq.is_file():
-        _gravar(arq, secrets.token_urlsafe(24))
-        os.chmod(arq, 0o600)
-    return arq.read_text(encoding="utf-8").strip()
-
-
 def _servidor(quadro: "Quadro | Painel", porta: int) -> ThreadingHTTPServer:
     """Serve um quadro (um projeto) ou o painel (todos): no painel, toda escrita diz de que projeto é o card."""
-    token, painel = _token(quadro.pasta), quadro if isinstance(quadro, Painel) else None
+    # A chave vive só na memória deste processo e muda a cada vez que o quadro liga: em arquivo, um agente a leria e agiria como o dono.
+    token, painel = secrets.token_urlsafe(24), quadro if isinstance(quadro, Painel) else None
+    (quadro.pasta / ".token").unlink(missing_ok=True)  # sobra das versões que guardavam a chave em disco
 
     class Pedido(BaseHTTPRequestHandler):
         def log_message(self, *a):  # silencioso: o terminal do humano não vira log de acesso
@@ -1626,7 +1624,7 @@ def _servidor(quadro: "Quadro | Painel", porta: int) -> ThreadingHTTPServer:
                 alvo = painel.quadro(str(dados.get("projeto") or "")) if painel else quadro
                 if self.path == "/pedir":
                     alvo.pedir(str(dados.get("agente", "")), str(dados.get("titulo", "")), str(dados.get("texto", "")),
-                                 str(dados.get("modelo", "")), str(dados.get("esforco", "")), float(dados.get("teto") or 0),
+                                 str(dados.get("modelo", "")), str(dados.get("esforco", "")), alvo.teto if dados.get("teto") is None else float(dados["teto"]),
                                  dados.get("env") is True, dados.get("plano") is not False)  # fmt: skip
                     return self._responde(200, "ok")
                 if self.path == "/responder":
@@ -1649,7 +1647,9 @@ def _servidor(quadro: "Quadro | Painel", porta: int) -> ThreadingHTTPServer:
                 return self._responde(500, f"erro interno: {type(erro).__name__}: {erro}")
             self._responde(200, "ok")
 
-    return ThreadingHTTPServer(("127.0.0.1", porta), Pedido)
+    srv = ThreadingHTTPServer(("127.0.0.1", porta), Pedido)
+    srv.token = token
+    return srv
 
 
 def _autoteste() -> int:
@@ -1698,7 +1698,7 @@ def _autoteste() -> int:
             # servidor: sem código, com Host de outro nome e com Origin de outro site → recusado; com tudo certo → grava
             import threading, urllib.error, urllib.request
             srv = _servidor(q, 0)
-            porta, tk = srv.server_port, _token(q.pasta)
+            porta, tk = srv.server_port, srv.token
             threading.Thread(target=srv.serve_forever, daemon=True).start()
             def pede(caminho, cab=None, corpo=None):
                 req = urllib.request.Request(f"http://127.0.0.1:{porta}{caminho}", data=corpo, headers=cab or {})
@@ -1869,7 +1869,7 @@ def _autoteste() -> int:
                     r = lig.getresponse()
                     return r.status, r.read().decode()
 
-                tk = _token(pn.pasta)
+                tk = srv.token
                 assert pede("GET", "/cards?t=errado")[0] == 403 and pede("POST", "/comentar", {"projeto": "b", "chave": "api", "texto": "oi"})[0] == 403
                 so_b = pede("GET", f"/cards?t={tk}&p=b")[1]
                 assert "Do b" in so_b and "Tela" not in so_b
@@ -2004,7 +2004,7 @@ def principal(args: list[str]) -> int:
         elif args[0] == "pedir":
             if os.environ.get("KIT_DESPACHO"):
                 raise Recusa(2, "quadro: `pedir` é do humano")
-            resto, op = args[4:], {"modelo": "", "esforco": "", "teto": "0"}
+            resto, op = args[4:], {"modelo": "", "esforco": "", "teto": str(quadro.teto)}
             for nome in op:
                 if f"--{nome}" in resto[:-1]:
                     op[nome] = resto[resto.index(f"--{nome}") + 1]
@@ -2040,8 +2040,8 @@ def principal(args: list[str]) -> int:
                 srv = _servidor(quadro, int(args[1]) if len(args) > 1 else 8765)
             except OSError as erro:
                 raise Recusa(5, f"quadro: não consegui abrir a porta ({erro}). Já há um painel ligado? Passe outra porta: servir [--global] <porta>") from erro
-            print(f"{'painel de ' + str(len(quadro.projetos)) + ' projeto(s)' if geral else 'quadro'} ao vivo: http://127.0.0.1:{srv.server_port}/?t={_token(quadro.pasta)}\n"
-                  "Abra esse endereço completo no navegador (o código no fim é a chave; não compartilhe). Ctrl+C desliga.", flush=True)
+            print(f"{'painel de ' + str(len(quadro.projetos)) + ' projeto(s)' if geral else 'quadro'} ao vivo: http://127.0.0.1:{srv.server_port}/?t={srv.token}\n"
+                  "Abra esse endereço completo no navegador (o código no fim é a chave: não compartilhe, e ela muda a cada vez que você liga). Ctrl+C desliga.", flush=True)
             try:
                 srv.serve_forever()
             except KeyboardInterrupt:

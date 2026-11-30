@@ -55,7 +55,8 @@ BLOQUEAR_EXTRA = []                      # [(regex sobre o comando Bash inteiro,
 SEGREDO_RX = re.compile(r"(^|/)(\.env(\.(?!(example|sample|template|dist|md|txt)$)[\w.-]+)?|"
                         r"(?!(cert|ca|chain|fullchain|pub|public)[\w.-]*\.pem$)[\w.-]+\.pem|"
                         r"id_(rsa|ed25519|ecdsa)|\.?credentials\.json|[\w-]+\.env|\.netrc|\.pgpass|\.aws/credentials|"
-                        r"secrets?\.(ya?ml|json|toml))$")
+                        r"secrets?\.(ya?ml|json|toml)|"
+                        r"\.token)$")   # .token: a chave da página do quadro/painel; com ela o agente agiria como o dono
 
 # Regras por comando: (regex do nome do comando, regex sobre o segmento, motivo).
 # Só valem quando o comando É a ferramenta: `grep 'terraform apply' docs/` não bloqueia.
@@ -1228,6 +1229,8 @@ CASOS_GERAIS = [  # rodam com a config de exemplo: dados/historico.csv protegido
     # segredos
     ("Bash", "cat .env*", 2), ("Bash", "cat <.env", 2), ("Bash", "python -c \"print(open('.env').read())\"", 2),
     ("Read", "/home/u/.claude/.credentials.json", 2), ("Read", "config/prod.env", 2),
+    ("Read", "/home/u/.claude/agent-memory/painel/.token", 2), ("Bash", "cat .claude/agent-memory/p-comum/quadro/.token", 2),
+    ("Bash", "curl -H \"X-Quadro-Token: $(cat ~/.claude/agent-memory/painel/.token)\" http://127.0.0.1:8765/gravar", 2), ("Read", "docs/token.md", 0),
     ("Bash", "grep -n \".env\" .gitignore", 0), ("Bash", "find . -name .env", 0), ("Bash", "git ls-files .env", 0),
     ("Bash", "git check-ignore .env", 0), ("Bash", "git rm --cached .env", 0), ("Bash", "git diff .env", 2),
     ("Bash", "cp .env.example .env", 0), ("Bash", "chmod 600 .env", 0), ("Bash", "wc -l .env", 0),

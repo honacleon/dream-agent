@@ -9,7 +9,7 @@ pressa, abre um terminal para resolver na hora. O dono age como gestor: os agent
 | Tela | Para quê | Estado |
 |---|---|---|
 | **Projetos** | Com "todos": cada projeto, os agentes dele e o que cada um faz (o `description` do arquivo do agente). Com um projeto: só ele. | Feita (fase 2) |
-| **Agente** | Um agente por dentro: seções do arquivo (regras, princípios, autonomia…), arquivos de memória e últimas atividades. | Leitura feita (fase 2); edição na fase 3 |
+| **Agente** | Um agente por dentro: seções do arquivo (regras, princípios, autonomia…), arquivos de memória e últimas atividades. | Feita: leitura (fase 2), edição e alinhar (fase 3) |
 | **Status** | O relatório do dia por projeto e agente: o que foi feito, quanto, o que faltou e por quê, bloqueios. Cada problema leva ao card dele. | Fase 4 |
 | **Quadro** | Os cards: pedir tarefa, responder dúvida, aprovar plano. | Feita (fase 1) |
 

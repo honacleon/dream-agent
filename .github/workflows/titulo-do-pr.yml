@@ -1,0 +1,14 @@
+name: Título do PR
+on:
+  pull_request_target:
+    types: [opened, edited, synchronize, reopened]
+permissions:
+  pull-requests: read
+jobs:
+  titulo:
+    runs-on: ubuntu-latest
+    steps:
+      # O PR entra por squash: o título vira a mensagem do commit que o release-please lê.
+      - uses: amannn/action-semantic-pull-request@v5
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -1103,8 +1103,9 @@ def _visao_status(painel: "Painel", projeto: str = "", agente: str = "") -> str:
                 continue
             dias = (hoje - date.fromisoformat(ult[0])).days
             quando = "hoje" if dias == 0 else "ontem" if dias == 1 else f"há {dias} dias"
+            texto = re.sub(r"\[([a-z0-9-]{1,60})\]", liga, _md(ult[1]))  # fora da f-string: Python 3.10 não aceita `\` dentro dela
             relatos += (f'<article class="rel{"" if dias == 0 else " velho"}"><h3>{e(a)}<span title="{ult[0]}">{quando}</span></h3>'
-                        f'<div class="balao">{re.sub(r"\[([a-z0-9-]{1,60})\]", liga, _md(ult[1]))}</div></article>')  # fmt: skip
+                        f'<div class="balao">{texto}</div></article>')  # fmt: skip
         pedem = "".join(
             f'<li><button type="button" class="elo" data-card="{e(c["chave"])}" data-j="{e(nome)}">{e(c.get("titulo", ""))}</button>'
             f'<small>{e(c.get("agente", ""))} · {e(c.get("voce", "") if c.get("voce", "-") != "-" else c.get("situacao", ""))}</small></li>'

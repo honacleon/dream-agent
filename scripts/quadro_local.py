@@ -60,6 +60,7 @@ import os
 import re
 import secrets
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -150,7 +151,11 @@ def _pedidos(card: dict) -> list[dict]:
 
 
 def _git(cwd: Path, *args: str) -> tuple[int, str]:
-    r = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, check=False)
+    try:  # sem senha pedida no terminal e sem esperar para sempre: o despachante atende todos os projetos em série
+        r = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, check=False, timeout=120,
+                           stdin=subprocess.DEVNULL, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})  # fmt: skip
+    except (OSError, subprocess.TimeoutExpired) as erro:
+        return 127, f"git não rodou: {erro}"
     return r.returncode, (r.stdout if r.returncode == 0 else r.stderr or r.stdout).strip()
 
 
@@ -181,11 +186,21 @@ def _pasta(inicio: Path | None = None) -> tuple[Path, dict, Path]:
 
 def _gravar(arq: Path, texto: str) -> None:
     """Escrita atômica: quem lê nunca pega o arquivo pela metade."""
+    arq = arq.resolve() if arq.is_symlink() else arq  # agente que é link (dotfiles): grava no destino, o link fica
     arq.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=arq.parent, prefix=".tmp-")
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
         fh.write(texto)
+    if arq.exists():
+        os.chmod(tmp, stat.S_IMODE(arq.stat().st_mode))  # o temporário nasce 0600: mantém a permissão que o arquivo tinha
     os.replace(tmp, arq)
+
+
+def _card_ok(card: object, nome: str) -> bool:
+    """Card é arquivo que agente também escreve: só vale o que tem a forma certa e a chave igual ao nome do arquivo
+    (uma `chave` com `../` faria o quadro gravar fora da pasta)."""
+    return (isinstance(card, dict) and card.get("chave") == nome and bool(CHAVE.fullmatch(nome)) and card.get("coluna") in COLUNAS
+            and isinstance(card.get("eventos", []), list) and all(isinstance(e, dict) and "quem" in e for e in card.get("eventos", [])))  # fmt: skip
 
 
 class Quadro:
@@ -200,16 +215,23 @@ class Quadro:
         saida = []
         for arq in self.pasta.glob("*.json"):
             try:
-                saida.append(json.loads(arq.read_text(encoding="utf-8")))
+                card = json.loads(arq.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 continue  # arquivo de outro processo no meio da troca: aparece na próxima leitura
+            if _card_ok(card, arq.stem):
+                saida.append(card)
         return sorted(saida, key=lambda c: c.get("atualizado", ""), reverse=True)
 
     def _ler(self, chave: str) -> dict | None:
         arq = self.pasta / f"{chave}.json"
-        return json.loads(arq.read_text(encoding="utf-8")) if arq.is_file() else None
+        if not CHAVE.fullmatch(str(chave)) or not arq.is_file():
+            return None
+        card = json.loads(arq.read_text(encoding="utf-8"))
+        return card if _card_ok(card, chave) else None
 
     def _salvar(self, card: dict) -> None:
+        if not CHAVE.fullmatch(str(card.get("chave"))):
+            raise Recusa(2, "quadro: card com chave inválida")
         _gravar(self.pasta / f"{card['chave']}.json", json.dumps(card, ensure_ascii=False, indent=1))
         self.pagina()
 
@@ -263,6 +285,8 @@ class Quadro:
             raise Recusa(2, f"quadro: modelo, esforço ({', '.join(ESFORCOS[1:])}) ou teto inválido")
         base = re.sub(r"[^a-z0-9]+", "-", unicodedata.normalize("NFKD", titulo.lower()).encode("ascii", "ignore").decode()).strip("-")[:40] or "pedido"
         chave = f"{base}-{secrets.token_hex(2)}"
+        while (self.pasta / f"{chave}.json").exists():
+            chave = f"{base}-{secrets.token_hex(2)}"
         agora = datetime.now().strftime("%Y-%m-%d %H:%M")
         self._salvar({
             "chave": chave, "tipo": "pedido", "coluna": AGUARDANDO, "agente": agente, "titulo": titulo, "voce": "-",
@@ -358,6 +382,11 @@ class Quadro:
             rc, erro = _git(self.raiz, "worktree", "add", "-q", str(wt), "-b", f"tarefa/{chave}", base)
             if rc:
                 raise Recusa(3, f"Não consegui criar a cópia de trabalho da tarefa: {erro[:300]}")
+            if not (wt / ".claude" / "agents" / f"{card['agente']}.md").is_file():  # commitado só aqui, e a base é a do remoto
+                _git(self.raiz, "worktree", "remove", "--force", str(wt))
+                _git(self.raiz, "branch", "-D", f"tarefa/{chave}")
+                raise Recusa(3, f"O agente {card['agente']} existe aqui mas não em `{base}`, de onde a cópia de trabalho nasce: ela ficaria "
+                                "sem ele e sem a guarda. Envie (push) o commit do agente e comente aqui.")
             if card["pedido"].get("env") and (self.raiz / ".env").is_file():
                 shutil.copy(self.raiz / ".env", wt / ".env")  # só quando o dono ligou no card
             ex["base"] = base
@@ -372,6 +401,8 @@ class Quadro:
             ex = c.get("execucao") or {}
             if c.get("tipo") != "pedido" or c["coluna"] != AGUARDANDO or not _pedidos(c) or ex.get("estado") == "rodando":
                 continue
+            if not AGENTE.fullmatch(str(c.get("agente"))) or not isinstance(c.get("pedido"), dict):
+                continue
             trava = self.pasta / f".exec-{c['agente']}.lock"
             if trava.exists() and datetime.now().timestamp() - trava.stat().st_mtime > TRAVA_VELHA:
                 shutil.rmtree(trava, ignore_errors=True)
@@ -381,10 +412,12 @@ class Quadro:
                 continue  # este agente já está numa tarefa: o pedido espera a vez
             try:
                 self._preparar(c)
-            except Recusa as r:
+            except Exception as r:  # qualquer falha solta a trava: senão o agente fica parado até a trava envelhecer
                 trava.rmdir()
-                self._nota(c, str(r), "resolver o que está escrito abaixo e comentar aqui")
+                self._nota(c, str(r) if isinstance(r, Recusa) else f"Não consegui preparar a tarefa ({type(r).__name__}): {r}",
+                           "resolver o que está escrito abaixo e comentar aqui")  # fmt: skip
                 continue
+            c = {**(self._ler(c["chave"]) or c), "execucao": c["execucao"]}  # o dono pode ter comentado enquanto a cópia era criada
             c["execucao"]["estado"] = "rodando"
             c.update(coluna="Fazendo", situacao="Trabalhando…", atualizado=datetime.now().strftime("%Y-%m-%d %H:%M"))
             self._salvar(c)
@@ -427,6 +460,8 @@ class Quadro:
             if ped.get("teto_usd") and restante < 0.01:
                 erro = (f"O teto de US$ {ped['teto_usd']:.2f} deste pedido foi atingido (gasto: US$ {ex.get('custo_usd', 0):.2f}). "
                         "Para continuar, abra um pedido novo com teto maior.")
+            elif not Path(ex["worktree"]).is_dir():
+                erro = f"A cópia de trabalho desta tarefa ({ex['worktree']}) não existe mais. Abra um pedido novo."
             else:
                 cmd = [os.environ.get("QUADRO_CLAUDE", "claude"), "-p", prompt, "--agent", c["agente"], "--permission-mode", "acceptEdits",
                        "--permission-prompts", "none", "--output-format", "json", "--allowedTools", *FERRAMENTAS]  # fmt: skip
@@ -447,6 +482,8 @@ class Quadro:
             erro = "O comando `claude` não foi encontrado no PATH de quem ligou o quadro."
         except subprocess.TimeoutExpired:
             erro = f"A execução passou de {LIMITE_EXECUCAO // 60} minutos e foi interrompida. O que já foi feito está na cópia de trabalho."
+        except Exception as falha:  # nada pode deixar o card preso em "Fazendo"
+            erro, dados = f"A execução falhou ({type(falha).__name__}): {falha}", {}
         finally:
             shutil.rmtree(trava, ignore_errors=True)
         c = self._ler(chave) or c  # o agente pode ter atualizado o próprio card durante a execução
@@ -494,8 +531,19 @@ class Quadro:
 
     def ultimo_status(self, agente: str) -> tuple[str, str] | None:
         """(dia, texto) do relatório mais recente do agente, ou nada se ele nunca reportou."""
-        arqs = sorted((self.pasta / "status").glob(f"*_{agente}.md"), reverse=True)
+        arqs = sorted((f for dia, a, f in self.relatorios() if a == agente), reverse=True)
         return (arqs[0].name[:10], arqs[0].read_text(encoding="utf-8", errors="replace")) if arqs else None
+
+    def relatorios(self) -> list[tuple[str, str, Path]]:
+        """(dia, agente, arquivo) de cada relatório. Nome fora do padrão ou data impossível fica de fora, sem derrubar a tela."""
+        saida = []
+        for f in (self.pasta / "status").glob("*.md"):
+            m = re.fullmatch(r"(\d{4}-\d{2}-\d{2})_([A-Za-z0-9_.-]{1,40})\.md", f.name)
+            try:
+                saida += [(date.fromisoformat(m.group(1)).isoformat(), m.group(2), f)] if m else []
+            except ValueError:
+                pass
+        return saida
 
     def pedidos(self) -> None:
         for c in self.cards():
@@ -564,7 +612,7 @@ def _arquivos_agentes(raiz: Path) -> dict[str, Path]:
     Vale o da principal; sem ele, o mexido por último."""
     rc, lista = _git(raiz, "worktree", "list", "--porcelain")
     pastas = [raiz, *(Path(x) for x in (re.findall(r"^worktree (.+)$", lista, re.M) if rc == 0 else []))]
-    arquivos = [f for pasta in dict.fromkeys(pastas) for f in (pasta / ".claude" / "agents").glob("*.md")]
+    arquivos = [f for pasta in dict.fromkeys(pastas) for f in (pasta / ".claude" / "agents").glob("*.md") if f.is_file()]
     achados: dict[str, Path] = {}
     for f in sorted(arquivos, key=lambda f: (f.parents[2] != raiz, -f.stat().st_mtime)):
         achados.setdefault(f.stem, f)
@@ -614,7 +662,7 @@ def _alvo_edicao(painel: "Painel", projeto: str, agente: str, alvo: str):
     if tipo == "m":
         mem = _memoria_de(arq, _cabecalho(_ler_texto(arq, 6000))[0].get("name") or agente)
         f = mem / nome if mem and re.fullmatch(r"[\w.-]+\.md", nome) else None
-        if not f or not f.is_file():
+        if not f or not f.is_file() or f.is_symlink():
             raise Recusa(2, "painel: arquivo de memória desconhecido")
         inteiro = f.read_text(encoding="utf-8")
         return f, inteiro, inteiro, lambda novo: novo.rstrip("\n") + "\n"
@@ -634,12 +682,16 @@ def _onde(arq: Path) -> str:
         return "pasta sem git: grava o arquivo, sem commit"
     if _git(arq.parent, "check-ignore", "-q", str(arq))[0] == 0:
         return f"{Path(raiz).name}: arquivo ignorado pelo git, grava sem commit"
-    return f"commit em {Path(raiz).name}, branch {_git(arq.parent, 'rev-parse', '--abbrev-ref', 'HEAD')[1]}"
+    rc, branch = _git(arq.parent, "symbolic-ref", "-q", "--short", "HEAD")
+    return f"commit em {Path(raiz).name}, {'branch ' + branch if rc == 0 else 'sem branch (HEAD solto)'}"
 
 
 def _gravar_commit(arq: Path, antes: str, depois: str, mensagem: str) -> str:
     """Grava e commita só este arquivo. Se o commit falhar, o arquivo volta ao que era: nada fica pela metade."""
     onde = _onde(arq)
+    # o commit leva o arquivo inteiro: com mudança sua ainda sem commit, ela entraria junto sem ter aparecido na prévia
+    if onde.startswith("commit") and arq.is_file() and _git(arq.parent, "diff", "--quiet", "HEAD", "--", str(arq))[0] == 1:
+        raise Recusa(5, f"painel: {arq.name} tem alterações sem commit. Faça o commit delas (ou descarte) e edite de novo.")
     _gravar(arq, depois)
     if not onde.startswith("commit"):
         return f"gravado ({onde})"
@@ -655,6 +707,8 @@ def _gravar_commit(arq: Path, antes: str, depois: str, mensagem: str) -> str:
 
 def _memoria_de(arquivo: Path, nome: str) -> Path | None:
     """A pasta de memória do agente, onde quer que o escopo a tenha posto (guia 05)."""
+    if not AGENTE.fullmatch(nome) or not nome.strip("."):  # `name: ../../x` no agente apontaria para fora da memória
+        return None
     checkout = arquivo.parents[2]
     for pasta in (_config() / "agent-memory" / nome, checkout / ".claude" / "agent-memory" / nome, checkout / ".claude" / "agent-memory-local" / nome):
         if pasta.is_dir():
@@ -768,7 +822,7 @@ class Painel:
                 dados = json.loads(r.stdout[r.stdout.index("{"):])
                 fim = {"estado": "erro" if dados.get("is_error") else "feito", "resposta": str(dados.get("result") or "").strip() or fim["resposta"],
                        "custo_usd": round(float(dados.get("total_cost_usd") or 0), 4)}  # fmt: skip
-            except (OSError, ValueError, subprocess.TimeoutExpired) as erro:
+            except Exception as erro:  # a thread nunca morre calada: o painel ficaria em "rodando" por 35 minutos
                 fim["resposta"] = f"Não consegui rodar: {erro}"
             _gravar(estado, json.dumps({**fim, "quando": agora()}, ensure_ascii=False))
 
@@ -1178,7 +1232,7 @@ def _visao_status(painel: "Painel", projeto: str = "", agente: str = "") -> str:
             return f'<button type="button" class="elo" data-card="{m.group(1)}" data-j="{e(nome)}">{m.group(1)}</button>' if m.group(1) in chaves else m.group(0)
 
         relatos = ""
-        for a in sorted({*p["agentes"], *(f.stem[11:] for f in (q.pasta / "status").glob("*_*.md")), *(c.get("agente") or "-" for c in cards)} - {"-"}):
+        for a in sorted({*p["agentes"], *(a for _, a, _ in q.relatorios()), *(c.get("agente") or "-" for c in cards)} - {"-"}):
             if agente not in ("", a):
                 continue
             ult = q.ultimo_status(a)
@@ -1220,7 +1274,7 @@ def _visao_agente(painel: "Painel", projeto: str, agente: str) -> str:
             paineis.append((titulo, (editar(f"s:{titulo}") if i else "") + f'<div class="balao">{_md(texto)}</div>'))
     mem = _memoria_de(arq, cab.get("name") or agente)
     if mem:
-        arquivos = "".join(f'<details><summary>{e(f.name)}</summary>{editar(f"m:{f.name}")}<div class="balao">{_md(_ler_texto(f))}</div></details>' for f in sorted(mem.glob("*.md")))
+        arquivos = "".join(f'<details><summary>{e(f.name)}</summary>{editar(f"m:{f.name}")}<div class="balao">{_md(_ler_texto(f))}</div></details>' for f in sorted(mem.glob("*.md")) if not f.is_symlink())
         paineis.append(("Arquivos de memória", f'<p class="onde">{e(str(mem))}</p>' + (arquivos or '<div class="vazio">Pasta de memória vazia</div>')))
         diario = sorted((mem / "diario").glob("*.md"), reverse=True)[:10]
         paineis.append(("Últimas atividades", "".join(
@@ -1518,7 +1572,15 @@ def _servidor(quadro: "Quadro | Painel", porta: int) -> ThreadingHTTPServer:
                 return False  # outro site, ou um nome apontado para 127.0.0.1 (DNS rebinding)
             return secrets.compare_digest(token_recebido or "", token)
 
+        timeout = 30  # cliente que anuncia um corpo e não envia não prende a thread
+
         def do_GET(self):
+            try:
+                self._get()
+            except Exception as erro:  # sem isto a conexão cai e o dono só vê "erro de rede"
+                self._responde(500, f"erro interno: {type(erro).__name__}: {erro}")
+
+        def _get(self):
             caminho, _, consulta = self.path.partition("?")
             recebido = next((p[2:] for p in consulta.split("&") if p.startswith("t=")), "")
             if not self._permitido(recebido):
@@ -1588,8 +1650,12 @@ def _servidor(quadro: "Quadro | Painel", porta: int) -> ThreadingHTTPServer:
                 alvo.comentar(dados["chave"], dados["texto"], calado=True)
             except Recusa as r:
                 return self._responde(400, str(r))
+            except UnicodeDecodeError:
+                return self._responde(400, "o arquivo não está em UTF-8: converta antes de editar pelo painel")
             except (ValueError, TypeError, AttributeError):
                 return self._responde(400, "pedido inválido")
+            except Exception as erro:
+                return self._responde(500, f"erro interno: {type(erro).__name__}: {erro}")
             self._responde(200, "ok")
 
     return ThreadingHTTPServer(("127.0.0.1", porta), Pedido)
@@ -1888,6 +1954,16 @@ def _autoteste() -> int:
             assert "há " in vs and "velho" in vs and 'data-ed="f:formato do relatório"' in vs
             assert principal(["status", "p-dev", "## Coleta\nbancos: 10 <b>ok</b>\nfalhou [api] e [nao-existe]"]) == 0
             assert q.ultimo_status("p-dev")[0] == date.today().isoformat() and principal(["status-modelo"]) == 0
+            # arquivo que agente escreve não derruba a tela nem faz o quadro gravar fora da pasta
+            for nome in ("zzzzzzzzzz_p-dev.md", "9999-99-99_p-dev.md", "2999-01-01_x_p-dev.md"):
+                (q.pasta / "status" / nome).write_text("x", encoding="utf-8")
+            assert q.ultimo_status("p-dev")[0] == date.today().isoformat() and q.ultimo_status("x_p-dev")[0] == "2999-01-01"
+            n_cards = len(q.cards())
+            (q.pasta / "forjado.json").write_text(json.dumps({"chave": "../../fora", "coluna": "Feito", "eventos": []}), encoding="utf-8")
+            (q.pasta / "sem-coluna.json").write_text('{"chave": "sem-coluna"}', encoding="utf-8")
+            assert len(q.cards()) == n_cards and q._ler("forjado") is None and q._ler("../x") is None
+            for nome in ("forjado.json", "sem-coluna.json"):
+                (q.pasta / nome).unlink()
             vs = _visao_status(pn)
             assert ">hoje<" in vs and 'data-card="api" data-j="p"' in vs and "[nao-existe]" in vs and "&lt;b&gt;ok" in vs
             assert "nunca reportou" in _visao_status(pn, "b") and "p-dev" not in _visao_status(pn, "p", "outro") and "so-agentes" not in vs
@@ -1973,7 +2049,10 @@ def principal(args: list[str]) -> int:
                         time.sleep(2)
 
                 threading.Thread(target=ronda, daemon=True).start()
-            srv = _servidor(quadro, int(args[1]) if len(args) > 1 else 8765)
+            try:
+                srv = _servidor(quadro, int(args[1]) if len(args) > 1 else 8765)
+            except OSError as erro:
+                raise Recusa(5, f"quadro: não consegui abrir a porta ({erro}). Já há um painel ligado? Passe outra porta: servir [--global] <porta>") from erro
             print(f"{'painel de ' + str(len(quadro.projetos)) + ' projeto(s)' if geral else 'quadro'} ao vivo: http://127.0.0.1:{srv.server_port}/?t={_token(quadro.pasta)}\n"
                   "Abra esse endereço completo no navegador (o código no fim é a chave; não compartilhe). Ctrl+C desliga.", flush=True)
             try:

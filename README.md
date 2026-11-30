@@ -21,14 +21,14 @@ O `kit-analista` é o agente que faz as leituras pesadas (sessões, projeto gran
 
 > Use link/junção, não cópia: com cópia, o que você editar em `CONFIG.md` aqui não chega à skill instalada.
 
-Toda criação de agente começa com uma escolha: **configurar você mesmo** (recomendado: 11 perguntas, uma por vez, explicando cada item: modelo, quantas conversas ler, onde guardar a memória, limites de gasto…) ou **usar o padrão** (rápido: Sonnet 5.5, 100 conversas, faxina semanal, US$ 10 por ação, entrevista curta). Quem já configurou também pode reusar a configuração salva. As respostas ficam no `CONFIG.md`. Para refazer depois: "revisar configuração do criar-agente".
+Na primeira criação de agente você escolhe: **configurar você mesmo** (recomendado) ou **usar o padrão** (rápido: Sonnet 5.5, 100 conversas, faxina automática da memória a cada 1 a 5 dias, US$ 10 por ação, entrevista curta). Configurando, são 2 perguntas antes de o kit ler o projeto (modelo e quantas conversas ler) e, depois da leitura, só as que fazem sentido para ele: projeto sem serviço pago não ouve pergunta de gasto, sem remote não ouve de push, sem experimentos no histórico não ouve de modo teste. O que é pulado recebe o valor mais cauteloso e você é avisado em uma linha. Das próximas vezes o kit usa a configuração salva sem perguntar. As respostas ficam no `CONFIG.md`. Para refazer depois: "revisar configuração do criar-agente".
 
 Depois, em qualquer projeto, abra o Claude Code e peça:
 > crie um agente para monitorar e corrigir os scripts de ingestão
 
 > crie dois agentes: um que revisa PRs e outro que mantém os testes verdes
 
-> rode o dreaming do agente meuprojeto-backtester
+> rode o dreaming do projeto (ele também roda sozinho: ao abrir o Claude Code no projeto, se já passou o prazo, a faxina da memória começa em segundo plano)
 
 > que agentes eu deveria ter? (lê suas últimas 100 sessões e sugere, ou diz que não achou nada que valha)
 
@@ -61,8 +61,10 @@ O resto vira pergunta: nome e e-mail do git quando faltarem (`git.identidade_fal
 | `templates/` | Modelo do agente, relatório de diagnóstico, do `MEMORY.md`, da ficha da entrevista e o `kit-analista` (leitor de volume) | humano |
 | `scripts/minerar_sessoes.py` | Junta as últimas N sessões do projeto (worktrees e clones) em digests enxutos. Com `--todos`: todos os projetos. Com `--agente <nome>`: cada chamada do agente e a sua reação logo depois | — |
 | `scripts/guarda.py` | Hook que bloqueia ações destrutivas (Bash, Edit, Write, Read, Grep). Igual em todo projeto; as regras do projeto ficam em `.claude/hooks/guarda_config.json` | humano (o `guarda_config.json`) |
-| `scripts/quadro.py` | Quadro no GitHub Projects (opcional, perguntado em toda criação): colunas Precisa de você · Aguardando agente · A fazer · Fazendo · Feito; cada card é uma issue de um repositório privado e vocês conversam nos comentários (você comenta, ele marca 👀 e responde; volta para Precisa de você até resolver). `pedidos` move o card que você comentou (vigia opcional de 5 em 5 min); `--autoteste` confere a lógica sem tocar no GitHub | — |
+| `scripts/quadro_local.py` | Quadro em arquivos locais, com uma página que se atualiza sozinha (nível `html`: só leitura, sem conta nem login). Mesmos comandos do quadro do GitHub | — |
+| `scripts/quadro.py` | Quadro no GitHub Projects (nível `github`; a escolha do nível é perguntada uma vez por projeto): colunas Precisa de você · Aguardando agente · A fazer · Fazendo · Feito; cada card é uma issue de um repositório privado e vocês conversam nos comentários (você comenta, ele marca 👀 e responde; volta para Precisa de você até resolver). `pedidos` move o card que você comentou (vigia opcional de 5 em 5 min); `--autoteste` confere a lógica sem tocar no GitHub | — |
 | `scripts/commit_memoria.sh` | Hook que commita a memória do agente e nunca falha calado | — |
+| `scripts/memoria.py` | Memória entre agentes: mural do projeto, "o que mudou desde a minha última execução" (todos os commits, não só os últimos), trava que não deixa o agente terminar sem anotar, e o gatilho que roda o dreaming sozinho quando vence | — |
 | `scripts/validar_agente.py` | Valida o agente gerado rodando os hooks de verdade | — |
 | `referencias/` | Palestra da Lamis, docs da Anthropic, notas do Claude Code e do ai-memory | — |
 

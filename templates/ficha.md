@@ -14,6 +14,7 @@
 | Autonomia 🟡 | | | |
 | Autonomia 🟠 | | | |
 | Autonomia 🔴 | | | |
+| Aplicabilidade: git / remote / custo / experimentos (sim ou não) | | | |
 | Teto por ação / por dia | | | |
 | Recursos com custo | | | |
 | Validação (comandos) | | | |
@@ -23,8 +24,8 @@
 | Ferramentas / MCPs / skills / agentes | | | |
 | Modelo / esforço | | | |
 | Isolamento em worktree | não | | |
-| Dreaming: frequência | | | |
-| Quadro no GitHub (conversa nos cards) e vigia de 5 min | <quadro.usar / quadro.vigia: perguntar = pergunte> | | |
+| Dreaming do projeto (`dreaming.*` do CONFIG; pasta comum já existe?) | | | |
+| Quadro do projeto: `nao` / `html` / `github` (e vigia de 5 min, só no `github`); já existe no projeto? | <quadro.usar / quadro.vigia: perguntar = pergunte, se o projeto ainda não tem quadro> | | |
 
 ## Regras do histórico para confirmar
 | Regra | Data | Sessões | Status (vigente / substituída / dúvida) |

@@ -8,12 +8,13 @@
    `<!-- criar-agente v1 | criado AAAA-MM-DD | não remova: identifica agentes no padrão do kit -->`.
    Campos que entram depois, sempre **antes** do "não remova", cada um uma vez só (repetiu o evento → troque a data): `tunado AAAA-MM-DD | pacote: essencial|completo|item-a-item` (guia 08; agente legado não tem `criado`), `migrado AAAA-MM-DD` (guia 09), `atualizado AAAA-MM-DD` (sincronização; a migração não põe este), `antes: <nome antigo>` (renomeado). `<pasta da memória>` (no prompt): o caminho **resolvido** (`user` → `${CLAUDE_CONFIG_DIR:-~/.claude}` expandido + `/agent-memory/<nome>/`; `project` → `.claude/agent-memory/<nome>/`). `<pasta da memória no hook>` (no hook Stop): `user` → `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/agent-memory/<nome>`; `project` → `$CLAUDE_PROJECT_DIR/.claude/agent-memory/<nome>`. Seção "Regras do negócio (do humano)": as regras, restrições, procedimentos e formatos que o **usuário ditou** para este agente (na entrevista, ou regras do histórico que ele confirmou), com as palavras dele; o que o agente aprende depois vai para `regras.md` na memória. Sem nenhuma: "Nenhuma além do escopo e da autonomia acima." Agente `usuario`: o prompt não cita um projeto só (variante do template); o que é de cada projeto vai para `projetos/<slug>.md` na memória.
 2. **Memória**: crie a pasta conforme o escopo e semeie com os achados **aprovados** da mineração/entrevista, no formato do guia 05. `MEMORY.md` a partir de `templates/MEMORY.md`, com "Última consolidação" = data de hoje (a semeadura conta como a 1ª).
+   **Pasta comum do projeto** (guia 05), ao lado da pasta do agente: se `<projeto>-comum/` não existe, crie com `mural.md` (só o título `# Mural do projeto <projeto>`), `regras.md` (as regras gerais do projeto que o usuário confirmou e que valem para **todos** os agentes; sem nenhuma, só o título) e `dreaming.json` com `{"kit": "<caminho absoluto da pasta do kit>", "ultima": "<hoje, AAAA-MM-DD>"}`. Se já existe (outro agente do projeto): não mexa no conteúdo; só confira que `kit` aponta para a pasta do kit desta máquina. Agente `usuario`: não crie pasta comum aqui; ela é por projeto e nasce quando o projeto ganhar um agente dele.
 3. **Git da memória** (se `memoria.git` = `sim`):
-   - Escopo `user` (uma vez por máquina): se `~/.claude/agent-memory/.git` não existir, `git -C ~/.claude/agent-memory init`, confira a identidade (abaixo) **antes** do primeiro commit e ponha `ERRO_COMMIT` no `.gitignore` dessa pasta.
-   - Escopo `project`: a memória vai no git do projeto. Ponha `.claude/agent-memory/*/ERRO_COMMIT` no `.gitignore` do projeto.
+   - Escopo `user` (uma vez por máquina): se `~/.claude/agent-memory/.git` não existir, `git -C ~/.claude/agent-memory init`, confira a identidade (abaixo) **antes** do primeiro commit e ponha `ERRO_COMMIT`, `dreaming.log`, `.dreaming.lock/` e `.rascunho/` no `.gitignore` dessa pasta.
+   - Escopo `project`: a memória vai no git do projeto. Ponha `.claude/agent-memory/*/ERRO_COMMIT`, `.claude/agent-memory/*/dreaming.log`, `.claude/agent-memory/*/.dreaming.lock/` e `.claude/agent-memory/*/.rascunho/` no `.gitignore` do projeto.
    - **Identidade**: `git -C <repo da memória> config user.name` e `user.email` não podem estar vazios, senão todo commit falha. Se faltar, siga `git.identidade_faltando`: `perguntar` = pergunte nome e e-mail ao usuário (uma pergunta; diga que ficam só neste repositório e aparecem como autor dos commits) e rode `git -C <repo da memória> config user.name "…"` e `user.email "…"`, **sem** `--global`; `avisar` = mostre o comando e espere o usuário rodar. Nunca invente nome ou e-mail, nunca copie de outro repositório sem perguntar.
-4. **Hooks** (os dois scripts ficam juntos):
-   - `agente.local` = `projeto`: copie `scripts/guarda.py` e `scripts/commit_memoria.sh` para `<projeto>/.claude/hooks/`.
+4. **Hooks** (os três scripts ficam juntos):
+   - `agente.local` = `projeto`: copie `scripts/guarda.py`, `scripts/commit_memoria.sh` e `scripts/memoria.py` para `<projeto>/.claude/hooks/`. `<pasta dos hooks>` (no prompt) = `.claude/hooks`; agente `usuario` = `${CLAUDE_CONFIG_DIR:-~/.claude}/hooks` expandido. `<pasta comum>` (no prompt) = o caminho resolvido de `<projeto>-comum/` (agente `usuario`: "a pasta `<slug do projeto>-comum` ao lado da sua, se existir").
    - `agente.local` = `usuario`: copie para `~/.claude/hooks/` (o agente roda em qualquer projeto; o hook procura primeiro no projeto, depois ali).
    - **Não edite o `guarda.py`** (ele é igual ao do kit; atualizar = copiar de novo). Os 🔴 do projeto vão em `<projeto>/.claude/hooks/guarda_config.json` (também para agente `usuario`: um arquivo por projeto, assim as regras de um projeto não vazam para outro):
      ```json
@@ -29,8 +30,20 @@
        "hooks": [{"type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/guarda.py\" --so-projeto"}]}]}}
      ```
      `--so-projeto` aplica **só** `proteger_escrita`, `proibir_executar`, `bloquear_extra` e push forçado: não protege `.claude/` nem limita `rm`/git (a sessão principal precisa editar agentes e hooks, e o usuário está presente). Diga ao usuário como passar por cima quando ele quiser de verdade: digitar `! <comando>` (o que ele digita não passa por hook) ou tirar a regra do `guarda_config.json`. Vale a partir da próxima sessão.
-   - No frontmatter, troque `<python3|python>` pelo interpretador que existe na máquina. No hook Stop, `<memoria.commit_em_branch_teste = …>` vira ` em-teste` (com o espaço) se a chave for `sim`, ou some se for `nao`. Remova o hook cujo item do CONFIG estiver desligado (`autonomia.guarda`; `memoria.commit_automatico` **ou** `memoria.git` = `nao` tiram o Stop).
-4b. **Quadro** (só se a ficha diz que este agente usa o quadro; ver `quadro.usar`):
+   - No frontmatter, troque `<python3|python>` pelo interpretador que existe na máquina. No hook Stop, a palavra `hook` fica sempre (é ela que liga a trava do diário e o marcador); `<memoria.commit_em_branch_teste = …>` vira ` em-teste` (com o espaço) se a chave for `sim`, ou some se for `nao`; `<memoria.diario = …>` vira ` sem-trava` se a chave for `nao`, ou some se for `sim`. Remova o hook cujo item do CONFIG estiver desligado (`autonomia.guarda`; `memoria.commit_automatico` **ou** `memoria.git` = `nao` tiram o Stop).
+4c. **Gatilho do dreaming** (uma vez por projeto; pule se `dreaming.max_dias` = 0): acrescente ao `.claude/settings.json` do projeto (mescle com o que já existe; se já houver um `memoria.py gatilho`, não repita):
+     ```json
+     {"hooks": {"SessionStart": [{"hooks": [{"type": "command",
+       "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/memoria.py\" gatilho <projeto> <memoria.escopo_padrao>"}]}]}}
+     ```
+     (troque `python3` pelo interpretador da máquina). A cada sessão aberta no projeto ele confere se o dreaming venceu (guia 06) e, se sim, lança o dreaming em segundo plano com `claude -p`; não dispara de dentro do próprio dreaming, nem duas vezes ao mesmo tempo, nem mais de uma vez por dia. Precisa do comando `claude` no PATH e da pasta marcada como confiável (passo 8). Diga ao usuário, em uma frase, que isso gasta tokens sem ele pedir e como desligar (`dreaming.max_dias` = 0 no `CONFIG.md`, ou tirar o hook). Agente `usuario`: o mesmo hook em `${CLAUDE_CONFIG_DIR:-~/.claude}/settings.json`, com o caminho `~/.claude/hooks/memoria.py` e `auto` no lugar de `<projeto>` (sai na hora em projeto sem pasta comum); só com aprovação do usuário, porque vale para todos os projetos.
+4b. **Quadro** (conforme a ficha; ver `quadro.usar`). O quadro é **um por projeto**: se `<projeto>/.claude/quadro.json` já existe, não refaça nada; só mantenha a seção "Quadro" no agente novo.
+   **Nível `html`** (página local, só leitura; sem `gh`):
+   1. Copie `scripts/quadro_local.py` do kit para `<projeto>/.claude/quadro.py`.
+   2. Crie `<projeto>/.claude/quadro.json` com `{"projeto": "<slug do projeto>", "memoria": "<memoria.escopo_padrao>", "arquivar_dias": <quadro.arquivar_dias>}`. Os cards ficam em `<pasta comum>/quadro/` (guia 05).
+   3. Rode `python3 .claude/quadro.py --autoteste` e `python3 .claude/quadro.py criar`; mostre ao usuário o caminho da página (`quadro.html`) e diga: abra no navegador e deixe aberta, ela se atualiza sozinha. No WSL, o caminho para o navegador do Windows é `\\wsl.localhost\<distro>\<caminho>`.
+   4. No agente, mantenha a seção "Quadro" na variante `html`. Libere o `Bash` no `tools`. `quadro.py` e `quadro.json` entram no git junto com o agente (passo 5).
+   **Nível `github`**:
    1. `gh auth status`: precisa estar logado e com o escopo `project` nas "Token scopes". Sem o escopo, peça ao usuário para rodar **num terminal separado** (é interativo; o `!` do Claude Code não serve) `gh auth refresh -h github.com -s project`, apertar Enter, colar o código em https://github.com/login/device e **esperar `Authentication complete`** sem apertar Ctrl+C (o Ctrl+C antes disso perde a autorização). Confira de novo com `gh auth status`. Sem `gh` ou sem login: pule o quadro e diga no resumo.
    2. Copie `scripts/quadro.py` do kit para `<projeto>/.claude/quadro.py` (agente `usuario`: `~/.claude/quadro.py`).
    3. Crie `<projeto>/.claude/quadro.json` com `{"projeto": "<quadro.nome: slug do projeto ou o nome fixo>", "repo": "<o mesmo nome>-quadro", "arquivar_dias": <quadro.arquivar_dias>}`. Se o arquivo já existe (outro agente do projeto), não mexa: o quadro é um por projeto.
@@ -62,6 +75,8 @@ Ele confere e **roda de verdade**: frontmatter válido; `name` = arquivo; nenhum
 | identidade do git | passo 3 (`git.identidade_faltando`) |
 | repositório da memória | escopo `user`: `git -C ~/.claude/agent-memory init`; dentro de outro repo: idem |
 | hook Stop (simulação) | leia o erro mostrado; quase sempre é script não copiado (passo 4) ou caminho errado no frontmatter |
+| trava do diário / marcador | `memoria.py` não foi copiado junto, ou falta a palavra `hook` no comando do Stop (passo 4) |
+| pasta comum sem `dreaming.json` | passo 2 (pasta comum) |
 | agente versionado sem hooks | commite `.claude/hooks/` junto (passo 5) |
 | prompt longo demais | mova detalhes para `projeto.md`/`regras.md` da memória |
 Corrija e rode de novo até zerar as falhas. Se uma falha parecer bug do próprio kit, diga isso ao usuário em vez de contornar.
@@ -75,6 +90,7 @@ Corrija e rode de novo até zerar as falhas. Se uma falha parecer bug do própri
 - [ ] Seção "Regras do negócio" com as palavras do usuário, sem paráfrase (o validador só vê se ela existe e não está vazia).
 - [ ] Nenhuma regra inventada: tudo veio do usuário, do histórico ou do código.
 - [ ] `MEMORY.md` semeado, com "Nunca esquecer" contendo as reclamações mais repetidas do histórico.
+- [ ] Mais de um agente no projeto: a seção "Ferramentas e colegas" de cada um diz quem são os outros e o que é de cada um, para o agente saber o que é "fora da minha área" (é o critério do mural).
 - [ ] Os digests da mineração foram apagados (contêm mensagens do usuário).
 
 ## Entregar
@@ -83,6 +99,7 @@ Resumo curto ao usuário:
 - Como invocar: "use o agente <nome> para…", `@<nome>`, ou `claude --agent <nome>` para usá-lo como sessão principal.
 - O que ele faz sozinho / o que ele pergunta / o que ele nunca faz (3 linhas).
 - Quantos itens de memória foram semeados e os 3 mais importantes.
+- Como a memória se mantém: ele anota ao trabalhar, avisa os outros agentes pelo mural, e o dreaming do projeto roda sozinho quando vence (diga os números de `dreaming.*` em uma frase e onde ver o que ficou esperando decisão: `pendencias.md` ou o quadro).
 - Resultado do validador e avisos ⚠️.
 - **O que só o usuário pode fazer** (liste só o que faltar): aceitar o diálogo de confiança da pasta (abrir o Claude Code nela uma vez); commitar os arquivos, se `git.versionar_gerados` = `nao` ou a branch for `teste/*`; rodar `! <comando>` quando quiser passar por cima de uma proibição.
 - Sugestões para o `CLAUDE.md` do projeto (regras gerais achadas no histórico), se houver.

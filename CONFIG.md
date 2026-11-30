@@ -2,11 +2,11 @@
 
 > **Arquivo do humano.** Mude o valor em **negrito** e salve. O Claude lê este arquivo no início de toda execução do kit, e este valor vale mais do que qualquer número escrito nos guias.
 > Formato: `chave`: **valor**, seguido do que a chave faz. Não renomeie as chaves.
-> Você não precisa editar à mão: ao criar um agente, o Claude pergunta se você quer configurar (perguntas uma por uma, com explicação), usar o padrão de fábrica (tabela no `guias/00-configuracao.md`) ou manter o que já está salvo, e grava aqui. Para refazer, peça "revisar configuração".
+> Você não precisa editar à mão: na primeira vez, o Claude pergunta se você quer configurar (perguntas uma por uma, com explicação, só as que fazem sentido para o projeto) ou usar o padrão de fábrica (tabela no `guias/00-configuracao.md`), e grava aqui. Depois disso ele usa o que está salvo sem perguntar. Para refazer, peça "revisar configuração".
 > O que muda aqui afeta os **próximos** agentes e dreamings. Agentes já criados não mudam sozinhos: peça "aplique o CONFIG no agente X".
 
 ## Estado
-- `configuracao.feita`: **2026-11-27**: `nao` = ainda não configurado (qualquer modo do kit começa pela configuração). Uma data = configurado por você; `<data> (padrão)` = você escolheu o padrão de fábrica. Com data, só a criação de agente oferece mudar.
+- `configuracao.feita`: **2026-11-27**: `nao` = ainda não configurado (qualquer modo do kit começa pela configuração). Uma data = configurado por você; `<data> (padrão)` = você escolheu o padrão de fábrica. Com data, o kit não pergunta mais: para mudar, peça "revisar configuração" (ou "só para este agente" ao criar).
 
 ## Modelos
 - `modelo.leitura`: **claude-haiku-5-5**: quem faz as leituras pesadas (mineração, dreaming, projeto grande). Opções: um ID de modelo ou `sonnet`, `opus`, `haiku`.
@@ -45,10 +45,13 @@
 - `memoria.commit_em_branch_teste`: **nao**: só para escopo `project`. `nao` = em branch `teste/*` a memória fica sem commit (a branch de teste costuma ser apagada, e a memória iria junto); `sim` = commita também ali.
 
 ## Dreaming (consolidação)
-- `dreaming.sugerir_apos_dias`: **7**: o agente sugere dreaming se a última consolidação for mais antiga que isso. `0` = só quando você pedir (a linha de sugestão sai do prompt do agente).
-- `dreaming.sugerir_apos_diarios`: **10**: ou se houver esse número de notas novas em `diario/`.
+> O dreaming é um por projeto e roda sozinho quando vence (ao abrir o Claude Code no projeto; computador desligado na hora = roda na próxima abertura). Vence assim: nunca antes de `min_dias`; com `max_diarios` diários novos; ou aos `max_dias` dias, se houver pelo menos `min_diarios`.
+- `dreaming.min_dias`: **1**: intervalo mínimo entre dois dreamings do mesmo projeto. Protege o bolso em projeto com muitos agentes.
+- `dreaming.max_dias`: **5**: passado esse tempo, roda (se houver o volume mínimo). `0` = nunca roda sozinho, só quando você pedir.
+- `dreaming.min_diarios`: **3**: volume mínimo de notas novas (somando os agentes do projeto) para valer a pena rodar por tempo.
+- `dreaming.max_diarios`: **10**: com esse volume, roda sem esperar os dias (respeitando o intervalo mínimo).
 - `dreaming.max_sessoes`: **30**: teto de sessões lidas por dreaming.
-- `dreaming.aplicar_sozinho`: **mesclar, contadores, mover_diarios, estado_atual**: o que o dreaming aplica sem pedir. O resto (regras novas, substituições, podas de regra) sempre pede aprovação.
+- `dreaming.aplicar_sozinho`: **mesclar, contadores, mover_diarios, estado_atual**: o que o dreaming aplica sem pedir (além de distribuir os avisos do mural entre os agentes). O resto (regras novas, substituições, podas de regra) sempre pede aprovação; rodando sozinho, fica em `pendencias.md` esperando você.
 
 ## Autonomia padrão (ponto de partida da entrevista)
 - `autonomia.moeda`: **USD**: moeda dos tetos abaixo (ex.: `USD`, `BRL`).
@@ -63,8 +66,8 @@
 - `git.identidade_faltando`: **perguntar**: o que fazer quando o git do projeto (ou o da memória) não tem nome e e-mail, sem os quais nenhum commit funciona. `perguntar` = o kit pede nome e e-mail e configura **só naquele repositório**; `avisar` = só mostra o comando para você rodar.
 - `git.versionar_gerados`: **commitar**: o que fazer com os arquivos criados (agente, hooks, memória `project`). `perguntar` = o kit pergunta antes de commitar; `commitar` = commita e avisa; `nao` = deixa sem commit e lembra você no resumo.
 
-## Quadro no GitHub (reports do agente)
-- `quadro.usar`: **perguntar**: o agente reporta num quadro do GitHub Projects (privado, na sua conta) o que precisa de você, o que está fazendo, o que vai fazer e o que já fez, e vocês conversam nos comentários de cada card (você comenta; ele marca 👀 e responde). `perguntar` = o kit pergunta em **toda** criação de agente (mesmo com a configuração salva ou o padrão); `sim` = cria sempre; `nao` = nunca.
+## Quadro (acompanhar os agentes)
+- `quadro.usar`: **perguntar**: onde você acompanha os agentes (o que precisa de você, o que estão fazendo, o que vão fazer, o que já fizeram). `html` = uma página no seu computador, só de leitura, que se atualiza sozinha (o mais simples; sem conta nem login); `github` = um quadro do GitHub Projects, privado, na sua conta: você conversa com o agente nos comentários de cada card, também pelo celular (precisa do `gh` logado); `nao` = só o resumo no terminal; `perguntar` = o kit pergunta ao criar o primeiro agente de cada projeto (os outros agentes do projeto herdam). (`sim`, de versões antigas, vale como `github`. Um terceiro nível, `local`, com pedidos e respostas pela própria página, está em construção: `docs/desenho-quadro-local.md`.)
 - `quadro.nome`: **projeto**: título do Project e nome do repositório privado que guarda os cards (`<nome>-quadro`). `projeto` = slug da pasta do repositório (um quadro por projeto, dividido pelos agentes dele); ou um nome fixo.
 - `quadro.vigia`: **perguntar**: o vigia de 5 em 5 minutos (cron / Agendador do Windows, sem Claude) que move para `Aguardando agente` o card em que você comentou. `perguntar` = pergunta junto com o quadro; `sim`; `nao` (o agente move ao começar cada sessão).
 - `quadro.arquivar_dias`: **14**: card em `Feito` há mais que isso é arquivado pela faxina.

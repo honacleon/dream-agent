@@ -1,14 +1,25 @@
 #!/usr/bin/env bash
 # Commit automático da memória de um agente (hook Stop do agente; o Claude Code roda como SubagentStop).
-# Uso: commit_memoria.sh <nome-do-agente> <user|project> [em-teste]
+# Uso: commit_memoria.sh <nome-do-agente> <user|project> [hook] [em-teste] [sem-trava]
+#   hook      → chamado pelo hook Stop do agente: lê o JSON do evento (stdin), aplica a trava do diário e grava o marcador
+#   sem-trava → (com hook) não exige diário (CONFIG memoria.diario = nao)
 #   em-teste → (só project) commita também em branch teste/*, test/*, sandbox/* (CONFIG memoria.commit_em_branch_teste = sim)
 #   user    → repo ~/.claude/agent-memory (pasta <nome>/)
 #   project → repo do projeto ($CLAUDE_PROJECT_DIR), pasta .claude/agent-memory/<nome>/
 # Nunca falha calado: qualquer falha vira o arquivo <pasta da memória>/ERRO_COMMIT (data + erro do git),
 # que o agente lê ao começar e reporta. Um commit que dá certo apaga o ERRO_COMMIT.
-# Nunca bloqueia o agente: sai sempre com 0.
-nome="$1"; escopo="${2:-user}"; em_teste="${3:-}"
+# Sai sempre com 0, menos num caso: com `hook`, se o agente editou algo e não gravou o diário, sai com 2 uma vez
+# (o Claude Code devolve o agente para gravar; na segunda chamada passa).
+nome="$1"; escopo="${2:-user}"; em_teste=""; hook=""; sem_trava=""
+for a in "${@:3}"; do case "$a" in em-teste) em_teste="em-teste" ;; hook) hook=1 ;; sem-trava) sem_trava="sem-trava" ;; esac; done
 [ -n "$nome" ] || exit 0
+# Só quando chamado pelo hook (palavra `hook`): lê o JSON do evento e passa pelo memoria.py, que (1) devolve o agente
+# uma vez para gravar o diário se ele trabalhou e não gravou (única saída 2 deste script) e (2) grava o marcador
+# "até onde eu vi". Rodado à mão (dreaming, validação) não lê o stdin, para não ficar esperando.
+if [ -n "$hook" ]; then
+  M="$(dirname "$0")/memoria.py"; PY="$(command -v python3 || command -v python)"
+  if [ -f "$M" ] && [ -n "$PY" ]; then cat | "$PY" "$M" parar "$nome" "$escopo" $sem_trava; [ $? -eq 2 ] && exit 2; fi
+fi
 [ "$escopo" = "local" ] && exit 0   # memória local é ignorada pelo git por definição: nada a commitar
 if [ "$escopo" = "project" ]; then
   repo="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"; spec=".claude/agent-memory/$nome"

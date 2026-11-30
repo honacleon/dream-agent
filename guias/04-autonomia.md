@@ -32,6 +32,7 @@ Agente existe para **decidir sozinho**. O trabalho aqui é desenhar onde termina
 | Alterar a própria definição do agente ou os `PRINCIPIOS.md` | 🔴 | Pode **propor** a mudança |
 
 ## Dinheiro
+- **Projeto sem ponto de custo** (guia 00, "O que o projeto dispensa"): não pergunte. Teto 0, as duas linhas de custo da matriz viram uma ("qualquer ação paga → 🟠") e o agente não ganha `custos.md`. O resto desta seção vale só quando há custo.
 - Perguntar na entrevista: **teto por ação** e **teto por dia**, propondo `autonomia.teto_por_acao` e `autonomia.teto_por_dia` em `autonomia.moeda`.
 - Antes de qualquer ação com custo: estimar (chamadas × preço). Se não souber estimar, trate como 🟠.
 - Depois: registrar uma linha em `custos.md` da memória: `AAAA-MM-DD | ação | estimado | real (se souber)`. A soma do dia decide se o teto diário foi atingido.

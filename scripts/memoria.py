@@ -1,0 +1,469 @@
+#!/usr/bin/env python3
+"""
+Memória entre agentes do mesmo projeto: mural, marcador "até onde eu vi", trava do diário e gatilho do dreaming.
+
+Uso (escopo = user | project; projeto = slug, ou `auto` para tirar da checkout principal):
+  memoria.py novidades <agente> <projeto> <escopo>    o agente roda ao começar: o que mudou desde a última execução dele
+  memoria.py mural <agente> <projeto> <escopo> "<arquivos ou área>" "<o que mudou; por quê>"
+  memoria.py status <projeto> <escopo>                 situação do dreaming do projeto
+  memoria.py parar <agente> <escopo> [sem-trava]       chamado pelo commit_memoria.sh no hook Stop (lê o JSON do hook no stdin)
+  memoria.py gatilho <projeto> <escopo>                hook SessionStart do projeto: dispara o dreaming vencido em segundo plano
+Passos mecânicos do dreaming (guia 06), para o modelo não precisar de shell livre:
+  memoria.py snapshot <projeto> <escopo>               commit de restauração de cada agente e da pasta comum
+  memoria.py codigo <projeto> <escopo>                 o que mudou no código desde a última consolidação (git log --stat)
+  memoria.py minerar <projeto> <escopo>                digests das sessões desde a última consolidação, em <pasta comum>/.rascunho/
+  memoria.py arquivar-diarios <projeto> <escopo>       move os diários já lidos para arquivo/diario/ de cada agente
+  memoria.py consolidado <projeto> <escopo> "+N ~M -K" grava a data, apaga o rascunho e commita as pastas
+  memoria.py --autoteste
+
+Pasta comum do projeto: <base>/<projeto>-comum/  (mural.md, regras.md, pendencias.md, dreaming.json, dreaming.log)
+  base = ~/.claude/agent-memory (user) ou <projeto>/.claude/agent-memory (project).
+Nunca derruba o agente: qualquer erro inesperado sai com 0 (só a trava do diário sai com 2, de propósito).
+"""
+import datetime as dt, json, os, re, shutil, subprocess, sys, tempfile, time
+from pathlib import Path
+
+PADRAO = {"dreaming.min_dias": 1, "dreaming.max_dias": 5, "dreaming.min_diarios": 3, "dreaming.max_diarios": 10}
+TRAVA_VELHA = 6 * 3600        # trava de dreaming mais antiga que isso é de uma execução que morreu
+LIMITE_EXECUCAO = 3600        # o dreaming automático é interrompido depois disso
+ESCREVEU = re.compile(r'"name"\s*:\s*"(Edit|Write|MultiEdit|NotebookEdit)"')
+LINHA_MURAL = re.compile(r"^- \[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}) \| ([^|\]]+) \| ([^\]]*)\] ")
+
+
+def git(args, cwd):
+    try:
+        r = subprocess.run(["git", "-C", str(cwd)] + args, capture_output=True, text=True, timeout=20)
+        return r.returncode, r.stdout.strip()
+    except Exception:
+        return 1, ""
+
+
+def raiz_trabalho():
+    return Path(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
+
+
+def raiz_principal():
+    """Checkout principal (igual em todas as worktrees): é a chave do marcador e a origem do slug."""
+    rc, out = git(["worktree", "list", "--porcelain"], raiz_trabalho())
+    m = re.search(r"^worktree (.+)$", out, re.M) if not rc else None
+    return Path(m.group(1)) if m else raiz_trabalho()
+
+
+def slug(projeto):
+    if projeto != "auto":
+        return projeto
+    return re.sub(r"[^a-z0-9]+", "-", raiz_principal().name.lower()).strip("-") or "projeto"
+
+
+def base(escopo):
+    if escopo == "project":
+        return raiz_trabalho() / ".claude" / "agent-memory"
+    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "agent-memory"
+
+
+def pasta_comum(projeto, escopo):
+    return base(escopo) / f"{slug(projeto)}-comum"
+
+
+def agentes(projeto, escopo):
+    p = slug(projeto)
+    b = base(escopo)
+    return sorted(d for d in b.glob(f"{p}-*") if d.is_dir() and d.name != f"{p}-comum") if b.is_dir() else []
+
+
+def le_json(arq):
+    try:
+        return json.loads(Path(arq).read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def grava_json(arq, dados):
+    Path(arq).write_text(json.dumps(dados, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+
+
+def limites(comum):
+    """Limites do dreaming: valem os do CONFIG.md do kit (caminho em dreaming.json); sem ele, o padrão."""
+    lim = dict(PADRAO)
+    kit = le_json(comum / "dreaming.json").get("kit")
+    try:
+        cfg = dict(re.findall(r"`([\w.]+)`:\s*\*\*(.*?)\*\*", (Path(kit) / "CONFIG.md").read_text(encoding="utf-8")))
+        for k in lim:
+            if re.fullmatch(r"\d+", cfg.get(k, "").strip()):
+                lim[k] = int(cfg[k])
+    except Exception:
+        pass
+    return lim
+
+
+def situacao(projeto, escopo, hoje=None):
+    """Devolve (vencido, texto). Regra: nunca antes de min_dias; roda com max_diarios diários novos,
+    ou com max_dias dias desde que haja min_diarios. max_dias = 0 desliga o automático."""
+    comum = pasta_comum(projeto, escopo)
+    est, lim = le_json(comum / "dreaming.json"), limites(comum)
+    hoje = hoje or dt.date.today()
+    try:
+        ultima = dt.date.fromisoformat(str(est.get("ultima", ""))[:10])
+    except ValueError:
+        ultima = None
+    dias = (hoje - ultima).days if ultima else None
+    novos = sum(len(list((a / "diario").glob("*.md"))) for a in agentes(projeto, escopo))   # o dreaming move os lidos para arquivo/
+    txt = f"última consolidação: {ultima or 'nunca'}" + (f" (há {dias} dia(s))" if dias is not None else "") + f" · diários novos: {novos}"
+    if est.get("falhou"):
+        txt += f" · última tentativa automática falhou em {est['falhou']} (veja dreaming.log)"
+    if lim["dreaming.max_dias"] == 0:
+        return False, txt + " · automático desligado (só quando o dono pedir)"
+    if dias is None:
+        return False, txt + " · sem data registrada: peça 'rode o dreaming do projeto' uma vez"
+    if dias < lim["dreaming.min_dias"]:
+        return False, txt + f" · próximo: não antes de {lim['dreaming.min_dias']} dia(s)"
+    if novos >= lim["dreaming.max_diarios"] or (dias >= lim["dreaming.max_dias"] and novos >= lim["dreaming.min_diarios"]):
+        return True, txt + " · VENCIDO"
+    return False, txt + f" · próximo: com {lim['dreaming.max_diarios']} diários, ou aos {lim['dreaming.max_dias']} dias com {lim['dreaming.min_diarios']}+"
+
+
+# ── marcador ──
+def le_marcador(mem):
+    return le_json(mem / "visto.json").get(str(raiz_principal()), {})
+
+
+def grava_marcador(mem):
+    rc, h = git(["rev-parse", "HEAD"], raiz_trabalho())
+    if not mem.is_dir():
+        return
+    dados = le_json(mem / "visto.json")
+    chave = str(raiz_principal())
+    dados[chave] = dict(dados.get(chave, {}), commit=h if not rc else "", quando=dt.datetime.now().strftime("%Y-%m-%d %H:%M"))
+    grava_json(mem / "visto.json", dados)
+
+
+def marca_mural_lido(mem):
+    """O mural é lido no começo: linha escrita por outro agente durante esta execução aparece na próxima."""
+    if mem.is_dir():
+        dados = le_json(mem / "visto.json")
+        chave = str(raiz_principal())
+        dados[chave] = dict(dados.get(chave, {}), mural=dt.datetime.now().strftime("%Y-%m-%d %H:%M"))
+        grava_json(mem / "visto.json", dados)
+
+
+# ── comandos ──
+def novidades(agente, projeto, escopo):
+    mem, comum, raiz = base(escopo) / agente, pasta_comum(projeto, escopo), raiz_trabalho()
+    m = le_marcador(mem)
+    if (mem / "ERRO_COMMIT").exists():
+        print("== ERRO_COMMIT (o commit automático da memória falhou; avise o usuário no resumo final)")
+        print((mem / "ERRO_COMMIT").read_text(encoding="utf-8", errors="replace")[:400].strip())
+    h = m.get("commit")
+    if h and git(["cat-file", "-e", h + "^{commit}"], raiz)[0] == 0:
+        n = git(["rev-list", "--count", f"{h}..HEAD"], raiz)[1] or "0"
+        print(f"== Código desde a sua última execução ({m.get('quando', '?')}): {n} commit(s) novos")
+        if n != "0":
+            st = git(["diff", "--stat", h, "HEAD"], raiz)[1].splitlines()
+            print("\n".join(st[-40:] if len(st) > 40 else st))        # resumo líquido: mesmo tamanho com 5 ou 500 commits
+            log = git(["log", "--oneline", f"{h}..HEAD"], raiz)[1].splitlines()
+            print("\n".join(log[:20]) + (f"\n… e mais {len(log) - 20} (git log --oneline {h[:8]}..HEAD)" if len(log) > 20 else ""))
+    else:
+        print("== Código: sem marcador da sua última execução (primeira vez aqui, ou outro clone). Últimos commits:")
+        print(git(["log", "--oneline", "-15"], raiz)[1] or "(sem commits ou fora de um repositório git)")
+    mural = (comum / "mural.md").read_text(encoding="utf-8", errors="replace").splitlines() if (comum / "mural.md").exists() else []
+    desde = m.get("mural") or m.get("quando", "")
+    novas = [l for l in mural if (g := LINHA_MURAL.match(l)) and g.group(2).strip() != agente and g.group(1) >= desde]
+    marca_mural_lido(mem)
+    print(f"== Mural do projeto: {len(novas)} linha(s) nova(s) de outros agentes" + (" (confira se alguma muda a sua área)" if novas else ""))
+    print("\n".join(novas[-30:]))
+    pend = [l for l in ((comum / "pendencias.md").read_text(encoding="utf-8", errors="replace").splitlines()
+                        if (comum / "pendencias.md").exists() else []) if l.startswith("- ")]
+    if pend:
+        print(f"== Pendências do dreaming esperando o dono: {len(pend)} (em {comum / 'pendencias.md'}; lembre o usuário no resumo final)")
+    if comum.is_dir():
+        print("== Dreaming do projeto: " + situacao(projeto, escopo)[1])
+    else:
+        print(f"== Sem pasta comum ({comum}): este agente ainda não compartilha memória com os outros (guia 09, sincronizar)")
+
+
+def mural(agente, projeto, escopo, onde, texto):
+    comum = pasta_comum(projeto, escopo)
+    comum.mkdir(parents=True, exist_ok=True)
+    limpa = lambda s: re.sub(r"\s+", " ", s).strip()
+    linha = f"- [{dt.datetime.now():%Y-%m-%d %H:%M} | {agente} | {limpa(onde).replace(']', ')')}] {limpa(texto)}\n"
+    with open(comum / "mural.md", "a", encoding="utf-8") as fh:    # acréscimo: duas sessões ao mesmo tempo não se atropelam
+        fh.write(linha)
+    print("mural: " + linha.strip())
+
+
+def parar(agente, escopo, sem_trava):
+    """Hook Stop do agente. Trava: trabalhou (editou algo) e não gravou diário nesta execução → volta uma vez para gravar."""
+    try:
+        entrada = json.loads(sys.stdin.read() or "{}")
+    except Exception:
+        entrada = {}
+    mem = base(escopo) / agente
+    # como subagente o evento é SubagentStop (agent_transcript_path); despachado pelo quadro com `--agent`, é Stop (transcript_path)
+    tr = entrada.get("agent_transcript_path") or (entrada.get("transcript_path") if entrada.get("hook_event_name") == "Stop" else "") or ""
+    if not sem_trava and not entrada.get("stop_hook_active") and tr and os.path.exists(tr) and mem.is_dir():
+        txt = Path(tr).read_text(encoding="utf-8", errors="replace")
+        ts = re.search(r'"timestamp"\s*:\s*"([^"]+)"', txt)
+        try:
+            inicio = dt.datetime.fromisoformat(ts.group(1).replace("Z", "+00:00")).timestamp() if ts else os.path.getctime(tr)
+        except ValueError:
+            inicio = os.path.getctime(tr)
+        gravou = any(f.stat().st_mtime >= inicio - 1 for f in (mem / "diario").glob("*.md")) if (mem / "diario").is_dir() else False
+        if ESCREVEU.search(txt) and not gravou:
+            print(f"Antes de terminar: grave a nota desta execução em {mem / 'diario'}/<AAAA-MM-DD-HHMM>-<tema>.md "
+                  "(o que fez, o que aprendeu, o que ficou pendente) e atualize 'Estado atual' no MEMORY.md. "
+                  "Se mudou algo que afeta outros agentes, registre no mural. Depois repita o resumo final.", file=sys.stderr)
+            return 2
+    grava_marcador(mem)
+    return 0
+
+
+def gatilho(projeto, escopo):
+    if os.environ.get("KIT_DREAMING"):            # a sessão do próprio dreaming não dispara outro
+        return
+    try:
+        if json.loads(sys.stdin.read() or "{}").get("source") in ("compact", "clear"):
+            return
+    except Exception:
+        pass
+    comum = pasta_comum(projeto, escopo)
+    if not (comum / "dreaming.json").exists():
+        return
+    est = le_json(comum / "dreaming.json")
+    if est.get("tentativa") == str(dt.date.today()) or not situacao(projeto, escopo)[0]:   # no máximo uma tentativa por dia
+        return
+    trava = comum / ".dreaming.lock"
+    if trava.exists() and time.time() - trava.stat().st_mtime > TRAVA_VELHA:
+        try: trava.rmdir()
+        except OSError: pass
+    try:
+        trava.mkdir()
+    except OSError:
+        return                                     # outro dreaming em andamento
+    est["tentativa"] = str(dt.date.today())
+    grava_json(comum / "dreaming.json", est)
+    subprocess.Popen([sys.executable, os.path.abspath(__file__), "_rodar", slug(projeto), escopo], cwd=str(raiz_trabalho()),
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    print(f"[kit] Dreaming do projeto {slug(projeto)} vencido: iniciado em segundo plano. "
+          f"Andamento em {comum / 'dreaming.log'}; o que precisar de decisão sua vai para pendencias.md (e para o quadro, se houver).")
+
+
+def comando_dreaming(projeto, escopo, kit, comum):
+    b = base(escopo)
+    eu = f"{'python3' if shutil.which('python3') else 'python'} {os.path.abspath(__file__)}"
+    prompt = (f"Você está rodando sem ninguém na frente (modo automático). Leia {kit}/SKILL.md e {kit}/guias/06-dreaming.md "
+              f"e rode o dreaming do projeto {projeto} (escopo da memória: {escopo}; pasta comum: {comum}) seguindo a seção "
+              "'Modo automático'. Não faça perguntas: o que precisar de aprovação vai para pendencias.md. "
+              f"O único comando de shell liberado é, escrito exatamente assim e sozinho na linha: `{eu} <subcomando> {projeto} {escopo}` "
+              "(subcomandos: snapshot, codigo, minerar, arquivar-diarios, consolidado; o consolidado leva mais um argumento entre aspas, o resumo \"+N ~M -K\"). "
+              "Sem variáveis, sem `&&`, sem pipes. Para ler e editar a memória use Read, Grep, Glob, Edit e Write.")
+    bash = [f"{eu} *", "python3 .claude/quadro.py *", "python .claude/quadro.py *"]
+    return ["claude", "-p", prompt, "--permission-mode", "acceptEdits", "--permission-prompts", "none",
+            "--add-dir", str(b), "--add-dir", str(kit),
+            "--allowedTools", ",".join(["Read", "Grep", "Glob", "Edit", "Write", "Agent"] + [f"Bash({c})" for c in bash])]
+
+
+# ── passos mecânicos do dreaming ──
+def pastas(projeto, escopo):
+    return agentes(projeto, escopo) + [pasta_comum(projeto, escopo)]
+
+
+def ultima(projeto, escopo):
+    return str(le_json(pasta_comum(projeto, escopo) / "dreaming.json").get("ultima", ""))[:10]
+
+
+def snapshot(projeto, escopo):
+    aqui = Path(os.path.abspath(__file__)).parent
+    sh = next((c for c in (aqui / "commit_memoria.sh", raiz_trabalho() / ".claude/hooks/commit_memoria.sh") if c.exists()), None)
+    if not sh:
+        print("snapshot: commit_memoria.sh não encontrado ao lado do memoria.py: sem ponto de restauração"); return 1
+    ruim = 0
+    for p in pastas(projeto, escopo):
+        subprocess.run(["bash", str(sh), p.name, escopo], stdin=subprocess.DEVNULL, timeout=120)
+        erro = p / "ERRO_COMMIT"
+        print(f"snapshot {p.name}: " + ("FALHOU: " + erro.read_text(encoding="utf-8", errors="replace")[:300].strip() if erro.exists() else "ok"))
+        ruim += erro.exists()
+    return 1 if ruim else 0
+
+
+def codigo(projeto, escopo):
+    u = ultima(projeto, escopo)
+    out = git(["log", f"--since={u} 00:00", "--stat", "--date=short", "--pretty=format:%h %ad %s"] if u else ["log", "-30", "--stat", "--date=short", "--pretty=format:%h %ad %s"], raiz_principal())[1]
+    linhas = out.splitlines()
+    print(f"== Código desde {u or 'o começo (sem data registrada; últimos 30 commits)'}:")
+    print("\n".join(linhas[:300]) + (f"\n… e mais {len(linhas) - 300} linhas" if len(linhas) > 300 else "") if linhas else "(nenhum commit no período)")
+
+
+def minerar(projeto, escopo):
+    comum = pasta_comum(projeto, escopo)
+    kit = le_json(comum / "dreaming.json").get("kit", "")
+    script = Path(kit) / "scripts" / "minerar_sessoes.py"
+    if not script.exists():
+        print(f"minerar: {script} não existe (confira `kit` em {comum / 'dreaming.json'})"); return 1
+    cfg = dict(re.findall(r"`([\w.]+)`:\s*\*\*(.*?)\*\*", (Path(kit) / "CONFIG.md").read_text(encoding="utf-8"))) if (Path(kit) / "CONFIG.md").exists() else {}
+    num = lambda k, d: cfg.get(k, "").strip() if re.fullmatch(r"\d+", cfg.get(k, "").strip()) else str(d)
+    saida = comum / ".rascunho" / "mineracao"
+    r = subprocess.run([sys.executable, str(script), "--repo", str(raiz_principal()), "--desde", ultima(projeto, escopo) or "nunca",
+                        "--n", num("dreaming.max_sessoes", 30), "--lote", num("mineracao.por_lote", 20),
+                        "--max-chars", num("mineracao.corte_mensagem", 700), "--saida", str(saida)], stdin=subprocess.DEVNULL, timeout=900)
+    print(f"digests em {saida} (contêm mensagens do usuário; o `consolidado` apaga)")
+    return r.returncode
+
+
+def arquivar_diarios(projeto, escopo):
+    n = 0
+    for a in agentes(projeto, escopo):
+        for f in sorted((a / "diario").glob("*.md")) if (a / "diario").is_dir() else []:
+            (a / "arquivo" / "diario").mkdir(parents=True, exist_ok=True)
+            f.replace(a / "arquivo" / "diario" / f.name); n += 1
+    print(f"{n} diário(s) movido(s) para arquivo/diario/")
+
+
+def consolidado(projeto, escopo, resumo):
+    comum = pasta_comum(projeto, escopo)
+    shutil.rmtree(comum / ".rascunho", ignore_errors=True)
+    est = le_json(comum / "dreaming.json")
+    est["ultima"] = str(dt.date.today()); est.pop("falhou", None)
+    grava_json(comum / "dreaming.json", est)
+    rc, repo = git(["rev-parse", "--show-toplevel"], base(escopo))
+    if rc:
+        print("consolidado: data gravada; a memória não está num repositório git, então não há commit"); return 0
+    ps = [str(p) for p in pastas(projeto, escopo) if any(f.is_file() for f in p.rglob('*'))]   # pasta vazia quebraria o commit
+    git(["add", "-A", "--"] + ps, repo)
+    r = subprocess.run(["git", "-C", repo, "commit", "-q", "-m", f"dreaming {slug(projeto)} {dt.date.today()}: {resumo}", "--"] + ps, capture_output=True, text=True)
+    print(f"consolidado em {dt.date.today()}: " + ("commit feito" if r.returncode == 0 else "data gravada, commit não feito: " + (r.stdout + r.stderr).strip()[:300]))
+    return 0
+
+
+def rodar(projeto, escopo):
+    """Processo solto que o gatilho lança: roda o dreaming sem ninguém na frente, registra e solta a trava."""
+    comum = pasta_comum(projeto, escopo)
+    est = le_json(comum / "dreaming.json")
+    antes, erro = est.get("ultima"), ""
+    with open(comum / "dreaming.log", "a", encoding="utf-8") as log:
+        log.write(f"\n=== {dt.datetime.now():%Y-%m-%d %H:%M} dreaming automático: início\n"); log.flush()
+        try:
+            r = subprocess.run(comando_dreaming(projeto, escopo, est.get("kit", ""), comum), cwd=str(raiz_trabalho()), stdin=subprocess.DEVNULL,
+                               stdout=log, stderr=subprocess.STDOUT, timeout=LIMITE_EXECUCAO, env=dict(os.environ, KIT_DREAMING="1"))
+            erro = "" if r.returncode == 0 else f"claude saiu com código {r.returncode}"
+        except FileNotFoundError:
+            erro = "comando `claude` não encontrado no PATH"
+        except subprocess.TimeoutExpired:
+            erro = f"passou de {LIMITE_EXECUCAO // 60} minutos e foi interrompido"
+        est = le_json(comum / "dreaming.json")
+        if not erro and est.get("ultima") == antes:
+            erro = "terminou sem registrar a consolidação (dreaming.json não mudou)"
+        est.pop("falhou", None)
+        if erro:
+            est["falhou"] = str(dt.date.today())
+        grava_json(comum / "dreaming.json", est)
+        log.write(f"=== {dt.datetime.now():%Y-%m-%d %H:%M} fim: {erro or 'ok'}\n")
+    try: (comum / ".dreaming.lock").rmdir()
+    except OSError: pass
+
+
+def autoteste():
+    falhas = []
+    def confere(nome, cond):
+        print(("OK     " if cond else "FALHA  ") + nome)
+        cond or falhas.append(nome)
+    with tempfile.TemporaryDirectory(prefix="memoria-autoteste-") as tmp:
+        tmp = Path(tmp)
+        proj, cfg = tmp / "proj", tmp / "cfg"
+        proj.mkdir()
+        os.environ.update(CLAUDE_PROJECT_DIR=str(proj), CLAUDE_CONFIG_DIR=str(cfg))
+        os.environ.pop("KIT_DREAMING", None)
+        for c in (["init", "-q"], ["config", "user.email", "t@t"], ["config", "user.name", "t"], ["commit", "-q", "--allow-empty", "-m", "c0"]):
+            git(c, proj)
+        mem, comum = cfg / "agent-memory/p-a", cfg / "agent-memory/p-comum"
+        (mem / "diario").mkdir(parents=True); (cfg / "agent-memory/p-b/diario").mkdir(parents=True)
+        mural("p-b", "p", "user", "src/api.py", "troquei o cliente HTTP;\n timeout antigo quebrava")
+        confere("mural grava uma linha no formato", bool(LINHA_MURAL.match((comum / "mural.md").read_text(encoding="utf-8"))))
+        # marcador + novidades com muitos commits
+        grava_marcador(mem)
+        dados = le_json(mem / "visto.json"); dados[str(raiz_principal())]["quando"] = "2000-01-01 00:00"; grava_json(mem / "visto.json", dados)
+        for i in range(30):
+            (proj / "f.txt").write_text(str(i)); git(["add", "f.txt"], proj); git(["commit", "-q", "-m", f"c{i + 1}"], proj)
+        import io, contextlib
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            novidades("p-a", "p", "user")
+        saida = buf.getvalue()
+        confere("novidades conta todos os commits desde o marcador (30)", "30 commit(s) novos" in saida)
+        confere("novidades mostra o mural dos outros agentes", "troquei o cliente HTTP; timeout antigo quebrava" in saida)
+        # regra de vencimento
+        grava_json(comum / "dreaming.json", {"kit": "", "ultima": "2026-01-10"})
+        d = lambda s: dt.date.fromisoformat(s)
+        def diarios(n):
+            for f in (mem / "diario").glob("*.md"): f.unlink()
+            for i in range(n): (mem / "diario" / f"2026-01-11-000{i}-x.md").write_text("x")
+        diarios(10); confere("10 diários no mesmo dia: não roda (mínimo de 1 dia)", not situacao("p", "user", d("2026-01-10"))[0])
+        confere("10 diários depois de 1 dia: roda", situacao("p", "user", d("2026-01-11"))[0])
+        diarios(3); confere("3 diários em 4 dias: não roda", not situacao("p", "user", d("2026-01-14"))[0])
+        confere("3 diários em 5 dias: roda", situacao("p", "user", d("2026-01-15"))[0])
+        diarios(2); confere("2 diários em 30 dias: não roda (abaixo do volume mínimo)", not situacao("p", "user", d("2026-02-09"))[0])
+        # trava do diário
+        tr = tmp / "t.jsonl"
+        agora = dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z")
+        def para(texto, ativo=False):
+            tr.write_text(f'{{"timestamp":"{agora}"}}\n{texto}\n')
+            sys.stdin = io.StringIO(json.dumps({"agent_transcript_path": str(tr), "stop_hook_active": ativo}))
+            with contextlib.redirect_stderr(io.StringIO()):
+                return parar("p-a", "user", False)
+        diarios(0)
+        confere("trava: editou e não gravou diário → 2", para('{"type":"tool_use","name":"Edit"}') == 2)
+        confere("trava: segunda chamada (stop_hook_active) → 0", para('{"type":"tool_use","name":"Edit"}', True) == 0)
+        confere("trava: só leu → 0", para('{"type":"tool_use","name":"Read"}') == 0)
+        time.sleep(1.1); (mem / "diario" / "2026-01-20-1000-x.md").write_text("x")
+        confere("trava: editou e gravou diário → 0", para('{"type":"tool_use","name":"Write"}') == 0)
+        for f in (mem / "diario").glob("*.md"): f.unlink()
+        tr.write_text(f'{{"timestamp":"{agora}"}}\n{{"type":"tool_use","name":"Edit"}}\n')
+        sys.stdin = io.StringIO(json.dumps({"hook_event_name": "Stop", "transcript_path": str(tr), "stop_hook_active": False}))
+        with contextlib.redirect_stderr(io.StringIO()):
+            confere("trava: agente despachado pelo quadro (evento Stop) também é cobrado → 2", parar("p-a", "user", False) == 2)
+        # gatilho: não dispara dentro do próprio dreaming, nem sem vencer
+        os.environ["KIT_DREAMING"] = "1"; sys.stdin = io.StringIO("{}"); gatilho("p", "user")
+        confere("gatilho: dentro do dreaming não cria trava", not (comum / ".dreaming.lock").exists())
+        os.environ.pop("KIT_DREAMING")
+        cmd = comando_dreaming("p", "user", "/kit", comum)
+        confere("comando do dreaming: sem perguntas e com as pastas liberadas", "none" in cmd and str(cfg / "agent-memory") in cmd)
+        # passos mecânicos
+        git(["init", "-q"], cfg / "agent-memory"); git(["config", "user.email", "t@t"], cfg / "agent-memory"); git(["config", "user.name", "t"], cfg / "agent-memory")
+        diarios(2); (comum / ".rascunho").mkdir()
+        with contextlib.redirect_stdout(io.StringIO()):
+            arquivar_diarios("p", "user"); consolidado("p", "user", "+1 ~2 -3")
+        confere("arquivar-diarios: diário sai de diario/ e fica em arquivo/diario/", not list((mem / "diario").glob("*.md")) and len(list((mem / "arquivo/diario").glob("*.md"))) == 2)
+        confere("consolidado: grava a data de hoje e apaga o rascunho", ultima("p", "user") == str(dt.date.today()) and not (comum / ".rascunho").exists())
+        confere("consolidado: um commit com a mensagem do dreaming", "dreaming p" in git(["log", "-1", "--pretty=%s"], cfg / "agent-memory")[1])
+    print(f"\nautoteste da memória: {'FALHOU: ' + '; '.join(falhas) if falhas else 'tudo OK'}")
+    return 1 if falhas else 0
+
+
+def main():
+    a = sys.argv[1:]
+    if a[:1] == ["--autoteste"]:
+        return autoteste()
+    try:
+        cmd = a[0]
+        if cmd == "novidades": novidades(a[1], a[2], a[3])
+        elif cmd == "mural": mural(a[1], a[2], a[3], a[4], a[5])
+        elif cmd == "status": print(situacao(a[1], a[2])[1])
+        elif cmd == "parar": return parar(a[1], a[2], "sem-trava" in a[3:])
+        elif cmd == "gatilho": gatilho(a[1], a[2])
+        elif cmd == "_rodar": rodar(a[1], a[2])
+        elif cmd == "snapshot": return snapshot(a[1], a[2])
+        elif cmd == "codigo": codigo(a[1], a[2])
+        elif cmd == "minerar": return minerar(a[1], a[2])
+        elif cmd == "arquivar-diarios": arquivar_diarios(a[1], a[2])
+        elif cmd == "consolidado": return consolidado(a[1], a[2], a[3] if len(a) > 3 else "+0 ~0 -0")
+        else: raise IndexError
+    except IndexError:
+        print(__doc__.strip(), file=sys.stderr)
+        return 0 if a and a[0] in ("parar", "gatilho") else 1
+    except Exception as e:                         # hook nunca derruba a sessão nem o agente
+        print(f"memoria.py: {type(e).__name__}: {e}", file=sys.stderr)
+        return 0 if a and a[0] in ("parar", "gatilho", "novidades") else 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

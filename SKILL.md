@@ -11,8 +11,8 @@ Todos os caminhos abaixo são relativos à pasta deste arquivo (o "kit").
 
 ## Antes de tudo
 1. Leia `PRINCIPIOS.md` e `CONFIG.md` inteiros. Os princípios valem para você agora **e** vão embutidos em todo agente gerado. O `CONFIG.md` define modelos, quantidades e limites: **quando um guia citar uma chave (ex.: `mineracao.sessoes`), use o valor do CONFIG.md**; ele prevalece sobre qualquer número escrito nos guias.
-2. Garanta que o agente de leitura existe: procure `kit-analista.md` em `${CLAUDE_CONFIG_DIR:-~/.claude}/agents/` e nos `.claude/agents/` do projeto e das pastas acima dele. Só se não existir em nenhum lugar, copie `templates/kit-analista.md` para `${CLAUDE_CONFIG_DIR:-~/.claude}/agents/`. **Depois da fase 0** (que pode mudar o modelo), confira se `model` e `effort` do frontmatter dele batem com `modelo.leitura` e `esforco.leitura` do CONFIG; se não baterem, atualize o arquivo onde ele está. Ele é usado em toda leitura em volume (mineração, dreaming, projeto grande). Se acabou de copiar, ele só aparece numa sessão nova: até lá, use um subagente comum passando o modelo de `modelo.leitura`.
-3. Identifique o **modo** pelo pedido e siga o guia dele. A fase 0 (configuração) roda sempre em "criar" (menos quando a criação vem encadeada do guia 10) e em "revisar configuração"; nos outros modos, só se `configuracao.feita` = `nao` (senão, use o `CONFIG.md` salvo), e ao terminar volte ao guia do modo.
+2. Garanta que o agente de leitura existe: procure `kit-analista.md` em `${CLAUDE_CONFIG_DIR:-~/.claude}/agents/` e nos `.claude/agents/` do projeto e das pastas acima dele. Só se não existir em nenhum lugar, copie `templates/kit-analista.md` para `${CLAUDE_CONFIG_DIR:-~/.claude}/agents/`. **Depois das perguntas de leitura da fase 0** (que podem mudar o modelo), confira se `model` e `effort` do frontmatter dele batem com `modelo.leitura` e `esforco.leitura` do CONFIG; se não baterem, atualize o arquivo onde ele está. Ele é usado em toda leitura em volume (mineração, dreaming, projeto grande). Se acabou de copiar, ele só aparece numa sessão nova: até lá, use um subagente comum passando o modelo de `modelo.leitura`.
+3. Identifique o **modo** pelo pedido e siga o guia dele. A fase 0 (configuração) só faz perguntas se `configuracao.feita` = `nao` ou se o pedido for "revisar configuração"; com configuração salva, use o `CONFIG.md` sem perguntar (no modo criar, avise em uma linha). Ao terminar, volte ao guia do modo.
 
 | Modo | Pedido típico | Guia |
 |---|---|---|
@@ -20,7 +20,7 @@ Todos os caminhos abaixo são relativos à pasta deste arquivo (o "kit").
 | Diagnosticar / tunar | "diagnostique o agente X", "deixe meu agente no padrão do kit" | `guias/08-diagnosticar.md` |
 | Manutenção | "ajuste o agente X", "ele continua errando Y", "adicione Z ao agente" | `guias/09-manutencao.md` |
 | Sugerir | "que agentes eu deveria ter?", "sugira agentes pelo meu histórico" | `guias/10-sugerir.md` |
-| Dreaming | "rode o dreaming do agente X" | `guias/06-dreaming.md` |
+| Dreaming | "rode o dreaming do projeto", "rode o dreaming do agente X", "resolva as pendências do dreaming" (também roda sozinho quando vence) | `guias/06-dreaming.md` |
 | Revisar configuração | "revisar configuração do criar-agente" | `guias/00-configuracao.md` |
 
 Se não estiver claro se o agente foi feito pelo kit: procure a marca `<!-- criar-agente … -->` no fim do arquivo. Sem marca e pedido de manutenção → o começo do guia 09 diz o que fazer (agente de versão anterior do kit: migração; legado: ofereça o diagnóstico primeiro).
@@ -31,7 +31,7 @@ Se não estiver claro se o agente foi feito pelo kit: procure a marca `<!-- cria
 
 | # | Fase | Guia | Saída |
 |---|------|------|-------|
-| 0 | Configuração guiada | `guias/00-configuracao.md` | `CONFIG.md` decidido pelo usuário, uma pergunta por vez, com explicação |
+| 0 | Configuração guiada (só na primeira vez) | `guias/00-configuracao.md` | Antes de ler: as 2 perguntas que mudam a leitura. Depois da fase 2: o resto, pulando o que o projeto não tem. `CONFIG.md` decidido pelo usuário |
 | 1 | Ler o projeto | `guias/01-ler-projeto.md` | Retrato do projeto (stack, comandos, estrutura, agentes/skills já existentes) |
 | 2 | Minerar o histórico | `guias/02-minerar-historico.md` | Achados: regras vigentes, mudanças, reclamações, erros repetidos, preferências, experimentos |
 | 3 | Hipótese | (abaixo) | Rascunho da ficha do agente, **antes** de perguntar |
@@ -48,11 +48,12 @@ Se o pedido envolve mais de um agente, faça as fases 1 e 2 **uma vez só** (na 
 
 ## Regras desta skill
 - **Regras do negócio de um agente são do humano.** Em qualquer modo, nunca reescreva, resuma ou remova uma regra existente sem aprovação explícita daquela regra. Antes de alterar um agente: backup fora de `.claude/agents/` e, depois, teste de não-regressão (guia 08, B5).
-- A fase 0 vem antes de tudo e usa uma pergunta por vez. Não releia o projeto nem minere nada antes dela: as respostas mudam como isso é feito.
+- **Só pergunte o que o projeto torna necessário.** Antes de ler o projeto, a fase 0 faz só as perguntas que mudam a leitura (modelo e quantidade de sessões), uma por vez; não leia nem minere antes delas. O resto vem depois da fase 2, e o que o projeto não tem (custo, remote, experimentos, git) recebe o valor mais cauteloso sem pergunta (guia 00, "O que o projeto dispensa").
 - No modo criar: não gere nada antes da entrevista terminar (o usuário diz "chega"/"pode criar", ou todos os campos obrigatórios estão confirmados).
 - Use a ferramenta de perguntas de múltipla escolha, com a opção recomendada primeiro, baseada em evidência. Sem essa ferramenta (subagente, modo `-p`), pergunte em texto, numerando as opções, e espere a resposta.
 - Nunca invente regra que não veio do usuário ou do histórico. Sua inferência entra como **pergunta**, não como regra.
 - Leitura em volume vai para o `kit-analista` (`modelo.leitura`). Julgamento (consolidar, decidir o que é regra, escrever o agente) fica com `modelo.julgamento`.
+- **O projeto é um corpo.** Agentes do mesmo projeto dividem uma pasta comum (mural, regras de todos) e um dreaming só, que leva a cada um o que os outros mudaram (guias 05 e 06). Nunca crie um agente sem ela.
 - Cada agente gerado é pequeno e focado. Instruções longas e detalhadas vão para a memória (tópicos), não para o prompt.
 - **Pasta de rascunho da sessão** (citada nos guias 02, 06, 08, 09 e 10): a pasta de rascunho (scratchpad) que o Claude Code dá à sessão; se não houver, crie uma com `mktemp -d`. Sempre fora do repositório. O que vai nela (digests, cópias) contém mensagens do usuário: apague quando o guia mandar.
 - Ao terminar, mostre: caminho dos arquivos criados, como invocar, o que ele faz sozinho e o que ele pergunta.

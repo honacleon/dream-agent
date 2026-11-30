@@ -59,9 +59,9 @@ def roda_hook(cmd, entrada, env):
     return r.returncode, (r.stderr or r.stdout).strip()
 
 
-PLACEHOLDER = re.compile(r"<(projeto|funcao|python3\|python|nome>|X>|Y>|pasta da memória|Regras, restrições|sempre:|[Ss]e [^:\n]*:|escopo |memoria\.|"
+PLACEHOLDER = re.compile(r"<(projeto|funcao|python3\|python|nome>|X>|Y>|pasta da memória|pasta comum|pasta dos hooks|Regras, restrições|sempre:|[Ss]e [^:\n]*:|escopo |memoria\.|"
                          r"dreaming\.|autonomia\.|teste\.|agente\.|mineracao\.|Nome legível|papel|objetivo|entregável|"
-                         r"pastas|ex\.:|MCPs|situações|comandos/|branch |\"testar\"|Quando acionar)")
+                         r"pastas|ex\.:|MCPs|situações|comandos/|branch |\"testar\"|Quando acionar|quadro (?:github|html))")
 
 
 MARCA = re.compile(r"<!-- criar-agente[^\n]*-->")
@@ -121,7 +121,8 @@ def main():
         falha("seção 'Regras do negócio' ainda com o texto de exemplo do template")
     elif regras and not conteudo:
         falha("seção 'Regras do negócio' vazia (sem regras: escreva 'Nenhuma além do escopo e da autonomia acima.')")
-    outros = sorted({m.rstrip(".") for m in re.findall(r"agent-memory(?:-local)?/([A-Za-z0-9_.-]+)", sem_regras)} - {nome, ""})
+    outros = sorted({m.rstrip(".") for m in re.findall(r"agent-memory(?:-local)?/([A-Za-z0-9_.-]+)", sem_regras)
+                     if not m.rstrip(".").endswith("-comum")} - {nome, ""})   # a pasta comum do projeto é de todos os agentes
     if outros:
         falha(f"o arquivo cita a pasta de memória de outro nome ({', '.join(outros)}); o agente se chama {nome} (renomeado pela metade? guia 09, passo 3.5)")
     marca = MARCA.search(texto)
@@ -240,7 +241,7 @@ def main():
             for d in (fproj / ".claude/hooks", fcfg / "hooks"):
                 d.mkdir(parents=True)
             for origem, destino in ((proj / ".claude/hooks", fproj / ".claude/hooks"), (cfgdir / "hooks", fcfg / "hooks")):
-                for s in ("commit_memoria.sh", "guarda.py"):
+                for s in ("commit_memoria.sh", "guarda.py", "memoria.py"):
                     if (origem / s).exists():
                         shutil.copy(origem / s, destino / s)
             frepo = fproj if escopo == "project" else fcfg / "agent-memory"
@@ -263,17 +264,44 @@ def main():
                     if not det or det.startswith("erro antigo de uma execução anterior"):
                         det = msg or "o hook não commitou nem gravou ERRO_COMMIT (nome do agente ou pasta de memória errados no hook?)"
                     falha(f"hook Stop: rc={rc} commits={n_commits or 0} {det}")
+                # trava do diário: editou e não gravou a nota da execução → o hook devolve o agente (2) uma vez
+                tem_memoria_py = any((d / "memoria.py").exists() for d in (fproj / ".claude/hooks", fcfg / "hooks"))
+                if re.search(r"bash [^;]*\bhook\b", cmd) and "sem-trava" not in cmd and tem_memoria_py:
+                    tr = tmp / "transcricao.jsonl"
+                    tr.write_text('{"timestamp":"2000-01-01T00:00:00Z"}\n{"type":"tool_use","name":"Edit"}\n', encoding="utf-8")
+                    ev = {"hook_event_name": "SubagentStop", "agent_transcript_path": str(tr), "stop_hook_active": False}
+                    rc1, _ = roda_hook(cmd, ev, fenv)
+                    rc2, _ = roda_hook(cmd, dict(ev, stop_hook_active=True), fenv)
+                    (ok if (rc1, rc2) == (2, 0) else falha)(f"hook Stop: trava do diário (sem diário → {rc1}, esperado 2; segunda chamada → {rc2}, esperado 0)")
+                    (ok if (fmem / "visto.json").exists() else falha)("hook Stop: marcador 'até onde eu vi' gravado (visto.json)")
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
     elif not stop:
         aviso("sem hook Stop (commit automático da memória desligado?)")
+
+    # ── memória entre agentes: novidades/mural no prompt, pasta comum e gatilho do dreaming ──
+    if "memoria.py novidades" not in corpo:
+        aviso("o prompt não manda rodar `memoria.py novidades` ao começar (agente anterior à memória entre agentes): guia 09, sincronizar")
+    else:
+        slug = (re.search(r"memoria\.py novidades \S+ (\S+) ", corpo) or [None, ""])[1]
+        comum = memdir.parent / f"{slug}-comum"
+        if slug not in ("", "auto"):
+            (ok if (comum / "dreaming.json").exists() else falha)(f"pasta comum do projeto com dreaming.json ({comum})")
+            try:
+                ss = json.loads((proj / ".claude/settings.json").read_text(encoding="utf-8")).get("hooks", {}).get("SessionStart", [])
+            except Exception:
+                ss = []
+            if not any("memoria.py" in str(h.get("command", "")) and "gatilho" in str(h.get("command", ""))
+                       for b in ss if isinstance(b, dict) for h in b.get("hooks") or [] if isinstance(h, dict)):
+                aviso("sem o gatilho do dreaming em .claude/settings.json (SessionStart → memoria.py gatilho): "
+                      "o dreaming do projeto só roda quando o usuário pedir (guia 07, passo 4c)")
 
     # ── versionamento: agente e hooks juntos ──
     if not usuario and git(["rev-parse", "--git-dir"], proj)[0] == 0:
         def rastreado(p):
             return git(["ls-files", "--error-unmatch", str(p)], proj)[0] == 0
         ag = rastreado(arq)
-        hk = all(rastreado(proj / ".claude/hooks" / s) for s in ("guarda.py", "commit_memoria.sh")
+        hk = all(rastreado(proj / ".claude/hooks" / s) for s in ("guarda.py", "commit_memoria.sh", "memoria.py")
                  if (proj / ".claude/hooks" / s).exists())
         if ag and not hk:
             falha("agente versionado mas .claude/hooks/ não: em outra worktree a guarda some e todo Bash é bloqueado")
@@ -287,7 +315,7 @@ def main():
                 ok("agente e hooks versionados juntos")
     # ── hooks instalados iguais aos do kit ──
     if a.kit:
-        for s in ("guarda.py", "commit_memoria.sh"):
+        for s in ("guarda.py", "commit_memoria.sh", "memoria.py"):
             orig = Path(a.kit) / "scripts" / s
             inst = next((d / s for d in (proj / ".claude/hooks", cfgdir / "hooks") if (d / s).exists()), None)
             if inst and orig.exists() and inst.read_bytes().replace(b"\r\n", b"\n") != orig.read_bytes().replace(b"\r\n", b"\n"):

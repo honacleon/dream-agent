@@ -1,37 +1,63 @@
-# 06 · Dreaming (consolidação periódica)
+# 06 · Dreaming (consolidação periódica do projeto)
 
-Na sessão, o agente grava memória de forma local e incremental. Com o tempo isso acumula duplicatas, contradições e coisas obsoletas, e o agente, focado na tarefa, não tem distância para enxergar padrões entre sessões. O dreaming é o "diretor da escola": olha tudo de cima, de tempos em tempos, e reorganiza o currículo.
+Na sessão, cada agente grava memória de forma local e incremental. Com o tempo isso acumula duplicatas, contradições e coisas obsoletas, e um agente, focado na própria tarefa, não enxerga o que os outros mudaram. O dreaming é o "cérebro" do projeto: de tempos em tempos olha tudo de cima (todos os agentes, o mural, o código, as conversas), limpa, e leva a cada agente o que mudou no corpo e o afeta.
+
+**É um dreaming por projeto, não por agente.** "Rode o dreaming do agente X" roda o do projeto do agente X.
 
 Versão oficial via API: Dreams do Claude Managed Agents (https://platform.claude.com/docs/pt-BR/managed-agents/dreams). Aqui fazemos o equivalente local, com arquivos.
 
-## Quando rodar
-- Quando o usuário pedir ("rode o dreaming do agente X", "consolide a memória").
-- Quando o próprio agente sugerir: ele sugere no resumo final se a última consolidação tem mais de `dreaming.sugerir_apos_dias` dias **ou** se `diario/` tem `dreaming.sugerir_apos_diarios`+ arquivos novos desde então.
-- Frequência combinada na entrevista.
+## Quando roda
+- **Sozinho, quando vence** (padrão). O hook `SessionStart` do projeto (`memoria.py gatilho`, guia 07 passo 4c) confere a cada sessão aberta no projeto e, se venceu, dispara o dreaming em segundo plano, sem ninguém na frente (`claude -p`). Não depende de horário: se o computador estava desligado, roda na próxima vez que o Claude Code for aberto no projeto. Projeto parado não roda (e não gasta).
+- **Quando o usuário pedir** ("rode o dreaming do projeto", "consolide a memória"), a qualquer momento.
+
+**Vence** contando desde a última consolidação (`dreaming.json` da pasta comum):
+- nunca antes de `dreaming.min_dias` dias;
+- com `dreaming.max_diarios` diários novos, somando todos os agentes do projeto;
+- ou aos `dreaming.max_dias` dias, desde que haja pelo menos `dreaming.min_diarios` diários novos.
+`dreaming.max_dias` = 0 desliga o automático. Uma tentativa automática por dia, no máximo; se falhar, fica registrado e aparece no status.
+
+## Status (como saber o que aconteceu)
+- `python3 <kit>/scripts/memoria.py status <projeto> <escopo>`: última consolidação, diários novos, quando vence, se a última tentativa automática falhou.
+- Todo agente mostra essa linha ao começar (`memoria.py novidades`) e avisa no resumo final se há pendências ou falha.
+- `<pasta comum>/dreaming.log`: início, saída e fim de cada execução automática.
+- `<pasta comum>/pendencias.md`: o que espera decisão do usuário. Com quadro (guia 07, 4b), cada pendência também vira card em `Precisa de você`.
+- `git log` do repositório da memória: um commit por dreaming, `dreaming <projeto> <data>: +N ~M -K`.
 
 ## Entradas
-1. A memória atual do agente (`<pasta da memória>`, ver guia 05; sem `arquivo/`).
-2. Os arquivos de `diario/` desde a última consolidação.
-3. As sessões do projeto desde a última consolidação: `minerar_sessoes.py --desde <data da última consolidação> --n <dreaming.max_sessoes> --lote <mineracao.por_lote> --max-chars <mineracao.corte_mensagem> --saida <rascunho>` (pega worktrees e clones; sem data registrada, use `--desde nunca`). Se não houver sessão nova com mensagens, o script avisa e sai: consolide só com o `diario/`.
+> Os passos mecânicos são subcomandos de `memoria.py` (o do kit, `<kit>/scripts/memoria.py`, ou a cópia em `.claude/hooks/`): `snapshot`, `codigo`, `minerar`, `arquivar-diarios`, `consolidado`, todos com `<projeto> <escopo>`. No modo automático são os **únicos** comandos de shell liberados; o resto é ler e editar arquivos.
+1. A **pasta comum** do projeto (`<projeto>-comum/`: `mural.md`, `regras.md`, `pendencias.md`) e a memória de **cada agente** do projeto (guia 05; sem `arquivo/`).
+2. Os `diario/` de todos os agentes (o que está lá ainda não foi consolidado) e os `tarefas/` abertos.
+3. **O código**: `memoria.py codigo <projeto> <escopo>` (o `git log --stat` da checkout principal desde a última consolidação). É o que pega regra de negócio que mudou sem ninguém falar dela numa conversa.
+4. As sessões do projeto desde a última consolidação: `memoria.py minerar <projeto> <escopo>` (roda o `minerar_sessoes.py` com os valores do CONFIG, pega worktrees e clones, e põe os digests em `<pasta comum>/.rascunho/mineracao/`). Sem sessão nova com mensagens, o script avisa e sai: consolide com o resto.
 
 ## Passos
-1. **Snapshot** (ponto de restauração): `bash <hooks>/commit_memoria.sh <agente> <escopo>` (commita só a pasta do agente). Confira que não ficou `ERRO_COMMIT`; se ficou, resolva antes de mexer na memória. Duas exceções: (a) `memoria.git` = `nao`: não há commit; o snapshot é uma cópia da pasta da memória na pasta de rascunho da sessão, e o passo 6 termina sem commit; (b) escopo `project` em HEAD destacado, ou em branch `teste/*` com `memoria.commit_em_branch_teste` = `nao`: o commit é recusado de propósito; peça ao usuário para voltar à branch de trabalho antes do dreaming.
-2. **Minerar** as sessões novas (guia 02, passo 1).
+1. **Snapshot** (ponto de restauração): `memoria.py snapshot <projeto> <escopo>` (commita cada agente e a pasta comum, um por um, e diz se algum falhou). Se algum falhou, resolva antes de mexer. Exceções: (a) `memoria.git` = `nao`: o snapshot é uma cópia das pastas na pasta de rascunho da sessão, e o passo 6 termina sem commit; (b) escopo `project` em HEAD destacado, ou em branch `teste/*` com `memoria.commit_em_branch_teste` = `nao`: o commit é recusado de propósito; peça ao usuário para voltar à branch de trabalho (no modo automático: registre em `dreaming.log` e pare).
+2. **Minerar** as sessões novas (`memoria.py minerar …`) e ver o código (`memoria.py codigo …`).
 3. **Analisar** (abaixo de `mineracao.minimo_paralelo` sessões, leia você mesmo; senão, em paralelo): o `kit-analista` (`modelo.leitura`), um por digest, com o prompt do guia 02, acrescentando:
-   > "Compare com a memória atual em <pasta>. Aponte: (a) o que é novo, (b) o que contradiz a memória e qual é mais recente, (c) erros que se repetiram apesar de já estarem em erros-conhecidos.md (sinal de que a entrada está fraca ou mal posicionada), (d) itens da memória que nunca foram relevantes nessas sessões."
-4. **Propor** (você, orquestrador, em `modelo.julgamento`: é a parte que exige mais julgamento), em 4 grupos:
-   - **Mesclar**: duplicatas viram uma entrada.
-   - **Substituir**: regra antiga → `arquivo/`, nova entra com data.
-   - **Promover**: erro/regra que se repetiu sobe para o "Nunca esquecer" do `MEMORY.md`; erro que se repetiu **mesmo já registrado** precisa de entrada reescrita, mais explícita.
-   - **Podar**: itens sem uso e sem valor provável → `arquivo/`. Diários já consolidados → `arquivo/diario/`.
+   > "Compare com a memória em <pastas dos agentes e pasta comum>. Arquivos alterados no período: <lista do git log --stat>. Aponte: (a) o que é novo, (b) o que contradiz a memória e qual é mais recente, (c) erros que se repetiram apesar de já estarem em erros-conhecidos.md, (d) itens da memória que nunca foram relevantes nessas sessões, (e) itens da memória que citam arquivo alterado no período e podem estar velhos, (f) para cada linha do mural, quais agentes ela afeta."
+4. **Propor** (você, orquestrador, em `modelo.julgamento`), em 5 grupos:
+   - **Distribuir**: cada linha do mural vira entrada na memória dos agentes que ela afeta (com a data e o agente de origem). O que vale para todos vai para `regras.md` da pasta comum. Linha distribuída sai do `mural.md` para `arquivo/mural.md`.
+   - **Mesclar**: duplicatas viram uma entrada. A mesma regra em três agentes vira uma só na pasta comum.
+   - **Substituir**: regra antiga → `arquivo/`, nova entra com data. Inclui o que o código desmentiu (item e do passo 3): confira no código antes de propor.
+   - **Promover**: erro/regra que se repetiu sobe para o "Nunca esquecer" do `MEMORY.md` do agente; erro que se repetiu **mesmo já registrado** precisa de entrada reescrita, mais explícita.
+   - **Podar**: itens sem uso e sem valor provável → `arquivo/`. Diários já consolidados → `arquivo/diario/` (`memoria.py arquivar-diarios <projeto> <escopo>` move todos de uma vez; rode depois de ter lido todos). Arquivos de `tarefas/` de tarefa encerrada → `arquivo/tarefas/`.
 5. **Aprovar**:
-   - Aplica direto (🟢): o que estiver em `dreaming.aplicar_sozinho` (padrão: mesclar duplicatas, incrementar contadores, mover diários consolidados, atualizar "Estado atual") e a data da consolidação.
+   - Aplica direto (🟢): o que estiver em `dreaming.aplicar_sozinho` (padrão: mesclar duplicatas, incrementar contadores, mover diários consolidados, atualizar "Estado atual"), **distribuir o mural** (é só levar o aviso de um agente aos outros, com a origem) e a data da consolidação.
    - Pede aprovação (🟠), numa pergunta só com a lista: regras novas, substituições de regra, poda de regras, qualquer mudança de autonomia (essa última é sempre **proposta para o humano editar** o arquivo do agente).
-6. **Aplicar e registrar**: `MEMORY.md` dentro do limite, "Última consolidação: <data>", e commit só da pasta do agente: `git -C <repo da memória> add -- <pasta> && git -C <repo da memória> commit -m "dreaming <agente> <data>: +N ~M -K" -- <pasta>` (N = itens novos, M = alterados/mesclados, K = movidos para `arquivo/`). Agente `usuario`: minere todos os projetos onde ele trabalhou (`--repo A --repo B`, a lista está em `projetos/` da memória). Se uma preferência nova contradiz o texto do prompt do agente, **proponha** ao usuário a edição do `.md` do agente (o dreaming não edita o agente).
-7. **Relatório curto** ao usuário: o que mudou, o que precisa de decisão dele, sugestões para o `CLAUDE.md` do projeto.
+6. **Aplicar e registrar**: cada `MEMORY.md` dentro do limite e com "Última consolidação: <data>"; por último, `memoria.py consolidado <projeto> <escopo> "+N ~M -K"` (N = itens novos, M = alterados/mesclados/distribuídos, K = movidos para `arquivo/`): grava a data em `dreaming.json` (é o que o gatilho e o status leem; sem isso o automático conta como falha), apaga os digests e faz o commit `dreaming <projeto> <data>: +N ~M -K` das pastas dos agentes e da comum. Não edite o `dreaming.json` à mão. Agente `usuario`: minere todos os projetos onde ele trabalhou (`--repo A --repo B`, a lista está em `projetos/` da memória). Se uma preferência nova contradiz o texto do prompt de um agente, **proponha** ao usuário a edição do `.md` do agente (o dreaming não edita o agente).
+7. **Relatório curto** ao usuário: o que mudou por agente, o que foi distribuído do mural, o que precisa de decisão dele, sugestões para o `CLAUDE.md` do projeto. (Os digests já foram apagados pelo `consolidado`.)
+
+## Modo automático (sem ninguém na frente)
+É o mesmo roteiro, com estas diferenças:
+- **Não pergunte nada.** Aplique só o 🟢 do passo 5.
+- Cada item 🟠 vira uma linha em `<pasta comum>/pendencias.md`: `- [AAAA-MM-DD] <o que proponho> · por quê: <evidência> · afeta: <agentes>`. Não aplique. Se o projeto tem quadro (`.claude/quadro.py`), crie também um card em `Precisa de você` para o conjunto (um card por dreaming, com a lista).
+- O relatório do passo 7 é a sua resposta final: ela vai para o `dreaming.log`.
+- Falhou no meio? Não rode o `consolidado`; escreva a causa na resposta. O snapshot do passo 1 permite voltar (`git -C <repo da memória> log`).
+
+**Resolver pendências**: quando o usuário abrir uma sessão e pedir ("resolva as pendências do dreaming"), ou responder no card do quadro, faça a pergunta do passo 5 com a lista de `pendencias.md`, aplique o que for aprovado e tire as linhas resolvidas (aprovadas ou recusadas) do arquivo.
 
 ## Direcionamento
 O usuário pode dar foco ("foque nos erros de deploy", "ignore o módulo legado"). Isso entra no prompt dos subagentes do passo 3, como as `instructions` do dream oficial: orienta o que ler com atenção e o que descartar.
 
 ## Custo
-Proporcional ao número de sessões. O teto é `dreaming.max_sessoes`. O retorno vem em menos tentativa e erro nas sessões seguintes.
+Proporcional ao número de sessões e de agentes. O teto é `dreaming.max_sessoes`. As sessões do projeto são mineradas uma vez para todos os agentes, não uma vez por agente. O automático gasta sem o usuário pedir: é o que `dreaming.min_dias`, `dreaming.max_dias` e os dois limites de diários controlam.

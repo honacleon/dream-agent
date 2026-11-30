@@ -1,0 +1,1201 @@
+"""Quadro do humano em arquivos locais: os mesmos comandos do quadro do GitHub (`quadro.py`), sem
+depender de `gh`. Só stdlib. Na geração o kit copia este arquivo para `<projeto>/.claude/quadro.py`
+quando o nível do quadro é `html` ou `local` (guia 07, 4b).
+
+    python3 .claude/quadro.py criar        cria a pasta dos cards e a página (idempotente)
+    python3 .claude/quadro.py ver          lista os cards: estado, última resposta do agente e cada
+                                           comentário do humano ainda sem resposta (DONO PEDE)
+    python3 .claude/quadro.py card <chave> <coluna> <agente> <hash|novo> <título> <você|-> <situação> <linha>
+    python3 .claude/quadro.py pedidos      card com comentário do humano sem resposta vai para a
+                                           coluna `Aguardando agente`
+    python3 .claude/quadro.py comentar <chave> <texto>   comentário do humano (pelo terminal)
+    python3 .claude/quadro.py faxina       arquiva os cards em `Feito` há mais de N dias
+    python3 .claude/quadro.py servir [porta]   (só o humano) liga a página interativa em
+                                           http://127.0.0.1:<porta> (padrão 8765): comentar e pedir tarefas
+    python3 .claude/quadro.py pedir <agente> <título> <pedido> [--modelo M] [--esforco E] [--teto US$] [--env] [--sem-plano]
+                                           (só o humano) abre um pedido de tarefa pontual para um agente
+    python3 .claude/quadro.py despachar    (só o humano) roda os pedidos e respostas pendentes, cada um
+                                           na sua worktree, sem ninguém na frente
+
+Tarefa pontual (só com `"despacho": true` no quadro.json, nível `local`): cada pedido roda com
+`claude -p --agent <agente>` numa worktree `<projeto>/.claude/worktrees/<chave>`, branch
+`tarefa/<chave>`. A proteção não é uma lista de permissões: é a worktree (isola), o PR (única saída)
+e a guarda do agente (bloqueia o proibido mesmo com tudo liberado). O agente não pergunta na
+conversa: a resposta dele vai para o card, o humano responde no card e o despachante retoma a
+mesma sessão. Uma execução por agente por vez.
+    python3 .claude/quadro.py --autoteste
+
+Configuração: `.claude/quadro.json` na raiz do projeto (procurado da pasta atual para cima):
+`{"projeto": "<slug do projeto>", "memoria": "user" | "project", "arquivar_dias": 14}`.
+
+Os cards ficam na pasta comum do projeto (guia 05), um arquivo por card:
+`<pasta comum>/quadro/<chave>.json`. No escopo `user` isso é fora do repositório, então todas as
+worktrees enxergam o mesmo quadro. Toda escrita regera `<pasta comum>/quadro/quadro.html`, uma
+página só de leitura que se recarrega sozinha: abra no navegador e deixe aberta.
+
+Colunas e laço iguais aos do quadro do GitHub: o agente põe em `Precisa de você` o que só o humano
+resolve; o humano comenta; `pedidos` move o card para `Aguardando agente`; o agente responde com
+`card` (que marca os comentários como lidos) e escolhe a coluna seguinte. Controle otimista: `card`
+exige o hash que o `ver` mostrou (ou `novo`) e sai 4 sem escrever se o card mudou depois.
+Saídas: 2 argumento recusado, 3 configuração não achada, 4 card mudou desde o `ver`.
+
+Segurança do `servir`: a página comanda agentes, então qualquer site aberto no navegador é um
+atacante em potencial. O servidor escuta só em 127.0.0.1; toda leitura e toda escrita exigem o
+código secreto de `<pasta comum>/quadro/.token` (vai no endereço que o `servir` imprime); pedidos
+com `Host` ou `Origin` que não sejam o próprio endereço são recusados; a página não carrega nada
+de fora (Content-Security-Policy) e todo texto de card passa por escape.
+"""
+
+import hashlib
+import html
+import json
+import os
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import tempfile
+import unicodedata
+from datetime import date, datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+COLUNAS = ("Precisa de você", "Aguardando agente", "A fazer", "Fazendo", "Feito")
+AGUARDANDO = "Aguardando agente"
+CHAVE = re.compile(r"[a-z0-9-]{1,60}")
+AGENTE = re.compile(r"[A-Za-z0-9_.-]{1,40}")
+HASH = re.compile(r"[0-9a-f]{12}|novo")
+MODELO = re.compile(r"[A-Za-z0-9_.\[\]-]{0,60}")
+ESFORCOS = ("", "low", "medium", "high", "xhigh", "max")
+LIMITE_EXECUCAO = 2 * 3600  # uma execução sem ninguém na frente é interrompida depois disso
+TRAVA_VELHA = LIMITE_EXECUCAO + 600
+FERRAMENTAS = ("Bash", "Read", "Edit", "Write", "Grep", "Glob", "Agent")
+USO = (
+    "uso: quadro.py criar | ver | pedidos | faxina | servir [porta] | despachar | --autoteste | comentar <chave> <texto> |"
+    " pedir <agente> <título> <pedido> [--modelo M] [--esforco E] [--teto US$] [--env] [--sem-plano] |"
+    ' pergunta <chave do pedido> <pergunta> --opcao "<título>|<explicação>" (2 a 6) --recomendo <n> | responder <chave> <n|0> [comentário] |'
+    " card <chave> <coluna> <agente> <hash|novo> <título> <você|-> <situação> <linha de hoje>"
+)
+
+
+class Recusa(Exception):
+    def __init__(self, codigo: int, msg: str):
+        super().__init__(msg)
+        self.codigo = codigo
+
+
+def _validar(args: list[str]) -> None:
+    sub = args[0] if args else ""
+    if sub == "servir" and len(args) <= 2 and (len(args) == 1 or (args[1].isdigit() and 1024 <= int(args[1]) <= 65535)):
+        return
+    if (sub == "despachar" and len(args) == 1) or (sub == "_executar" and len(args) == 2) or (sub == "pedir" and len(args) >= 4):
+        return
+    if (sub == "pergunta" and len(args) >= 9) or (sub == "responder" and len(args) in (3, 4) and args[2].isdigit()):
+        return
+    if (sub, len(args)) not in (("ver", 1), ("faxina", 1), ("criar", 1), ("pedidos", 1),
+                                ("card", 9), ("comentar", 3)):  # fmt: skip
+        raise Recusa(2, USO)
+    if sub == "comentar":
+        if not CHAVE.fullmatch(args[1]) or not args[2].strip() or len(args[2]) > 6000:
+            raise Recusa(2, "quadro: comentar <chave> <texto de 1 a 6000 caracteres>")
+        return
+    if sub != "card":
+        return
+    chave, coluna, agente, esperado, titulo, voce, situacao, linha = args[1:]
+    if not CHAVE.fullmatch(chave):
+        raise Recusa(2, "quadro: chave só com a-z, 0-9 e '-', até 60")
+    if coluna not in COLUNAS:
+        raise Recusa(2, f"quadro: coluna é uma de {', '.join(COLUNAS)}")
+    if not AGENTE.fullmatch(agente):
+        raise Recusa(2, "quadro: agente é o nome do agente (letras, números, '-', '_', '.')")
+    if not HASH.fullmatch(esperado):
+        raise Recusa(2, "quadro: hash é o de 12 caracteres que o `ver` mostrou, ou `novo`")
+    if not titulo or titulo.startswith("-") or "\n" in titulo or len(titulo) > 120:
+        raise Recusa(2, "quadro: título de 1 a 120 caracteres, uma linha, sem '-' no início")
+    if not situacao or situacao.startswith("-") or len(situacao) > 1500:
+        raise Recusa(2, "quadro: situação de 1 a 1500 caracteres, sem '-' no início")
+    if not linha or linha.startswith("-") or len(linha) > 6000:
+        raise Recusa(2, "quadro: linha de hoje de 1 a 6000 caracteres, sem '-' no início")
+    if voce != "-" and (not voce or voce.startswith("-") or "\n" in voce or len(voce) > 300):
+        raise Recusa(2, "quadro: você é `-` ou de 1 a 300 caracteres, uma linha")
+
+
+def _hash(card: dict) -> str:
+    return hashlib.sha256(f"{card.get('voce', '-')}\n{card.get('situacao', '')}".encode()).hexdigest()[:12]
+
+
+def _pedidos(card: dict) -> list[dict]:
+    """Comentários do humano depois da última resposta de um agente."""
+    pedidos: list[dict] = []
+    if card.get("tipo") == "pergunta":  # dúvida se responde pela lista; a resposta vai para o pedido pai
+        return pedidos
+    for e in card.get("eventos", []):
+        pedidos = [] if e["quem"] == "agente" else [*pedidos, e]
+    return pedidos
+
+
+def _git(cwd: Path, *args: str) -> tuple[int, str]:
+    r = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, check=False)
+    return r.returncode, (r.stdout if r.returncode == 0 else r.stderr or r.stdout).strip()
+
+
+def _pasta() -> tuple[Path, dict, Path]:
+    """Pasta dos cards: sempre a da checkout principal, para a worktree de uma tarefa ver o mesmo quadro."""
+    for pasta in (Path.cwd(), *Path.cwd().parents):
+        arq = pasta / ".claude" / "quadro.json"
+        if arq.is_file():
+            conf = json.loads(arq.read_text(encoding="utf-8"))
+            if conf.get("projeto"):
+                break
+    else:
+        raise Recusa(3, "quadro: sem .claude/quadro.json com `projeto` (passo do quadro do kit)")
+    rc, lista = _git(pasta, "worktree", "list", "--porcelain")
+    m = re.search(r"^worktree (.+)$", lista, re.M) if rc == 0 else None
+    raiz = Path(m.group(1)) if m else pasta  # a checkout principal, mesmo chamado de dentro de uma worktree
+    if conf.get("memoria", "user") == "project":
+        base = raiz / ".claude" / "agent-memory"
+    else:
+        base = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "agent-memory"
+    return base / f"{conf['projeto']}-comum" / "quadro", conf, raiz
+
+
+def _gravar(arq: Path, texto: str) -> None:
+    """Escrita atômica: quem lê nunca pega o arquivo pela metade."""
+    arq.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=arq.parent, prefix=".tmp-")
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(texto)
+    os.replace(tmp, arq)
+
+
+class Quadro:
+    def __init__(self) -> None:
+        self.pasta, conf, self.raiz = _pasta()
+        self.titulo, self.dias = conf["projeto"], int(conf.get("arquivar_dias", 14))
+        self.despacho = bool(conf.get("despacho"))
+        self.pasta.mkdir(parents=True, exist_ok=True)
+
+    def cards(self) -> list[dict]:
+        saida = []
+        for arq in self.pasta.glob("*.json"):
+            try:
+                saida.append(json.loads(arq.read_text(encoding="utf-8")))
+            except (OSError, ValueError):
+                continue  # arquivo de outro processo no meio da troca: aparece na próxima leitura
+        return sorted(saida, key=lambda c: c.get("atualizado", ""), reverse=True)
+
+    def _ler(self, chave: str) -> dict | None:
+        arq = self.pasta / f"{chave}.json"
+        return json.loads(arq.read_text(encoding="utf-8")) if arq.is_file() else None
+
+    def _salvar(self, card: dict) -> None:
+        _gravar(self.pasta / f"{card['chave']}.json", json.dumps(card, ensure_ascii=False, indent=1))
+        self.pagina()
+
+    def pagina(self) -> Path:
+        arq = self.pasta / "quadro.html"
+        _gravar(arq, _html(self.titulo, self.cards()))
+        return arq
+
+    def card(self, chave: str, coluna: str, agente: str, esperado: str, titulo: str,
+             voce: str, situacao: str, linha: str) -> None:  # fmt: skip
+        atual = self._ler(chave)
+        h = _hash(atual) if atual else "novo"
+        if esperado != h:
+            raise Recusa(4, f"quadro: o card [{chave}] mudou desde o `ver` (hash {h}, não "
+                         f"{esperado}): rode `ver` de novo e refaça; nada escrito")  # fmt: skip
+        agora = datetime.now().strftime("%Y-%m-%d %H:%M")
+        card = atual or {"chave": chave, "tipo": "relato", "desde": agora, "eventos": []}
+        for e in card["eventos"]:
+            e["lido"] = True  # 👀: o humano vê que o agente leu
+        card.update(coluna=coluna, agente=agente, titulo=titulo, voce=voce, situacao=situacao, atualizado=agora)
+        card["eventos"].append({"quem": "agente", "nome": agente, "quando": agora, "texto": linha})
+        self._salvar(card)
+        print(f"card {'atualizado' if atual else 'criado'}: [{chave}] {titulo} [{coluna}]")
+
+    def comentar(self, chave: str, texto: str, calado: bool = False) -> None:
+        card = self._ler(chave)
+        if not card:
+            raise Recusa(2, f"quadro: não existe o card [{chave}]")
+        if card.get("tipo") == "pergunta":
+            raise Recusa(2, "quadro: dúvida se responde com `responder <chave> <n|0> [comentário]` (ou pela lista na página)")
+        agora = datetime.now().strftime("%Y-%m-%d %H:%M")
+        card["eventos"].append({"quem": "dono", "nome": "dono", "quando": agora, "texto": texto.strip(), "lido": False})
+        card.update(coluna=AGUARDANDO, atualizado=agora)
+        self._salvar(card)
+        calado or print(f"comentário registrado em [{chave}]; o card foi para `{AGUARDANDO}`")
+
+    # ── tarefa pontual ──
+    def agentes(self) -> list[str]:
+        return sorted(a.stem for a in (self.raiz / ".claude" / "agents").glob("*.md"))
+
+    def pedir(self, agente: str, titulo: str, texto: str, modelo: str = "", esforco: str = "",
+              teto: float = 0.0, env: bool = False, plano: bool = True) -> str:  # fmt: skip
+        if not self.despacho:
+            raise Recusa(3, 'quadro: este projeto não tem tarefas pelo quadro (falta `"despacho": true` no quadro.json; nível `local`)')
+        if agente not in self.agentes():
+            raise Recusa(2, f"quadro: agente desconhecido; os deste projeto: {', '.join(self.agentes()) or 'nenhum'}")
+        titulo, texto = " ".join(titulo.split()), texto.strip()
+        if not 1 <= len(titulo) <= 120 or not 1 <= len(texto) <= 6000:
+            raise Recusa(2, "quadro: título de 1 a 120 caracteres e pedido de 1 a 6000")
+        if not MODELO.fullmatch(modelo) or esforco not in ESFORCOS or not 0 <= teto <= 10000:
+            raise Recusa(2, f"quadro: modelo, esforço ({', '.join(ESFORCOS[1:])}) ou teto inválido")
+        base = re.sub(r"[^a-z0-9]+", "-", unicodedata.normalize("NFKD", titulo.lower()).encode("ascii", "ignore").decode()).strip("-")[:40] or "pedido"
+        chave = f"{base}-{secrets.token_hex(2)}"
+        agora = datetime.now().strftime("%Y-%m-%d %H:%M")
+        self._salvar({
+            "chave": chave, "tipo": "pedido", "coluna": AGUARDANDO, "agente": agente, "titulo": titulo, "voce": "-",
+            "situacao": "Na fila: o agente começa assim que estiver livre.", "desde": agora, "atualizado": agora,
+            "pedido": {"modelo": modelo, "esforco": esforco, "teto_usd": teto, "env": env, "plano_primeiro": plano},
+            "execucao": {"estado": "fila", "custo_usd": 0.0, "execucoes": 0},
+            "eventos": [{"quem": "dono", "nome": "dono", "quando": agora, "texto": texto, "lido": False}],
+        })  # fmt: skip
+        return chave
+
+    # ── dúvidas: uma por card, com opções explicadas e a recomendação do agente ──
+    def _pega(self, chave: str, tipo: str) -> dict:
+        card = self._ler(chave) if CHAVE.fullmatch(chave or "") else None
+        if not card or card.get("tipo") != tipo:
+            raise Recusa(2, f"quadro: não existe {'o pedido' if tipo == 'pedido' else 'a dúvida'} [{chave}]")
+        return card
+
+    def _abertas(self, pai: str) -> list[dict]:
+        return [c for c in self.cards() if c.get("tipo") == "pergunta" and c.get("pai") == pai and c.get("resposta") is None]
+
+    def pergunta(self, pai: str, texto: str, opcoes: list[str], recomendo: int) -> str:
+        pedido, texto = self._pega(pai, "pedido"), texto.strip()
+        ops = [{"titulo": " ".join(t.split()), "explicacao": x.strip()} for t, _, x in (o.partition("|") for o in opcoes)]
+        if not 1 <= len(texto) <= 1500 or not 2 <= len(ops) <= 6 or not 1 <= recomendo <= len(ops):
+            raise Recusa(2, "quadro: pergunta de 1 a 1500 caracteres, de 2 a 6 --opcao e --recomendo com o número de uma delas")
+        if any(not 1 <= len(o["titulo"]) <= 120 or not 1 <= len(o["explicacao"]) <= 600 for o in ops):
+            raise Recusa(2, 'quadro: cada --opcao é "<título até 120>|<explicação até 600, para quem não é desenvolvedor>"')
+        n = 1
+        while (self.pasta / f"{pai[:54]}-d{n}.json").exists() or (self.pasta / "arquivo" / f"{pai[:54]}-d{n}.json").exists():
+            n += 1
+        chave, agora = f"{pai[:54]}-d{n}", datetime.now().strftime("%Y-%m-%d %H:%M")
+        self._salvar({
+            "chave": chave, "tipo": "pergunta", "pai": pai, "coluna": COLUNAS[0], "agente": pedido["agente"],
+            "titulo": texto.splitlines()[0][:120], "voce": "escolher uma opção", "situacao": f"Dúvida do pedido “{pedido['titulo']}”.",
+            "desde": agora, "atualizado": agora, "opcoes": ops, "recomendada": recomendo, "resposta": None, "comentario": "",
+            "eventos": [{"quem": "agente", "nome": pedido["agente"], "quando": agora, "texto": texto}],
+        })  # fmt: skip
+        return chave
+
+    def responder(self, chave: str, n: int, comentario: str = "") -> None:
+        card, comentario = self._pega(chave, "pergunta"), comentario.strip()
+        if card.get("resposta") is not None:
+            raise Recusa(2, f"quadro: a dúvida [{chave}] já foi respondida")
+        if not 0 <= n <= len(card["opcoes"]) or len(comentario) > 6000 or (n == 0 and not comentario):
+            raise Recusa(2, "quadro: escolha uma das opções pelo número, ou 0 com um comentário dizendo o que prefere")
+        escolha = card["opcoes"][n - 1]["titulo"] if n else ""
+        texto = "\n\n".join(x for x in (f"**{escolha}**" if escolha else "", comentario) if x)
+        agora = datetime.now().strftime("%Y-%m-%d %H:%M")
+        card["eventos"].append({"quem": "dono", "nome": "dono", "quando": agora, "texto": texto, "lido": True})
+        card.update(resposta=n, comentario=comentario, coluna="Feito", voce="-", atualizado=agora,
+                    situacao=f"Respondida: {escolha or comentario}"[:300])  # fmt: skip
+        self._salvar(card)
+        pai = self._ler(card["pai"])
+        if not pai:
+            return
+        pai["eventos"].append({"quem": "dono", "nome": "dono", "quando": agora, "lido": False,
+                               "texto": f"Resposta à dúvida “{card['eventos'][0]['texto']}”:\n\n{texto}"})  # fmt: skip
+        # o pedido só volta para a fila quando a última dúvida aberta for respondida; rodando, o fim da execução decide
+        if not self._abertas(pai["chave"]) and (pai.get("execucao") or {}).get("estado") != "rodando":
+            pai.update(coluna=AGUARDANDO, voce="-", situacao="Na fila: o agente retoma com as suas respostas.", atualizado=agora)
+        self._salvar(pai)
+
+    def aprovar(self, chave: str) -> None:
+        card = self._pega(chave, "pedido")
+        if not card["pedido"].get("plano_primeiro") or card["pedido"].get("plano_aprovado") or not card["execucao"].get("execucoes"):
+            raise Recusa(2, f"quadro: o pedido [{chave}] não tem plano esperando aprovação")
+        card["pedido"]["plano_aprovado"] = True
+        self._salvar(card)
+        self.comentar(chave, "Plano aprovado: pode implementar.", calado=True)
+
+    def _nota(self, card: dict, texto: str, voce: str = "-") -> None:
+        """Recado do próprio quadro no card (não do agente): o pedido nunca fica mudo."""
+        agora = datetime.now().strftime("%Y-%m-%d %H:%M")
+        card["eventos"].append({"quem": "agente", "nome": "quadro", "quando": agora, "texto": texto})
+        card.update(coluna=COLUNAS[0], voce=voce, situacao=texto[:300], atualizado=agora)
+        card.setdefault("execucao", {})["estado"] = "parado"
+        self._salvar(card)
+
+    def _preparar(self, card: dict) -> None:
+        """Worktree da tarefa dentro do projeto: é ali que os hooks do agente (a guarda) valem."""
+        chave, ex = card["chave"], card["execucao"]
+        agente = self.raiz / ".claude" / "agents" / f"{card['agente']}.md"
+        if _git(self.raiz, "ls-files", "--error-unmatch", str(agente))[0]:
+            raise Recusa(3, f"O agente {card['agente']} não está commitado no git, então a cópia de trabalho da tarefa nasceria "
+                            "sem ele e sem a guarda. Commite `.claude/agents/`, `.claude/hooks/` e `.claude/quadro.py` e comente aqui.")
+        wt = self.raiz / ".claude" / "worktrees" / chave
+        if not wt.is_dir():
+            base, remotos = "HEAD", _git(self.raiz, "remote")[1].split()
+            if remotos:
+                _git(self.raiz, "fetch", "-q", remotos[0])
+                rc, ref = _git(self.raiz, "symbolic-ref", "-q", "--short", f"refs/remotes/{remotos[0]}/HEAD")
+                base = ref if rc == 0 and ref else "HEAD"
+            rc, erro = _git(self.raiz, "worktree", "add", "-q", str(wt), "-b", f"tarefa/{chave}", base)
+            if rc:
+                raise Recusa(3, f"Não consegui criar a cópia de trabalho da tarefa: {erro[:300]}")
+            if card["pedido"].get("env") and (self.raiz / ".env").is_file():
+                shutil.copy(self.raiz / ".env", wt / ".env")  # só quando o dono ligou no card
+            ex["base"] = base
+        ex.update(worktree=str(wt), branch=f"tarefa/{chave}")
+
+    def despachar(self, espera: bool = False) -> int:
+        """Uma passada: cada pedido com resposta pendente do dono vira uma execução (uma por agente por vez)."""
+        if os.environ.get("KIT_DESPACHO"):
+            raise Recusa(2, "quadro: `despachar` é do humano; um agente despachado não despacha outros")
+        iniciados = 0
+        for c in self.cards():
+            ex = c.get("execucao") or {}
+            if c.get("tipo") != "pedido" or c["coluna"] != AGUARDANDO or not _pedidos(c) or ex.get("estado") == "rodando":
+                continue
+            trava = self.pasta / f".exec-{c['agente']}.lock"
+            if trava.exists() and datetime.now().timestamp() - trava.stat().st_mtime > TRAVA_VELHA:
+                shutil.rmtree(trava, ignore_errors=True)
+            try:
+                trava.mkdir()
+            except OSError:
+                continue  # este agente já está numa tarefa: o pedido espera a vez
+            try:
+                self._preparar(c)
+            except Recusa as r:
+                trava.rmdir()
+                self._nota(c, str(r), "resolver o que está escrito abaixo e comentar aqui")
+                continue
+            c["execucao"]["estado"] = "rodando"
+            c.update(coluna="Fazendo", situacao="Trabalhando…", atualizado=datetime.now().strftime("%Y-%m-%d %H:%M"))
+            self._salvar(c)
+            iniciados += 1
+            if espera:
+                self._executar(c["chave"])
+            else:
+                subprocess.Popen([sys.executable, os.path.abspath(__file__), "_executar", c["chave"]], cwd=str(self.raiz),
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)  # fmt: skip
+        return iniciados
+
+    def _executar(self, chave: str) -> None:
+        """Roda o agente na worktree e leva a resposta para o card. Sempre solta a trava do agente."""
+        c = self._ler(chave)
+        ex, ped, pend, n0 = c["execucao"], c["pedido"], _pedidos(c), len(c["eventos"])
+        falta_plano = bool(ped.get("plano_primeiro") and not ped.get("plano_aprovado"))
+        duvida = f'{sys.executable} {os.path.abspath(__file__)} pergunta {chave} "<pergunta>" --opcao "<título>|<explicação>" --opcao "…" --recomendo <n>'
+        trava, texto, erro, dados = self.pasta / f".exec-{c['agente']}.lock", "", "", {}
+        try:
+            falado = "\n\n".join(p["texto"] for p in pend)
+            if ex.get("sessao"):
+                prompt = f"O dono respondeu no card [{chave}]:\n\n{falado}\n\nContinue o trabalho a partir daí." + (
+                    "\nLembrete: o código só começa depois que o dono aprovar o plano. Se ele ainda não aprovou acima, ajuste o plano "
+                    "com o que ele disse e entregue o plano revisado, sem escrever código." if falta_plano else "")
+            else:
+                prompt = (
+                    f"Você foi acionado pelo quadro do projeto, sem ninguém na frente: não há como perguntar na conversa. Card [{chave}].\n\n"
+                    f"Pedido do dono:\n{falado}\n\n"
+                    f"Você está numa cópia de trabalho isolada ({ex['worktree']}), na branch {ex['branch']}. Mexa à vontade aqui e faça "
+                    "commits locais nessa branch; nada chega à branch principal sem o dono aprovar. Não troque de branch nem mexa fora desta pasta.\n"
+                    + ("Nesta primeira execução NÃO escreva código: entregue o plano (passos, arquivos, riscos) na resposta final e abra as "
+                       "dúvidas iniciais que só o dono resolve. Você começa depois que ele aprovar.\n" if ped.get("plano_primeiro") else "")
+                    + f"Decisão que é do dono: abra UM card por dúvida com\n  {duvida}\n(2 a 6 opções; explique cada uma para quem não é "
+                    "desenvolvedor e diga qual recomenda). Não deixe a dúvida só no texto da resposta. Adiante o que não depende dela; "
+                    "as respostas chegam na próxima execução.\n"
+                    "Sua resposta final é o que o dono lê no card: escreva para um gerente, não para um desenvolvedor. Diga o que fez, "
+                    "o que testou, o que ficou de fora e o que precisa dele."
+                )
+            restante = ped.get("teto_usd", 0) - ex.get("custo_usd", 0)
+            if ped.get("teto_usd") and restante < 0.01:
+                erro = (f"O teto de US$ {ped['teto_usd']:.2f} deste pedido foi atingido (gasto: US$ {ex.get('custo_usd', 0):.2f}). "
+                        "Para continuar, abra um pedido novo com teto maior.")
+            else:
+                cmd = [os.environ.get("QUADRO_CLAUDE", "claude"), "-p", prompt, "--agent", c["agente"], "--permission-mode", "acceptEdits",
+                       "--permission-prompts", "none", "--output-format", "json", "--allowedTools", *FERRAMENTAS]  # fmt: skip
+                cmd += ["--model", ped["modelo"]] if ped.get("modelo") else []
+                cmd += ["--effort", ped["esforco"]] if ped.get("esforco") else []
+                cmd += ["--max-budget-usd", f"{restante:.2f}"] if ped.get("teto_usd") else []
+                cmd += ["--resume", ex["sessao"]] if ex.get("sessao") else []
+                r = subprocess.run(cmd, cwd=ex["worktree"], stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False,
+                                   timeout=LIMITE_EXECUCAO, env=dict(os.environ, KIT_DESPACHO="1", KIT_DREAMING="1"))  # fmt: skip
+                try:
+                    dados = json.loads(r.stdout[r.stdout.index("{"):])
+                    texto = str(dados.get("result") or "").strip()
+                except ValueError:
+                    erro = f"O Claude Code terminou sem resposta legível (código {r.returncode}): {(r.stderr or r.stdout).strip()[-400:]}"
+                if dados.get("is_error") or (dados and not texto):
+                    erro = f"A execução parou antes do fim ({dados.get('subtype') or 'erro'}): {texto or 'sem texto'}"[:1500]
+        except FileNotFoundError:
+            erro = "O comando `claude` não foi encontrado no PATH de quem ligou o quadro."
+        except subprocess.TimeoutExpired:
+            erro = f"A execução passou de {LIMITE_EXECUCAO // 60} minutos e foi interrompida. O que já foi feito está na cópia de trabalho."
+        finally:
+            shutil.rmtree(trava, ignore_errors=True)
+        c = self._ler(chave) or c  # o agente pode ter atualizado o próprio card durante a execução
+        ex = c["execucao"]
+        # medido: numa sessão retomada, `total_cost_usd` é o acumulado da sessão, não o desta execução
+        if dados.get("session_id") and dados["session_id"] != ex.get("sessao"):
+            ex["custo_base"] = ex.get("custo_usd", 0)  # sessão nova (a anterior não pôde ser retomada): o já gasto continua contando
+        if dados:
+            ex["custo_usd"] = round(ex.get("custo_base", 0) + float(dados.get("total_cost_usd") or 0), 4)
+        ex.update(sessao=dados.get("session_id") or ex.get("sessao"), execucoes=ex.get("execucoes", 0) + 1)
+        # o que o dono escreveu DURANTE a execução o agente não viu: fica depois da resposta dele, pendente para a próxima
+        tarde = [e for e in c["eventos"][n0:] if e["quem"] == "dono"]
+        c["eventos"] = [e for e in c["eventos"] if not any(e is t for t in tarde)]
+        for e in c["eventos"]:
+            e["lido"] = True
+        if erro:
+            self._nota(c, erro, "ler o problema abaixo e dizer como seguir")
+            if tarde:
+                c["eventos"] += tarde
+                self._salvar(c)
+            return
+        agora = datetime.now().strftime("%Y-%m-%d %H:%M")
+        c["eventos"].append({"quem": "agente", "nome": c["agente"], "quando": agora, "texto": texto[-6000:]})
+        c["eventos"] += tarde
+        ex["estado"] = "parado"
+        abertas = len(self._abertas(chave))
+        linha = next((l.strip(" #*-") for l in texto.splitlines() if l.strip(" #*-")), "Respondido.")[:300]
+        if tarde and not abertas:
+            c.update(coluna=AGUARDANDO, voce="-", situacao=linha)
+        elif abertas or c["coluna"] in ("Fazendo", AGUARDANDO):  # o agente não escolheu a coluna: quem decide o próximo passo é o dono
+            falta = [f"responder {abertas} dúvida{'s' if abertas > 1 else ''} deste pedido (card{'s' if abertas > 1 else ''} nesta coluna)"] if abertas else []
+            falta += ["ler o plano e aprovar (ou pedir ajuste)"] if falta_plano else []
+            c.update(coluna=COLUNAS[0], voce=" e ".join(falta) or "ler a resposta do agente e responder aqui", situacao=linha)
+        c["atualizado"] = agora
+        self._salvar(c)
+
+    def pedidos(self) -> None:
+        for c in self.cards():
+            if _pedidos(c) and c["coluna"] != AGUARDANDO:
+                antes, c["coluna"] = c["coluna"], AGUARDANDO
+                self._salvar(c)
+                print(f"aguardando agente: [{c['chave']}] {c['titulo']} (estava em {antes})")
+
+    def faxina(self) -> None:
+        limite = (date.today() - timedelta(days=self.dias)).isoformat()
+        velhos = [c for c in self.cards() if c["coluna"] == "Feito" and c.get("atualizado", "")[:10] < limite]
+        for c in velhos:
+            (self.pasta / "arquivo").mkdir(exist_ok=True)
+            os.replace(self.pasta / f"{c['chave']}.json", self.pasta / "arquivo" / f"{c['chave']}.json")
+        self.pagina()
+        print(f"faxina: {len(velhos)} card(s) arquivado(s)")
+
+    def ver(self) -> None:
+        for c in self.cards():
+            pedidos = _pedidos(c)
+            datas = f"desde {c.get('desde', '-')[:10]} · atualizado {c.get('atualizado', '-')[:10]}"
+            aviso = f" · DONO PEDE ({len(pedidos)})" if pedidos else ""
+            print(f"[{c['coluna']}] [{c['chave']}] {c['titulo']} · {c.get('agente') or '-'} · {datas}"
+                  f" · hash {_hash(c)}{aviso}")  # fmt: skip
+            if c.get("voce", "-") != "-":
+                print(f"**Você:** {c['voce']}\n")
+            print(f"**Situação:** {c['situacao']}")
+            robos = [e for e in c["eventos"] if e["quem"] == "agente"]
+            if robos:
+                print("última resposta: " + " ".join(robos[-1]["texto"].split())[:300])
+            for p in pedidos:
+                print("DONO PEDE: " + p["texto"].strip())
+            print("---")
+
+
+CSS = """
+:root{color-scheme:dark;--bg:#000;--gelo:rgba(214,232,255,.045);--gelo2:rgba(214,232,255,.085);--lin:rgba(214,232,255,.11);
+--tx:#edf2f9;--mut:rgba(222,233,250,.52);--ac:#3d8bff;--ac2:#62a3ff;
+--voce:#ff6b5e;--espera:#f5b44a;--fila:#8b97aa;--fazendo:#6aa6ff;--feito:#4fd69a}
+*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--tx);font:14.5px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+header{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:16px 28px;
+background:rgba(0,0,0,.72);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--lin)}
+h1{font-size:16px;font-weight:600;margin:0;letter-spacing:-.01em}h1 small{font-weight:400;color:var(--mut);font-size:14px;margin-right:8px}
+.estado{margin-left:auto;display:inline-flex;align-items:center;gap:8px;font-size:12.5px;color:var(--mut);
+padding:5px 12px;border:1px solid var(--lin);border-radius:99px;background:var(--gelo)}
+.estado::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--fila)}
+.estado.vivo::before{background:var(--feito);animation:pulso 2.4s infinite}.estado.caido{color:var(--voce)}
+.estado.caido::before{background:var(--voce)}
+@keyframes pulso{0%{box-shadow:0 0 0 0 rgba(79,214,154,.5)}100%{box-shadow:0 0 0 7px rgba(79,214,154,0)}}
+@media (prefers-reduced-motion:reduce){.estado.vivo::before{animation:none}}
+main{padding:20px 28px 40px}.antes{padding:20px 28px 0}.antes+main{padding-top:0}
+.resumo{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:22px}
+.resumo span{font-size:13px;padding:5px 12px;border-radius:99px;background:var(--gelo);border:1px solid var(--lin);color:var(--mut)}
+.resumo b{color:var(--tx);font-weight:600;margin-right:5px}
+.resumo .r-voce{border-color:color-mix(in srgb,var(--voce) 45%,transparent);color:var(--tx)}.resumo .r-voce b{color:var(--voce)}
+.quadro{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(270px,1fr);gap:18px;overflow-x:auto;align-items:start;padding-bottom:6px}
+@media (max-width:720px){.quadro{grid-auto-flow:row;grid-auto-columns:auto;gap:26px}header{padding:14px 16px}main{padding:16px 16px 32px}}
+.faixa{min-width:0}
+.faixa h2{display:flex;align-items:center;gap:9px;font-size:11.5px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;
+margin:0 2px 12px;padding-bottom:10px;color:var(--mut);border-bottom:1px solid var(--lin)}
+.faixa h2::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--cor)}
+.faixa h2 span{margin-left:auto;font-weight:500;letter-spacing:0;color:var(--mut)}
+.f-voce{--cor:var(--voce)}.f-espera{--cor:var(--espera)}.f-fila{--cor:var(--fila)}.f-fazendo{--cor:var(--fazendo)}.f-feito{--cor:var(--feito)}
+.vazio{border:1px dashed var(--lin);border-radius:14px;color:var(--mut);font-size:13px;text-align:center;padding:22px 8px}
+.card{background:linear-gradient(180deg,color-mix(in srgb,var(--cor) 7%,transparent),transparent 70%),var(--gelo);
+border:1px solid color-mix(in srgb,var(--cor) 16%,var(--lin));border-radius:14px;padding:14px 16px;margin-bottom:12px;
+backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);overflow-wrap:anywhere;transition:border-color .15s,background-color .15s}
+.card:hover{border-color:color-mix(in srgb,var(--cor) 34%,var(--lin))}.card:last-child{margin-bottom:0}
+.topo{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--mut);margin-bottom:8px}
+.topo time{margin-left:auto;white-space:nowrap}
+.ag{display:inline-flex;align-items:center;gap:7px;font-weight:500;color:var(--mut);min-width:0}
+.ag i{flex:none;display:grid;place-items:center;width:22px;height:22px;border-radius:50%;font-style:normal;font-size:9.5px;font-weight:650;
+color:var(--tx);background:var(--gelo2);border:1px solid var(--lin)}
+.card h3{font-size:15.5px;font-weight:600;line-height:1.35;margin:0 0 6px;letter-spacing:-.01em}
+.voce{background:color-mix(in srgb,var(--voce) 9%,transparent);border:1px solid color-mix(in srgb,var(--voce) 22%,transparent);
+border-radius:10px;padding:9px 11px;margin:10px 0;font-weight:500}
+.voce span{display:block;font-size:10.5px;font-weight:650;letter-spacing:.08em;text-transform:uppercase;color:var(--voce);margin-bottom:3px}
+.sit{margin:6px 0 0;white-space:pre-wrap;color:rgba(232,240,252,.82)}
+.exec{margin-top:10px;font-size:12px;color:var(--mut)}.exec.rodando{color:var(--fazendo)}
+.pend{display:inline-block;margin-top:10px;font-size:12.5px;color:var(--espera)}
+details{margin-top:12px;border-top:1px solid var(--lin);padding-top:10px}
+summary{cursor:pointer;font-size:12.5px;color:var(--mut);font-weight:500;list-style:none;display:flex;align-items:center;gap:6px}
+summary::-webkit-details-marker{display:none}summary::before{content:"›";display:inline-block;transition:transform .15s;font-size:15px;line-height:1}
+details[open] summary::before{transform:rotate(90deg)}summary b{color:var(--tx);font-weight:600}summary:hover{color:var(--tx)}
+.chat{display:grid;gap:9px;margin-top:12px}.msg{max-width:92%}.msg.dono{justify-self:end}
+.quem{font-size:11.5px;color:var(--mut);margin:0 4px 3px}.msg.dono .quem{text-align:right}
+.balao{background:var(--gelo);border:1px solid var(--lin);border-radius:4px 13px 13px 13px;padding:8px 11px;font-size:14px}
+.msg.dono .balao{background:var(--gelo2);border-color:rgba(214,232,255,.16);border-radius:13px 4px 13px 13px}
+form{display:flex;gap:8px;align-items:flex-end;margin-top:12px}
+.novo{margin:0 0 22px;border:1px solid var(--lin);border-radius:14px;background:var(--gelo);padding:0 16px;max-width:720px}
+.novo summary{padding:12px 0;font-size:13.5px;color:var(--tx)}.novo form{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:0 0 16px;align-items:end}
+.novo label{display:grid;gap:4px;font-size:12px;color:var(--mut);min-width:0}.novo .largo{grid-column:1/-1}.novo .marca{display:flex;align-items:center;gap:7px;grid-column:span 2}
+.novo input:not([type=checkbox]),.novo select{width:100%;font:inherit;padding:7px 10px;border:1px solid var(--lin);border-radius:10px;background:rgba(0,0,0,.35);color:var(--tx)}
+.novo input:focus,.novo select:focus{outline:none;border-color:color-mix(in srgb,var(--ac) 70%,transparent)}.novo textarea{min-height:90px}
+.novo button{grid-column:1/-1;justify-self:start}@media (max-width:720px){.novo form{grid-template-columns:1fr 1fr}}
+textarea{flex:1;min-width:0;min-height:36px;max-height:220px;resize:vertical;font:inherit;padding:7px 11px;border:1px solid var(--lin);
+border-radius:10px;background:rgba(0,0,0,.35);color:var(--tx);transition:min-height .15s,border-color .15s}
+textarea::placeholder{color:var(--mut)}
+textarea:focus{min-height:76px;outline:none;border-color:color-mix(in srgb,var(--ac) 70%,transparent);box-shadow:0 0 0 3px color-mix(in srgb,var(--ac) 20%,transparent)}
+button{flex:none;font:inherit;font-weight:600;padding:7px 15px;border:0;border-radius:10px;background:var(--ac);color:#fff;cursor:pointer;transition:background-color .15s}
+button:hover{background:var(--ac2)}button:focus-visible,summary:focus-visible{outline:2px solid var(--ac2);outline-offset:2px}
+.balao>:first-child{margin-top:0}.balao>:last-child{margin-bottom:0}
+.balao p,.balao ul,.balao ol,.balao pre,.balao table,.balao blockquote{margin:0 0 8px}
+.balao h4{font-size:14.5px;font-weight:650;margin:12px 0 5px}.balao ul,.balao ol{padding-left:20px}.balao li.r{margin-left:18px}
+.balao code{font:12.5px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:rgba(214,232,255,.09);padding:1px 5px;border-radius:5px}
+.balao pre{overflow-x:auto;padding:10px 12px;border-radius:9px;background:rgba(0,0,0,.45);border:1px solid var(--lin)}.balao pre code{background:none;padding:0}
+.balao table{display:block;overflow-x:auto;border-collapse:collapse;font-size:13px}.balao th,.balao td{border:1px solid var(--lin);padding:4px 8px;text-align:left}
+.balao hr{border:0;border-top:1px solid var(--lin);margin:10px 0}.balao blockquote{border-left:2px solid var(--lin);padding-left:10px;color:var(--mut)}
+.balao a{color:var(--ac2)}
+.card[data-k]{cursor:pointer}
+.abrir,.fechar{background:transparent;color:var(--mut);border:1px solid var(--lin);font-weight:500}
+.abrir:hover,.fechar:hover{background:var(--gelo2);color:var(--tx)}.abrir{margin-top:12px;font-size:12.5px;padding:5px 11px}.abrir b{color:var(--tx)}
+dialog{width:min(780px,calc(100vw - 24px));height:min(88vh,920px);max-height:none;padding:0;border:1px solid var(--lin);border-radius:16px;
+background:#06080c;color:var(--tx);overflow:hidden}
+dialog[open]{display:flex;flex-direction:column}dialog::backdrop{background:rgba(0,0,0,.62);backdrop-filter:blur(6px)}
+.dh{display:flex;gap:12px;align-items:flex-start;padding:16px 18px;border-bottom:1px solid var(--lin)}.dh>div{flex:1;min-width:0}
+.dh h2{font-size:16.5px;font-weight:600;margin:0 0 3px;letter-spacing:-.01em;overflow-wrap:anywhere}.dh .quem{margin:0}.dh .voce{margin:10px 0 0}
+#dlg-c{flex:1;overflow-y:auto;margin:0;padding:18px;align-content:start;gap:13px}#dlg-c .msg{max-width:84%;min-width:0}
+#dlg-f{margin:0;padding:12px 18px 16px;border-top:1px solid var(--lin)}
+[hidden]{display:none!important}
+.ops{display:grid;gap:8px;margin-top:12px}.op{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--lin);
+border-radius:11px;background:var(--gelo)}label.op:has(input){cursor:pointer}
+.op:has(input:checked),.op.esc{border-color:color-mix(in srgb,var(--ac) 55%,transparent);background:color-mix(in srgb,var(--ac) 9%,transparent)}
+.op input{flex:none;margin:4px 0 0;accent-color:var(--ac)}.op span{min-width:0}.op b{font-weight:600}
+.op small{display:block;color:var(--mut);font-size:13px;margin-top:2px}
+.op em{font-style:normal;font-size:10.5px;font-weight:650;letter-spacing:.06em;text-transform:uppercase;color:var(--feito);margin-left:8px;white-space:nowrap}
+#dlg-f{flex-wrap:wrap}#dlg-o{flex:0 0 100%;max-height:38vh;overflow-y:auto}#dlg-o .ops{margin:0 0 4px}#dlg-p{margin-top:10px}
+.chave{margin-top:10px;font:11px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:rgba(222,233,250,.32)}
+"""
+
+FAIXAS = dict(zip(COLUNAS, ("voce", "espera", "fila", "fazendo", "feito"), strict=True))
+
+
+def _quando(texto: str) -> str:
+    """`2026-11-29 10:34` → `há 5 min`: o gerente quer saber há quanto tempo, não o horário."""
+    try:
+        d = datetime.strptime(texto, "%Y-%m-%d %H:%M")
+    except (ValueError, TypeError):
+        return texto or ""
+    m = int((datetime.now() - d).total_seconds() // 60)
+    if m < 1:
+        return "agora"
+    if m < 60:
+        return f"há {m} min"
+    if m < 60 * 24:
+        return f"há {m // 60} h"
+    return "ontem" if m < 60 * 48 else d.strftime("%d/%m")
+
+
+def _md_linha(s: str) -> str:
+    partes = html.escape(s).split("`")
+    if len(partes) % 2 == 0:  # crase sem par: não é código
+        partes = ["`".join(partes)]
+    for i, t in enumerate(partes):
+        if i % 2:
+            partes[i] = f"<code>{t}</code>"
+            continue
+        t = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", t)
+        t = re.sub(r"(?<![\w*])\*(?=\S)([^*]+?)(?<=\S)\*(?![\w*])", r"<i>\1</i>", t)
+        partes[i] = re.sub(r"\[([^\]]+)\]\((https?://[^\s)]+)\)", r'<a href="\2" target="_blank" rel="noopener noreferrer">\1</a>', t)
+    return "".join(partes)
+
+
+def _md(texto: str) -> str:
+    """Markdown mínimo das respostas dos agentes. Seguro: todo texto é escapado antes; as únicas tags que saem são as geradas aqui."""
+    saida, par, lista, linhas, i = [], [], "", texto.replace("\r", "").split("\n"), 0
+
+    def fecha() -> None:
+        nonlocal lista
+        if par:
+            saida.append("<p>" + "<br>".join(par) + "</p>")
+            par.clear()
+        if lista:
+            saida.append(f"</{lista}>")
+            lista = ""
+
+    while i < len(linhas):
+        bruta = linhas[i]
+        l, i = bruta.strip(), i + 1
+        if l.startswith("```"):
+            fecha()
+            bloco = []
+            while i < len(linhas) and not linhas[i].strip().startswith("```"):
+                bloco.append(linhas[i])
+                i += 1
+            i += 1
+            saida.append("<pre><code>" + html.escape("\n".join(bloco)) + "</code></pre>")
+        elif m := re.match(r"#{1,6}\s+(.*)", l):
+            fecha()
+            saida.append(f"<h4>{_md_linha(m[1])}</h4>")
+        elif re.fullmatch(r"-{3,}|\*{3,}|_{3,}", l):
+            fecha()
+            saida.append("<hr>")
+        elif len(l) > 1 and l.startswith("|") and l.endswith("|"):
+            fecha()
+            i, corpo = i - 1, []
+            while i < len(linhas) and linhas[i].strip().startswith("|"):
+                celulas = [x.strip() for x in linhas[i].strip().strip("|").split("|")]
+                i += 1
+                if all(re.fullmatch(r":?-+:?", x) for x in celulas):
+                    continue
+                tag = "td" if corpo else "th"
+                corpo.append("<tr>" + "".join(f"<{tag}>{_md_linha(x)}</{tag}>" for x in celulas) + "</tr>")
+            saida.append("<table>" + "".join(corpo) + "</table>")
+        elif m := re.match(r"([-*+]|(\d+)[.)])\s+(.*)", l):
+            tipo, rec = "ol" if m[2] else "ul", len(bruta) - len(bruta.lstrip()) >= 2
+            if par or not lista or (lista != tipo and not rec):
+                fecha()
+                saida.append(f"<{tipo}>")
+                lista = tipo
+            # value: a numeração do agente sobrevive a uma linha em branco no meio da lista
+            saida.append(f'<li{" class=r" if rec else ""}{f" value={int(m[2])}" if m[2] and lista == "ol" else ""}>{_md_linha(m[3])}</li>')
+        elif l.startswith(">"):
+            fecha()
+            saida.append(f"<blockquote>{_md_linha(l.lstrip('> '))}</blockquote>")
+        elif not l:
+            fecha()
+        else:
+            if lista:
+                fecha()
+            par.append(_md_linha(l))
+    fecha()
+    return "".join(saida)
+
+
+def _execucao(c: dict) -> str:
+    """Uma linha discreta com o que o gerente quer saber de um pedido: está rodando? quanto custou? com que modelo?"""
+    if c.get("tipo") != "pedido":
+        return ""
+    ex, ped = c.get("execucao") or {}, c.get("pedido") or {}
+    partes = [{"rodando": "rodando agora", "fila": "na fila"}.get(ex.get("estado"), "parado")]
+    partes += [x for x in (ped.get("modelo"), ped.get("esforco")) if x]
+    partes.append(f"US$ {ex.get('custo_usd', 0):.2f}" + (f" de {ped['teto_usd']:.2f}" if ped.get("teto_usd") else ""))
+    partes += [ex["branch"]] if ex.get("branch") else []
+    classe = " rodando" if ex.get("estado") == "rodando" else ""
+    return f'<div class="exec{classe}">{html.escape(" · ".join(partes))}</div>'
+
+
+def _opcoes(c: dict, interativo: bool) -> str:
+    """A lista de uma dúvida. Aberta e servida: seleção, com a recomendada já marcada. Respondida ou em arquivo: só leitura."""
+    if c.get("tipo") != "pergunta":
+        return ""
+    e, resp, rec = html.escape, c.get("resposta"), c.get("recomendada")
+
+    def item(n: int, titulo: str, explicacao: str) -> str:
+        marca = ("<em>recomendada pelo agente</em>" if n == rec else "") + ("<em>sua escolha</em>" if n and n == resp else "")
+        entrada = f'<input type="radio" name="op" value="{n}"{" checked" if n == rec else ""}>' if interativo and resp is None else ""
+        return f'<label class="op{" esc" if n and n == resp else ""}">{entrada}<span><b>{e(titulo)}</b>{marca}<small>{_md_linha(explicacao)}</small></span></label>'
+
+    itens = [item(i, o.get("titulo", ""), o.get("explicacao", "")) for i, o in enumerate(c.get("opcoes", []), 1)]
+    if interativo and resp is None:
+        itens.append(item(0, "Outra resposta", "Escreva no campo abaixo o que você prefere."))
+    return f'<div class="ops">{"".join(itens)}</div>'
+
+
+def _colunas(cards: list[dict], interativo: bool = False) -> str:
+    """O miolo da página. Todo texto de card passa por escape: vem de agentes e pode trazer HTML."""
+    e = html.escape
+    faixas, contagem = [], {}
+    for nome in COLUNAS:
+        blocos = []
+        for c in (c for c in cards if c.get("coluna") == nome):
+            pend, agente, chave = _pedidos(c), c.get("agente") or "-", e(c.get("chave", ""))
+            sigla = e((agente.split("-", 1)[-1] or agente)[:2].upper())
+            matiz = int(hashlib.sha256(agente.encode()).hexdigest()[:4], 16) % 360
+            conversa = "".join(
+                f'<div class="msg {"dono" if ev["quem"] == "dono" else "agente"}"><div class="quem">'
+                f'{"você" if ev["quem"] == "dono" else e(ev.get("nome", ""))} · <span title="{e(ev.get("quando", ""))}">{e(_quando(ev.get("quando", "")))}</span>'
+                f'{" · lido" if ev["quem"] == "dono" and ev.get("lido") else ""}</div><div class="balao">{_md(ev.get("texto", ""))}</div></div>'
+                for ev in c.get("eventos", [])[-20:]
+            )
+            aberto, n = " open" if nome in COLUNAS[:2] else "", len(c.get("eventos", []))
+            dados = f' data-k="{chave}" data-t="{e(c.get("titulo", ""))}" data-s="{e(agente)} · {e(nome)}"' if interativo else ""
+            ped, ex, ops = c.get("pedido") or {}, c.get("execucao") or {}, _opcoes(c, interativo)
+            if ops and interativo:
+                dados += f' data-q="{"a" if c.get("resposta") is None else "r"}"'
+            if interativo and ped.get("plano_primeiro") and not ped.get("plano_aprovado") and ex.get("execucoes") and ex.get("estado") == "parado":
+                dados += ' data-p="1"'
+            blocos.append(
+                f'<article class="card"{dados}><div class="topo"><span class="ag" style="--h:{matiz}"><i>{sigla}</i>{e(agente)}</span>'
+                f'<time title="{e(c.get("atualizado", ""))}">{e(_quando(c.get("atualizado", "")))}</time></div>'
+                f'<h3>{e(c.get("titulo", ""))}</h3>'
+                + (f'<div class="voce"><span>Precisa de você</span>{e(c["voce"])}</div>' if c.get("voce", "-") != "-" else "")
+                + f'<p class="sit">{_md_linha(c.get("situacao", ""))}</p>'
+                + _execucao(c)
+                + (f'<div class="pend">{len(pend)} comentário{"s" if len(pend) > 1 else ""} seu{"s" if len(pend) > 1 else ""} esperando o agente</div>' if pend else "")
+                # servido: a conversa abre num diálogo (o JS copia o .conv); arquivo: fica no próprio card
+                + (f'<button class="abrir" type="button">{"Responder" if ops and c.get("resposta") is None else f"Abrir conversa <b>{n}</b>"}</button>'
+                   f'<template class="conv">{conversa}</template><template class="opc">{ops}</template>' if interativo else  # template: inerte, ninguém mexe
+                   f'<details{aberto}><summary>Conversa <b>{n}</b></summary><div class="chat">{conversa}</div>{ops}</details>')
+                + f'<div class="chave">{chave}</div></article>'
+            )
+        contagem[nome] = len(blocos)
+        faixas.append(f'<section class="faixa f-{FAIXAS[nome]}"><h2>{e(nome)}<span>{len(blocos)}</span></h2>'
+                      f'{"".join(blocos) or "<div class=vazio>Nada aqui</div>"}</section>')
+    resumo = (f'<span class="{"r-voce" if contagem[COLUNAS[0]] else ""}"><b>{contagem[COLUNAS[0]]}</b>precisa{"m" if contagem[COLUNAS[0]] != 1 else ""} de você</span>'
+              f'<span><b>{contagem[AGUARDANDO]}</b>aguardando agente</span><span><b>{contagem["Fazendo"]}</b>em andamento</span>'
+              f'<span><b>{contagem["Feito"]}</b>feito{"s" if contagem["Feito"] != 1 else ""}</span>')
+    return f'<div class="resumo">{resumo}</div><div class="quadro">{"".join(faixas)}</div>'
+
+
+JS = """
+const t = new URLSearchParams(location.search).get('t'), main = document.querySelector('main'), aviso = document.getElementById('aviso');
+const dlg = document.getElementById('dlg'), dc = document.getElementById('dlg-c'), df = document.getElementById('dlg-f');
+const dp = document.getElementById('dlg-p');
+const envia = (rota, corpo) => fetch(rota, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Quadro-Token': t}, body: JSON.stringify(corpo)});
+const falhou = r => { aviso.textContent = 'Não consegui enviar (' + r.status + ')'; aviso.className = 'estado caido'; };
+let aberto = null;
+function pintar(rolar) {  // o diálogo mostra o card aberto; a cada atualização só troca o que mudou e não mexe no que está sendo escrito
+  const c = aberto && main.querySelector('article[data-k="' + CSS.escape(aberto) + '"]');
+  if (!c) { if (dlg.open) dlg.close(); return; }
+  document.getElementById('dlg-t').textContent = c.dataset.t;
+  document.getElementById('dlg-s').textContent = c.dataset.s;
+  const v = c.querySelector('.voce'), dv = document.getElementById('dlg-v'), h = c.querySelector('.conv').innerHTML;
+  const hv = v ? v.outerHTML : '';
+  if (dv._h !== hv) dv.innerHTML = dv._h = hv;  // compara com o que veio do servidor, não com o DOM vivo (extensões mexem nele)
+  const q = c.dataset.q, o = q === 'a' ? c.querySelector('.opc').innerHTML : '', dz = document.getElementById('dlg-o');
+  if (dz._h !== o) dz.innerHTML = dz._h = o;  // sem mudança no servidor, a escolha já feita na lista fica como está
+  df.hidden = q === 'r'; dp.hidden = !c.dataset.p;
+  df.querySelector('textarea').placeholder = q ? 'Comentário (opcional)…' : 'Responder ao agente…';
+  df.querySelector('button').textContent = q ? 'Responder' : 'Enviar';
+  if (dc._h === h) return;
+  const topo = dc.scrollTop, fim = dc.scrollHeight - topo - dc.clientHeight < 60;
+  dc.innerHTML = dc._h = h;
+  dc.scrollTop = rolar || fim ? dc.scrollHeight : topo;
+}
+async function atualizar() {
+  try {
+    const r = await fetch('/cards?t=' + encodeURIComponent(t));
+    if (!r.ok) throw new Error(r.status);
+    main.innerHTML = await r.text();
+    pintar();
+    aviso.textContent = 'Ao vivo'; aviso.className = 'estado vivo';
+  } catch (e) { aviso.textContent = 'Servidor desligado: os dados podem estar velhos'; aviso.className = 'estado caido'; }
+}
+main.addEventListener('click', ev => {
+  const c = ev.target.closest('article[data-k]');
+  if (!c || String(getSelection())) return;  // selecionar texto do card não abre o diálogo
+  aberto = c.dataset.k; dc._h = null; dlg.showModal(); pintar(true); df.querySelector('textarea').focus();
+});
+dlg.addEventListener('click', ev => { if (ev.target === dlg || ev.target.closest('.fechar')) dlg.close(); });
+dlg.addEventListener('close', () => { aberto = null; });
+df.addEventListener('submit', async ev => {
+  ev.preventDefault();
+  const a = df.querySelector('textarea'), op = df.querySelector('#dlg-o input:checked'), lista = df.querySelector('#dlg-o input');
+  if (!aberto || (lista ? !op || (op.value === '0' && !a.value.trim()) : !a.value.trim())) { a.focus(); return; }
+  const r = lista ? await envia('/responder', {chave: aberto, opcao: +op.value, comentario: a.value}) : await envia('/comentar', {chave: aberto, texto: a.value});
+  if (r.ok) { a.value = ''; await atualizar(); dc.scrollTop = dc.scrollHeight; } else falhou(r);
+});
+dp.addEventListener('click', async () => { const r = await envia('/aprovar', {chave: aberto}); if (r.ok) await atualizar(); else falhou(r); });
+df.addEventListener('keydown', ev => { if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) df.requestSubmit(); });
+const novo = document.getElementById('novo');
+if (novo) novo.addEventListener('submit', async ev => {
+  ev.preventDefault();
+  const d = Object.fromEntries(new FormData(novo));
+  d.plano = novo.plano.checked; d.env = novo.env.checked; d.teto = parseFloat(d.teto) || 0;
+  const r = await fetch('/pedir', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Quadro-Token': t}, body: JSON.stringify(d)});
+  if (r.ok) { novo.titulo.value = ''; novo.texto.value = ''; novo.closest('details').open = false; atualizar(); }
+  else { aviso.textContent = 'Pedido recusado: ' + (await r.text()).slice(0, 120); aviso.className = 'estado caido'; }
+});
+setInterval(atualizar, 2000);
+"""
+
+
+def _novo(agentes: list[str]) -> str:
+    e = html.escape
+    return (
+        '<details class="novo"><summary>Novo pedido</summary><form id="novo">'
+        '<label>Agente<select name="agente" required>' + "".join(f"<option>{e(a)}</option>" for a in agentes) + "</select></label>"
+        '<label>Modelo<select name="modelo"><option value="">o do agente</option><option value="claude-opus-5-5">Opus 5.5</option>'
+        '<option value="claude-sonnet-5-5">Sonnet 5.5</option><option value="claude-haiku-5-5">Haiku 5.5</option></select></label>'
+        '<label>Esforço<select name="esforco"><option value="">o do agente</option>'
+        + "".join(f"<option>{x}</option>" for x in ESFORCOS[1:]) + "</select></label>"
+        '<label>Teto US$ (0 = livre)<input name="teto" type="number" min="0" step="0.5" value="0"></label>'
+        '<label class="largo">Título<input name="titulo" maxlength="120" required placeholder="Ex.: Tela de preços"></label>'
+        '<label class="largo">O que você quer<textarea name="texto" maxlength="6000" required placeholder="Descreva bem: o que é, para quem, o que conta como pronto."></textarea></label>'
+        '<label class="marca"><input type="checkbox" name="plano" checked>Plano antes do código</label>'
+        '<label class="marca"><input type="checkbox" name="env">Dar acesso ao .env</label>'
+        "<button>Enviar pedido</button></form></details>"
+    )
+
+
+def _html(titulo: str, cards: list[dict], interativo: bool = False, nonce: str = "", agentes: list[str] | None = None) -> str:
+    """Página inteira. Como arquivo: só leitura, recarrega sozinha. Servida: ao vivo, com formulário de comentário."""
+    e = html.escape
+    topo = ('<span class="estado vivo" id="aviso">Ao vivo</span>' if interativo else
+            f'<span class="estado">Só leitura · atualiza a cada 5 s · {datetime.now():%H:%M:%S}</span>')
+    return (
+        '<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+        + ("" if interativo else '<meta http-equiv="refresh" content="5">')
+        + f'<title>Quadro {e(titulo)}</title><style>{CSS}</style></head><body>'
+        f'<header><h1><small>Quadro</small>{e(titulo)}</h1>{topo}</header>'
+        + (f'<div class="antes">{_novo(agentes)}</div>' if interativo and agentes else "")
+        + f'<main>{_colunas(cards, interativo)}</main>'
+        + ('<dialog id="dlg" aria-labelledby="dlg-t"><div class="dh"><div><h2 id="dlg-t"></h2><div class="quem" id="dlg-s"></div><div id="dlg-v"></div>'
+           '<button id="dlg-p" type="button" hidden>Aprovar plano</button></div>'
+           '<button class="fechar" type="button" aria-label="Fechar">Fechar</button></div><div class="chat" id="dlg-c"></div>'
+           '<form id="dlg-f"><div id="dlg-o"></div><textarea rows="1" aria-label="Mensagem para o agente" placeholder="Responder ao agente…"></textarea>'
+           '<button title="Ctrl+Enter">Enviar</button></form></dialog>' if interativo else "")
+        + (f'<script nonce="{nonce}">{JS}</script>' if interativo else "") + "</body></html>"
+    )
+
+
+def _token(pasta: Path) -> str:
+    arq = pasta / ".token"
+    if not arq.is_file():
+        _gravar(arq, secrets.token_urlsafe(24))
+        os.chmod(arq, 0o600)
+    return arq.read_text(encoding="utf-8").strip()
+
+
+def _servidor(quadro: "Quadro", porta: int) -> ThreadingHTTPServer:
+    token = _token(quadro.pasta)
+
+    class Pedido(BaseHTTPRequestHandler):
+        def log_message(self, *a):  # silencioso: o terminal do humano não vira log de acesso
+            pass
+
+        def _responde(self, codigo: int, corpo: str = "", tipo: str = "text/plain", extra: dict | None = None) -> None:
+            dados = corpo.encode()
+            self.send_response(codigo)
+            for k, v in {"Content-Type": f"{tipo}; charset=utf-8", "Content-Length": str(len(dados)), "Cache-Control": "no-store",
+                         "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", **(extra or {})}.items():
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(dados)
+
+        def _permitido(self, token_recebido: str) -> bool:
+            aqui = {f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}"}
+            origem = self.headers.get("Origin")
+            if self.headers.get("Host") not in aqui or (origem and origem.split("://", 1)[-1] not in aqui):
+                return False  # outro site, ou um nome apontado para 127.0.0.1 (DNS rebinding)
+            return secrets.compare_digest(token_recebido or "", token)
+
+        def do_GET(self):
+            caminho, _, consulta = self.path.partition("?")
+            recebido = next((p[2:] for p in consulta.split("&") if p.startswith("t=")), "")
+            if not self._permitido(recebido):
+                return self._responde(403, "recusado: use o endereço completo que o `quadro.py servir` imprimiu")
+            if caminho == "/cards":
+                return self._responde(200, _colunas(quadro.cards(), True), "text/html")
+            if caminho == "/":
+                nonce = secrets.token_urlsafe(12)
+                csp = f"default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-{nonce}'; connect-src 'self'; base-uri 'none'; form-action 'none'"
+                agentes = quadro.agentes() if quadro.despacho else None
+                return self._responde(200, _html(quadro.titulo, quadro.cards(), True, nonce, agentes), "text/html", {"Content-Security-Policy": csp})
+            self._responde(404, "não existe")
+
+        def do_POST(self):
+            if not self._permitido(self.headers.get("X-Quadro-Token", "")):
+                return self._responde(403, "recusado")
+            try:
+                tamanho = int(self.headers.get("Content-Length", "0"))
+                if not 0 < tamanho <= 20000:
+                    raise ValueError
+                dados = json.loads(self.rfile.read(tamanho))
+                if self.path == "/pedir":
+                    quadro.pedir(str(dados.get("agente", "")), str(dados.get("titulo", "")), str(dados.get("texto", "")),
+                                 str(dados.get("modelo", "")), str(dados.get("esforco", "")), float(dados.get("teto") or 0),
+                                 dados.get("env") is True, dados.get("plano") is not False)  # fmt: skip
+                    return self._responde(200, "ok")
+                if self.path == "/responder":
+                    quadro.responder(str(dados.get("chave", "")), int(dados.get("opcao", -1)), str(dados.get("comentario", "")))
+                    return self._responde(200, "ok")
+                if self.path == "/aprovar":
+                    quadro.aprovar(str(dados.get("chave", "")))
+                    return self._responde(200, "ok")
+                if self.path != "/comentar":
+                    return self._responde(404, "não existe")
+                _validar(["comentar", str(dados.get("chave", "")), str(dados.get("texto", ""))])
+                quadro.comentar(dados["chave"], dados["texto"], calado=True)
+            except Recusa as r:
+                return self._responde(400, str(r))
+            except (ValueError, TypeError, AttributeError):
+                return self._responde(400, "pedido inválido")
+            self._responde(200, "ok")
+
+    return ThreadingHTTPServer(("127.0.0.1", porta), Pedido)
+
+
+def _autoteste() -> int:
+    for ruim in (["card"], ["card", "A", "Feito", "rev", "novo", "t", "-", "s", "l"],
+                 ["card", "a", "Feito", "rev", "abc", "t", "-", "s", "l"],
+                 ["card", "a", "Feito", "rev", "novo", "t\nt", "-", "s", "l"],
+                 ["card", "a", "Feito", "rev", "novo", "t", "-", "s", "--body-file=x"],
+                 ["pedidos", "x"], ["comentar", "a", " "]):  # fmt: skip
+        try:
+            _validar(ruim)
+        except Recusa as r:
+            assert r.codigo == 2
+        else:
+            raise AssertionError(ruim)
+    m = _md("## Plano\n1. **um** `a<b`\n\n2. dois\n  - sub\n\n| a | b |\n|---|---|\n| 1 | *2* |\n```\n<x>\n```\n[ok](https://e.x/?a=1&b=2) [mau](javascript:alert(1)) <script>")
+    assert "<h4>Plano</h4>" in m and "<b>um</b> <code>a&lt;b</code>" in m and "<li value=2>dois</li><li class=r>sub</li></ol>" in m
+    assert "<th>a</th>" in m and "<td><i>2</i></td>" in m and "<pre><code>&lt;x&gt;</code></pre>" in m
+    assert 'href="https://e.x/?a=1&amp;b=2"' in m and "javascript" not in m.split("<a ")[1].split("</a>")[0] and m.count("<a ") == 1 and "<script>" not in m
+    antes, cwd = dict(os.environ), Path.cwd()
+    with tempfile.TemporaryDirectory(prefix="quadro-autoteste-") as tmp:
+        try:
+            proj = Path(tmp) / "proj"
+            (proj / ".claude").mkdir(parents=True)
+            (proj / ".claude" / "quadro.json").write_text('{"projeto": "p", "arquivar_dias": 14}', encoding="utf-8")
+            (proj / "sub").mkdir()
+            os.environ["CLAUDE_CONFIG_DIR"] = str(Path(tmp) / "cfg")
+            os.chdir(proj / "sub")  # a configuração é achada da pasta atual para cima
+            q = Quadro()
+            assert q.pasta == Path(tmp) / "cfg" / "agent-memory" / "p-comum" / "quadro"
+            q.card("api", "Fazendo", "p-dev", "novo", "Tela <b>nova</b>", "-", "começando", "abri a tarefa")
+            c = q._ler("api")
+            try:
+                q.card("api", "Feito", "p-dev", "novo", "t", "-", "s", "l")  # hash velho: recusa sem escrever
+            except Recusa as r:
+                assert r.codigo == 4
+            else:
+                raise AssertionError("hash velho aceito")
+            q.comentar("api", "troca a cor <script>alert(1)</script>")
+            c = q._ler("api")
+            assert c["coluna"] == AGUARDANDO and len(_pedidos(c)) == 1
+            pagina = (q.pasta / "quadro.html").read_text(encoding="utf-8")
+            assert "<script>" not in pagina and "&lt;script&gt;" in pagina and "Tela &lt;b&gt;nova" in pagina
+            q.card("api", "Feito", "p-dev", _hash(c), "Tela nova", "-", "pronto", "troquei a cor")
+            c = q._ler("api")
+            assert _pedidos(c) == [] and all(e.get("lido", True) for e in c["eventos"])
+            # servidor: sem código, com Host de outro nome e com Origin de outro site → recusado; com tudo certo → grava
+            import threading, urllib.error, urllib.request
+            srv = _servidor(q, 0)
+            porta, tk = srv.server_port, _token(q.pasta)
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            def pede(caminho, cab=None, corpo=None):
+                req = urllib.request.Request(f"http://127.0.0.1:{porta}{caminho}", data=corpo, headers=cab or {})
+                try:
+                    with urllib.request.urlopen(req, timeout=5) as r:
+                        return r.status, r.read().decode(), r.headers
+                except urllib.error.HTTPError as err:
+                    return err.code, "", err.headers
+            corpo = json.dumps({"chave": "api", "texto": "pelo navegador"}).encode()
+            assert pede("/")[0] == 403 and pede("/?t=errado")[0] == 403 and pede("/cards")[0] == 403
+            assert pede(f"/?t={tk}", {"Host": f"site-do-mal.com:{porta}"})[0] == 403
+            assert pede("/comentar", {"X-Quadro-Token": tk, "Origin": "https://site-do-mal.com"}, corpo)[0] == 403
+            assert pede("/comentar", {"Origin": f"http://127.0.0.1:{porta}"}, corpo)[0] == 403  # sem código
+            assert len(_pedidos(q._ler("api"))) == 0
+            st, pag, cab = pede(f"/?t={tk}")
+            assert st == 200 and "<form" in pag and '<dialog id="dlg"' in pag and '<template class="conv">' in pag and "nonce-" in cab["Content-Security-Policy"] and "http-equiv" not in pag
+            assert pede("/comentar", {"X-Quadro-Token": tk, "Origin": f"http://127.0.0.1:{porta}"}, corpo)[0] == 200
+            assert pede("/comentar", {"X-Quadro-Token": tk}, b'{"chave": "../x", "texto": "y"}')[0] == 400
+            c = q._ler("api")
+            assert c["coluna"] == AGUARDANDO and _pedidos(c)[0]["texto"] == "pelo navegador"
+            assert "pelo navegador" in pede(f"/cards?t={tk}")[1]
+            srv.shutdown()
+            assert "<form" not in (q.pasta / "quadro.html").read_text(encoding="utf-8")  # o arquivo continua só leitura
+            c.update(atualizado="2000-01-01 00:00", coluna="Feito")
+            q._salvar(c)
+            # despachante: projeto git com agente commitado e um `claude` de mentira que grava o que recebeu
+            (proj / ".claude" / "quadro.json").write_text('{"projeto": "p", "despacho": true}', encoding="utf-8")
+            (proj / ".claude" / "agents").mkdir()
+            (proj / ".claude" / "agents" / "p-dev.md").write_text("---\nname: p-dev\n---\n", encoding="utf-8")
+            (proj / ".env").write_text("SEGREDO=1\n", encoding="utf-8")
+            (proj / ".gitignore").write_text(".env\n.claude/worktrees/\n", encoding="utf-8")
+            for cmd in (["init", "-q"], ["config", "user.email", "t@t"], ["config", "user.name", "t"], ["add", "-A"], ["commit", "-q", "-m", "i"]):
+                _git(proj, *cmd)
+            falso = Path(tmp) / "claude-falso"
+            falso.write_text("#!/usr/bin/env python3\nimport json, os, subprocess, sys\nopen(os.environ['FALSO_LOG'], 'a').write(json.dumps(sys.argv[1:]) + chr(10))\n"
+                             "t = os.environ['FALSO_LOG'] + '.tarde'\nif os.path.exists(t):\n"  # o dono comenta com a execução em curso
+                             "    subprocess.run([sys.executable, os.environ['FALSO_QUADRO'], 'comentar', open(t).read(), 'chegou no meio'], env={k: v for k, v in os.environ.items() if k != 'KIT_DESPACHO'})\n    os.remove(t)\n"
+                             "n = len(open(os.environ['FALSO_LOG']).readlines())\nprint('aviso qualquer antes do json')\n"
+                             "print(json.dumps({'session_id': 's-1', 'total_cost_usd': 0.25 * n, 'result': '## Plano\\n1. fazer', 'is_error': False}))\n", encoding="utf-8")
+            falso.chmod(0o755)
+            os.environ.update(QUADRO_CLAUDE=str(falso), FALSO_LOG=str(Path(tmp) / "falso.log"), FALSO_QUADRO=os.path.abspath(__file__))
+            os.chdir(proj)
+            q = Quadro()
+            try:
+                q.pedir("outro", "t", "x")
+            except Recusa as r:
+                assert r.codigo == 2
+            else:
+                raise AssertionError("agente desconhecido aceito")
+            k = q.pedir("p-dev", "Tela de preços", "quero uma tela", "claude-haiku-5-5", "low", 0.4, False, True)
+            assert k.startswith("tela-de-precos-")  # acento vira letra, não some
+            assert q.despachar(espera=True) == 1
+            c = q._ler(k)
+            wt = proj / ".claude" / "worktrees" / k
+            assert c["coluna"] == COLUNAS[0] and c["situacao"] == "Plano" and c["execucao"]["sessao"] == "s-1"
+            assert c["execucao"]["custo_usd"] == 0.25 and c["execucao"]["estado"] == "parado" and _pedidos(c) == []
+            assert wt.is_dir() and not (wt / ".env").exists() and _git(wt, "rev-parse", "--abbrev-ref", "HEAD")[1] == f"tarefa/{k}"
+            assert not (q.pasta / ".exec-p-dev.lock").exists() and q.despachar(espera=True) == 0  # nada pendente: não roda de novo
+            q.comentar(k, "aprovado", calado=True)
+            assert q.despachar(espera=True) == 1
+            vezes = [json.loads(l) for l in (Path(tmp) / "falso.log").read_text(encoding="utf-8").splitlines()]
+            assert "--resume" not in vezes[0] and "NÃO escreva código" in vezes[0][1] and vezes[0][vezes[0].index("--max-budget-usd") + 1] == "0.40"
+            assert vezes[1][vezes[1].index("--resume") + 1] == "s-1" and "aprovado" in vezes[1][1] and vezes[1][vezes[1].index("--max-budget-usd") + 1] == "0.15"
+            assert q._ler(k)["execucao"]["custo_usd"] == 0.5
+            q.comentar(k, "mais uma coisa", calado=True)
+            assert q.despachar(espera=True) == 1 and len((Path(tmp) / "falso.log").read_text(encoding="utf-8").splitlines()) == 2  # teto esgotado: não chama o claude
+            assert "teto" in q._ler(k)["situacao"] and q._ler(k)["coluna"] == COLUNAS[0]
+            k2 = q.pedir("p-dev", "Com env", "x", env=True, plano=False)
+            (q.pasta / ".exec-p-dev.lock").mkdir()
+            assert q.despachar(espera=True) == 0 and q._ler(k2)["coluna"] == AGUARDANDO  # agente ocupado: espera a vez
+            (q.pasta / ".exec-p-dev.lock").rmdir()
+            assert q.despachar(espera=True) == 1 and (proj / ".claude" / "worktrees" / k2 / ".env").is_file()
+            # dúvidas: uma por card; o pedido só volta para a fila na última resposta; a resposta chega no prompt
+            log = lambda: [json.loads(l) for l in (Path(tmp) / "falso.log").read_text(encoding="utf-8").splitlines()]
+            d1 = q.pergunta(k2, "Qual banco?\nDetalhe.", ["SQLite|arquivo local, simples", "Postgres | servidor, **robusto**"], 1)
+            d2 = q.pergunta(k2, "Com cache?", ["Sim|mais rápido", "Não|mais simples"], 2)
+            assert (d1, d2) == (f"{k2}-d1", f"{k2}-d2") and q._ler(d1)["coluna"] == COLUNAS[0] and q._ler(d1)["titulo"] == "Qual banco?"
+            for ruim in (lambda: q.pergunta("nao-existe", "x", ["a|b", "c|d"], 1), lambda: q.pergunta(k2, "x", ["a|b"], 1),
+                         lambda: q.pergunta(k2, "x", ["a|b", "c"], 1), lambda: q.pergunta(k2, "x", ["a|b", "c|d"], 3),
+                         lambda: q.responder(d1, 0), lambda: q.responder(d1, 3), lambda: q.responder("../x", 1),
+                         lambda: q.comentar(d1, "texto livre"), lambda: q.aprovar(k2)):  # fmt: skip
+                try:
+                    ruim()
+                except Recusa as r:
+                    assert r.codigo == 2
+                else:
+                    raise AssertionError("entrada ruim aceita")
+            pag = _colunas(q.cards(), True)
+            assert 'data-q="a"' in pag and 'name="op" value="1" checked' in pag and "<b>robusto</b>" in pag and 'value="0"' in pag
+            q.responder(d1, 2, "prefiro o mais robusto")
+            assert q._ler(d1)["coluna"] == "Feito" and q._ler(k2)["coluna"] != AGUARDANDO and q.despachar(espera=True) == 0
+            try:
+                q.responder(d1, 1)
+            except Recusa as r:
+                assert r.codigo == 2
+            else:
+                raise AssertionError("dúvida respondida duas vezes")
+            q.responder(d2, 0, "decida você")
+            assert q._ler(k2)["coluna"] == AGUARDANDO and _pedidos(q._ler(d2)) == []
+            (Path(tmp) / "falso.log.tarde").write_text(k2, encoding="utf-8")
+            assert q.despachar(espera=True) == 1
+            assert "Postgres" in log()[-1][1] and "prefiro o mais robusto" in log()[-1][1] and "decida você" in log()[-1][1]
+            c = q._ler(k2)  # o comentário feito durante a execução não se perde: fica pendente e o pedido volta para a fila
+            assert c["coluna"] == AGUARDANDO and [p["texto"] for p in _pedidos(c)] == ["chegou no meio"]
+            assert q.despachar(espera=True) == 1 and "chegou no meio" in log()[-1][1] and _pedidos(q._ler(k2)) == []
+            assert "pergunta " + k2 in log()[2][1] and "--recomendo" in log()[2][1]  # o agente recebe o comando da dúvida no primeiro prompt
+            pag = _colunas(q.cards(), True)
+            assert 'data-q="r"' in pag and "sua escolha" in pag and 'type="radio"' not in pag
+            assert 'data-p="1"' in pag and "Lembrete" in log()[1][1]
+            q.aprovar(k)
+            assert q._ler(k)["pedido"]["plano_aprovado"] and q._ler(k)["coluna"] == AGUARDANDO and 'data-p="1"' not in _colunas(q.cards(), True)
+            q.despachar(espera=True)  # teto esgotado: volta para o dono sem chamar o claude
+            os.environ["KIT_DESPACHO"] = "1"
+            assert principal(["comentar", k, "eu mesmo aprovo"]) == 2 and principal(["responder", d1, "1"]) == 2
+            try:
+                q.despachar()
+            except Recusa as r:
+                assert r.codigo == 2
+            else:
+                raise AssertionError("agente despachado conseguiu despachar")
+            pag = _html("p", q.cards(), True, "n", q.agentes())
+            assert 'id="novo"' in pag and "<option>p-dev</option>" in pag and "US$ 0.50 de 0.40" in pag
+            q.faxina()
+            assert not (q.pasta / "api.json").exists() and (q.pasta / "arquivo" / "api.json").exists()
+        finally:
+            os.chdir(cwd)
+            os.environ.clear()
+            os.environ.update(antes)
+    print("quadro local: autoteste ok")
+    return 0
+
+
+def principal(args: list[str]) -> int:
+    if args == ["--autoteste"]:
+        return _autoteste()
+    try:
+        _validar(args)
+        quadro = Quadro()
+        if args[0] == "card":
+            quadro.card(*args[1:])
+        elif args[0] in ("comentar", "responder") and os.environ.get("KIT_DESPACHO"):
+            raise Recusa(2, f"quadro: `{args[0]}` é do humano")
+        elif args[0] == "comentar":
+            quadro.comentar(args[1], args[2])
+        elif args[0] == "responder":
+            quadro.responder(args[1], int(args[2]), args[3] if len(args) > 3 else "")
+            print(f"dúvida [{args[1]}] respondida")
+        elif args[0] == "pergunta":
+            resto = args[3:]
+            ops = [resto[i + 1] for i, x in enumerate(resto[:-1]) if x == "--opcao"]
+            rec = resto[resto.index("--recomendo") + 1] if "--recomendo" in resto[:-1] else ""
+            chave = quadro.pergunta(args[1], args[2], ops, int(rec) if rec.isdigit() else 0)
+            print(f"dúvida aberta: [{chave}]. O dono responde no quadro; a resposta chega na próxima execução deste pedido.")
+        elif args[0] == "pedidos":
+            quadro.pedidos()
+        elif args[0] == "faxina":
+            quadro.faxina()
+        elif args[0] == "ver":
+            quadro.ver()
+        elif args[0] == "pedir":
+            if os.environ.get("KIT_DESPACHO"):
+                raise Recusa(2, "quadro: `pedir` é do humano")
+            resto, op = args[4:], {"modelo": "", "esforco": "", "teto": "0"}
+            for nome in op:
+                if f"--{nome}" in resto[:-1]:
+                    op[nome] = resto[resto.index(f"--{nome}") + 1]
+            try:
+                teto = float(op["teto"])
+            except ValueError:
+                raise Recusa(2, "quadro: --teto é um número em dólares") from None
+            chave = quadro.pedir(args[1], args[2], args[3], op["modelo"], op["esforco"], teto, "--env" in resto, "--sem-plano" not in resto)
+            print(f"pedido aberto: [{chave}] para {args[1]}. Ele roda quando o quadro despachar (`servir` ligado, ou `despachar`).")
+        elif args[0] == "despachar":
+            print(f"despachar: {quadro.despachar()} execução(ões) iniciada(s) em segundo plano")
+        elif args[0] == "_executar":
+            quadro._executar(args[1])
+        elif args[0] == "servir":
+            if os.environ.get("KIT_DESPACHO"):
+                raise Recusa(2, "quadro: `servir` é do humano")
+            if quadro.despacho:  # na hora: enquanto a página está ligada, pedido e resposta viram execução em até 2 s
+                import threading
+                import time
+
+                def ronda():
+                    while True:
+                        try:
+                            quadro.despachar()
+                        except Exception as erro:  # a ronda nunca derruba a página
+                            print(f"despachante: {erro}", file=sys.stderr)
+                        time.sleep(2)
+
+                threading.Thread(target=ronda, daemon=True).start()
+            srv = _servidor(quadro, int(args[1]) if len(args) > 1 else 8765)
+            print(f"quadro ao vivo: http://127.0.0.1:{srv.server_port}/?t={_token(quadro.pasta)}\n"
+                  "Abra esse endereço completo no navegador (o código no fim é a chave; não compartilhe). Ctrl+C desliga.", flush=True)
+            try:
+                srv.serve_forever()
+            except KeyboardInterrupt:
+                print("\nquadro desligado (a página em arquivo continua mostrando o status)")
+        else:
+            print(f"quadro: página em {quadro.pagina()} (abra no navegador e deixe aberta)")
+    except Recusa as r:
+        print(r, file=sys.stderr)
+        return r.codigo
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(principal(sys.argv[1:]))

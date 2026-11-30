@@ -30,10 +30,38 @@ Use `project` só se a memória precisar ser compartilhada com outras pessoas vi
 ├── experimentos.md       # testes: status teste | promovido | descartado
 ├── custos.md             # livro-caixa de gastos (se o agente gasta)
 ├── projeto.md            # mapa do projeto: comandos, estrutura, pegadinhas
+├── tarefas/              # 1 arquivo por tarefa longa em andamento (plano, passos, descobertas, erros)
+├── visto.json            # marcador "até onde eu vi": último commit e última leitura do mural (gravado pelo hook)
 ├── diario/               # 1 arquivo por sessão: AAAA-MM-DD-HHMM-<tema>.md (só acrescenta)
 └── arquivo/              # tudo que foi substituído/obsoleto. Não é lido por padrão.
 ```
 Comece só com os arquivos que tiverem conteúdo. Crie os outros quando precisar.
+
+## Pasta comum do projeto (a memória flui entre os agentes)
+Cada agente tem a própria pasta, mas o projeto é um corpo: o que um muda afeta os outros. Ao lado das pastas dos agentes fica **uma pasta comum por projeto**, `<projeto>-comum/` (mesmo lugar e mesmo git da memória; fora do repositório no escopo `user`, então vale para todas as worktrees e branches):
+```
+<projeto>-comum/
+├── mural.md        # avisos entre agentes, uma linha por mudança (só acréscimo)
+├── regras.md       # o que vale para todos os agentes do projeto
+├── pendencias.md   # o que o dreaming automático deixou esperando o ok do usuário
+├── dreaming.json   # {"kit": "<pasta do kit>", "ultima": "AAAA-MM-DD"}: estado do dreaming do projeto
+├── dreaming.log    # execuções automáticas
+└── arquivo/        # mural já distribuído, regras substituídas
+```
+- **Mural**: quando um agente muda algo que afeta **fora da área dele** (interface, formato de dado, arquivo que outro agente usa, regra do projeto), registra na hora: `memoria.py mural <agente> <projeto> <escopo> "<arquivos>" "<o que mudou; por quê>"`. Formato da linha: `- [AAAA-MM-DD HH:MM | agente | arquivos] o que mudou; por quê`. Rotina dentro da própria área não vai para o mural (ruído).
+- **Quem lê**: todo agente, ao começar, pelo `novidades` (abaixo): só as linhas novas dos outros.
+- **Quem limpa**: o dreaming do projeto (guia 06) distribui cada linha para a memória dos agentes afetados, promove o que vale para todos a `regras.md` e arquiva a linha.
+- Os agentes escrevem na pasta comum **só pelo mural**. `regras.md` e `pendencias.md` são do dreaming e do usuário.
+
+## Marcador e `novidades` (não perder nada entre uma execução e outra)
+O hook `Stop` grava em `visto.json` o commit em que o agente parou. Ao começar, o agente roda um comando só:
+`memoria.py novidades <agente> <projeto> <escopo>` mostra (1) **todo** o código que mudou desde aquele commit, como resumo líquido por arquivo (`git diff --stat`, do mesmo tamanho com 5 ou 500 commits) mais os commits; (2) as linhas novas do mural; (3) pendências do dreaming; (4) a situação do dreaming; (5) `ERRO_COMMIT`, se houver. Sem marcador (primeira execução, outro clone): os últimos 15 commits.
+
+## Arquivo de tarefa (não perder o fio em tarefa longa)
+Tarefa com 3 ou mais passos ganha `tarefas/<slug>.md` **antes de começar**: objetivo, passos com status, descobertas, erros. O agente atualiza a cada passo concluído e relê antes de decisão grande e sempre que o contexto for compactado. Ao terminar, o que vale vai para os tópicos e o arquivo vai para `arquivo/tarefas/`. Fica na pasta de memória, não no repositório: duas worktrees trabalhando em tarefas diferentes não colidem.
+
+## Trava do diário (gravar não depende de o agente lembrar)
+O hook `Stop` confere: se o agente editou algum arquivo nesta execução e não gravou a nota em `diario/`, o Claude Code devolve o agente **uma vez** para gravar. Execução só de leitura passa direto. Desliga com `memoria.diario` = `nao` (o hook recebe `sem-trava`).
 
 ## Formato das entradas
 Uma ideia por item, com data e origem. Origem = `usuário`, `histórico <id8>`, `código`, `agente`.
@@ -53,13 +81,13 @@ Em `erros-conhecidos.md`:
 1. **Estado atual** do trabalho (3–6 linhas): o que está em andamento, o que vem a seguir.
 2. **Nunca esquecer** (≤ `memoria.nunca_esquecer_max` itens; entra o que ocorreu `memoria.promover_apos`+ vezes ou é crítico): as regras e erros mais críticos/repetidos, em uma linha cada.
 3. **Mapa**: lista dos arquivos de tópico com uma linha dizendo quando ler cada um.
-4. **Última consolidação** (dreaming): data.
+4. **Última consolidação** (dreaming): data. A data que vale para o projeto fica em `dreaming.json` da pasta comum.
 
 ## Protocolo de leitura (início de tarefa)
 1. O `MEMORY.md` já está no contexto.
 2. `grep -ril "<palavras da tarefa>" <memória>` (ignorando `arquivo/`) e leia só o que bater.
 3. Se a tarefa toca em algo que já deu erro, leia a entrada em `erros-conhecidos.md` antes de agir.
-4. `git log --oneline -15` para ver o que mudou desde a última vez.
+4. `memoria.py novidades …` (acima) para ver o que mudou desde a última vez, no código e no mural. Busque também na pasta comum.
 5. Memória vs. código recente em conflito → investiga; se continuar em dúvida, pergunta uma vez e corrige a memória.
 
 ## Protocolo de escrita
@@ -71,6 +99,8 @@ Com `memoria.quando_gravar` = `na_hora` (padrão), grave **no momento** em que a
 | Erro resolvido | `erros-conhecidos.md` (novo ou incrementa ocorrências) |
 | Decisão relevante | `decisoes.md` |
 | Teste feito | `experimentos.md` |
+| Mudança que afeta fora da área do agente | mural da pasta comum (`memoria.py mural …`) |
+| Tarefa com 3+ passos | `tarefas/<slug>.md`, antes de começar |
 | Gasto | `custos.md` |
 | Fim da tarefa | `diario/<data-hora>-<tema>.md` (5–15 linhas: o que fez, o que aprendeu, o que ficou pendente) + atualizar "Estado atual" no `MEMORY.md` |
 
@@ -88,6 +118,8 @@ Duas sessões podem escrever na mesma memória simultaneamente. Proteções, da 
 | Arquivos de tópico, `MEMORY.md` | Agente (durante tarefa) e dreaming. |
 | `diario/` | Agente, só acréscimo. |
 | `arquivo/` | Agente e dreaming movem coisas para cá. Nada é apagado. |
+| Pasta comum: `mural.md` | Qualquer agente do projeto, só acréscimo (pelo `memoria.py mural`). |
+| Pasta comum: `regras.md`, `pendencias.md`, `dreaming.json` | Dreaming e humano. |
 
 ## Higiene
 - `MEMORY.md` passou de `memoria.limite_memory_md` linhas → mover detalhes para tópicos.

@@ -18,6 +18,11 @@ Binário em Rust (MIT) que dá memória de longo prazo a agentes de código (Cla
 | Handoff "onde parei / o que falhou / o que está aberto" | "Estado atual" no `MEMORY.md` + `diario/`. |
 | Identidade de projeto estável entre worktrees | Memória fora do repo, nome com prefixo do projeto; mineração junta todas as worktrees via `git worktree list`. |
 | Dream opcional que reescreve notas frias sem apagar fontes | `guias/06-dreaming.md`. |
+| Captura por hook, sem depender de o modelo lembrar | Trava do diário e marcador no hook `Stop` (`scripts/memoria.py`). |
+| Bastão automático entre sessões (handoff no início) | `memoria.py novidades`: código, mural e pendências desde a última execução. |
 
 ## Quando instalar o ai-memory também
 Este kit resolve memória **por agente** dentro do Claude Code. Se você alterna entre Claude Code, Codex e outros no mesmo projeto, ou quer captura automática de toda sessão (não só das do agente), o ai-memory complementa: os dois não conflitam (pastas diferentes).
+
+## planning-with-files (github.com/OthmanAdi/planning-with-files): o que aproveitamos
+Memória de trabalho de uma tarefa em três arquivos (plano, descobertas, progresso), relidos por hooks. Não tem longo prazo. Daqui veio o **arquivo de tarefa** (`tarefas/<slug>.md`, guia 05): plano em disco, atualizado a cada passo, relido antes de decisão grande e depois de compactação. Diferenças: fica na pasta de memória (fora do repositório, um por tarefa, sem colisão entre worktrees) e, no fim, o dreaming leva o que vale para a memória de longo prazo.

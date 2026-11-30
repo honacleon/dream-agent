@@ -3,7 +3,12 @@
 Faz o Claude Code criar agentes sob medida para qualquer projeto, no estilo que a Lamis Mukta (Anthropic) mostrou: memória em Markdown, aprendizado a partir das sessões passadas, consolidação periódica (dreaming), e com regras de trabalho embutidas (não esquecer, não repetir erro, regra mais recente vale, teste não é regra, autonomia sem destruição).
 
 ## Como usar
-**Instalar uma vez** (a pasta inteira já é uma skill do Claude Code). Os comandos supõem que você descompactou o kit em `Downloads/criar-agente`; se pôs em outro lugar, troque o caminho. Precisa de `git`, `bash` e Python 3 (no Windows, o Git Bash serve).
+**Instalar uma vez** (a pasta inteira já é uma skill do Claude Code). Precisa de `git`, `bash` e Python 3.10 ou mais novo (no Windows, o Git Bash serve). Baixe uma versão publicada, não a `main`:
+```bash
+git clone https://github.com/honacleon/dream-agent.git ~/Downloads/criar-agente
+cd ~/Downloads/criar-agente && git checkout "$(git describe --tags --abbrev=0)"   # a última versão publicada
+```
+Para atualizar depois: `git fetch --tags` e `git checkout <versão>`; o que mudou em cada versão está no `CHANGELOG.md` e nas [releases](https://github.com/honacleon/dream-agent/releases). Os comandos abaixo supõem o kit em `Downloads/criar-agente`; se pôs em outro lugar, troque o caminho.
 ```powershell
 # Windows (PowerShell)
 # junção (não precisa de admin): a skill aponta para esta pasta, então editar aqui já vale

@@ -846,8 +846,8 @@ border-radius:10px;padding:9px 11px;margin:10px 0;font-weight:500}
 .pend{display:inline-block;margin-top:10px;font-size:12.5px;color:var(--espera)}
 details{margin-top:12px;border-top:1px solid var(--lin);padding-top:10px}
 summary{cursor:pointer;font-size:12.5px;color:var(--mut);font-weight:500;list-style:none;display:flex;align-items:center;gap:6px}
-summary::-webkit-details-marker{display:none}summary::before{content:"›";display:inline-block;transition:transform .15s;font-size:15px;line-height:1}
-details[open] summary::before{transform:rotate(90deg)}summary b{color:var(--tx);font-weight:600}summary:hover{color:var(--tx)}
+summary::-webkit-details-marker{display:none}summary::before{content:"";flex:none;width:5px;height:5px;margin:0 3px 0 1px;border-right:1.5px solid;border-bottom:1.5px solid;transform:rotate(-45deg);transition:transform .15s}
+details[open] summary::before{transform:rotate(45deg)}summary b{color:var(--tx);font-weight:600}summary:hover{color:var(--tx)}
 .chat{display:grid;gap:9px;margin-top:12px}.msg{max-width:92%}.msg.dono{justify-self:end}
 .quem{font-size:11.5px;color:var(--mut);margin:0 4px 3px}.msg.dono .quem{text-align:right}
 .balao{background:var(--gelo);border:1px solid var(--lin);border-radius:4px 13px 13px 13px;padding:8px 11px;font-size:14px}
@@ -891,13 +891,7 @@ border-radius:11px;background:var(--gelo)}label.op:has(input){cursor:pointer}
 .op small{display:block;color:var(--mut);font-size:13px;margin-top:2px}
 .op em{font-style:normal;font-size:10.5px;font-weight:650;letter-spacing:.06em;text-transform:uppercase;color:var(--feito);margin-left:8px;white-space:nowrap}
 #dlg-f{flex-wrap:wrap}#dlg-o{flex:0 0 100%;max-height:38vh;overflow-y:auto}#dlg-o .ops{margin:0 0 4px}#dlg-p{margin-top:10px}
-.filtros{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.filtros label{display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--mut)}
-.filtros select{font:inherit;font-size:13px;padding:5px 10px;border:1px solid var(--lin);border-radius:99px;background:var(--gelo);color:var(--tx);max-width:240px}
-.filtros select:focus-visible{outline:2px solid var(--ac2);outline-offset:2px}
 .pj{padding:1px 8px;border:1px solid var(--lin);border-radius:99px;font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.abas{display:flex;gap:4px;padding:3px;border:1px solid var(--lin);border-radius:99px;background:var(--gelo)}
-.abas button{background:transparent;color:var(--mut);font-weight:500;font-size:13px;padding:4px 14px;border-radius:99px}
-.abas button:hover{background:var(--gelo2);color:var(--tx)}.abas button.ativa{background:var(--ac);color:#fff}
 .proj{margin-bottom:28px}.proj h2,.agente h2{font-size:17px;font-weight:600;margin:0 0 12px;letter-spacing:-.01em}
 .proj h2 small{display:block;font-weight:400;font-size:12px;color:var(--mut);margin-top:2px;overflow-wrap:anywhere}
 .ags{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px}
@@ -928,7 +922,53 @@ border-radius:11px;background:var(--gelo)}label.op:has(input){cursor:pointer}
 .rel.velho h3 span{color:var(--espera)}.rel.velho h3:only-child{margin:0}.rel .balao{background:transparent;border:0;padding:0}
 .elo{display:inline;background:transparent;color:var(--ac2);font-weight:500;padding:0;border-radius:4px;text-decoration:underline;text-underline-offset:2px}.elo:hover{background:transparent;color:var(--tx)}
 .esperam{max-width:980px;clear:both}.esperam ul{margin:0;padding-left:18px}.esperam small{display:block;color:var(--mut);font-weight:400}
-.chave{margin-top:10px;font:11px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:rgba(222,233,250,.32)}
+.pn{--bg:#05070b;--gelo:rgba(206,228,255,.05);--gelo2:rgba(206,228,255,.1);--lin:rgba(206,228,255,.12);--mut:rgba(214,228,248,.64);
+display:grid;grid-template-columns:244px minmax(0,1fr);min-height:100vh;font-variant-numeric:tabular-nums;caret-color:var(--ac2);
+background:radial-gradient(1100px 620px at 8% -12%,rgba(86,150,255,.13),transparent 62%),radial-gradient(900px 520px at 104% 4%,rgba(110,214,255,.06),transparent 58%),var(--bg) fixed}
+.pn ::selection{background:rgba(98,163,255,.34);color:#fff}.pn *{scrollbar-width:thin;scrollbar-color:rgba(206,228,255,.2) transparent}
+.pn button:focus-visible,.pn summary:focus-visible,.pn textarea:focus-visible,.pn select:focus-visible,.pn input:focus-visible{outline:2px solid var(--ac2);outline-offset:2px}
+.pn aside{position:sticky;top:0;height:100vh;display:flex;flex-direction:column;border-right:1px solid var(--lin);background:rgba(206,228,255,.028);
+backdrop-filter:blur(18px) saturate(1.25);-webkit-backdrop-filter:blur(18px) saturate(1.25)}
+#lado{flex:1;overflow-y:auto;padding:20px 10px}.pe{padding:12px 20px;border-top:1px solid var(--lin)}
+.pn .estado{margin:0;padding:0;border:0;background:none;font-size:12.5px}
+.rot{font-size:12px;font-weight:600;color:var(--mut);padding:0 10px;margin:0 0 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rot.seg{margin-top:26px;padding-top:20px;border-top:1px solid var(--lin);color:var(--tx);font-size:13.5px}
+.it{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:transparent;color:var(--mut);font-weight:450;font-size:13.5px;padding:7px 10px;
+border:1px solid transparent;border-radius:9px;transition:background-color .16s cubic-bezier(.16,1,.3,1),color .16s cubic-bezier(.16,1,.3,1)}
+.it:hover{background:var(--gelo);color:var(--tx)}.it.sel{background:var(--gelo2);border-color:var(--lin);color:var(--tx);font-weight:600;box-shadow:inset 0 1px 0 rgba(255,255,255,.05)}
+.it i{flex:none;width:7px;height:7px;border-radius:50%;border:1.5px solid rgba(206,228,255,.38)}.it i.q{border-color:var(--voce);background:var(--voce)}
+.it span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.it b{flex:none;min-width:20px;text-align:center;font-weight:600;font-size:11.5px;color:#0b0d12;background:var(--voce);border-radius:99px;padding:1px 6px}
+.it.sub{padding:5px 10px 5px 30px;font-size:13px}
+.col{min-width:0}.pn main{padding:34px 40px 56px;max-width:1560px}.pn .antes{padding:34px 40px 0}.pn .antes:not([hidden])+main{padding-top:20px}.pn .lproj{display:none}
+.pg{font-size:22px;font-weight:650;letter-spacing:-.02em;margin:0 0 26px;text-wrap:balance}
+.tit{font-size:14.5px;font-weight:600;margin:34px 0 12px}.pg+.proj .tit:first-of-type,.proj>.calmo+.tit{margin-top:26px}.calmo{color:var(--mut);margin:0}
+.pn .card,.pn .rel,.pn .novo,.pn .alinhar,.pn .agc,.pn .sec>.balao,.pn .sec details>.balao{background:var(--gelo);border:1px solid var(--lin);border-radius:14px;
+backdrop-filter:blur(14px) saturate(1.2);-webkit-backdrop-filter:blur(14px) saturate(1.2);box-shadow:inset 0 1px 0 rgba(255,255,255,.05),0 10px 30px -18px rgba(0,0,0,.8)}
+.pn .card:hover,.pn .agc:hover{background:var(--gelo2);border-color:rgba(206,228,255,.24)}.pn .pj,.pn .resumo,.pn .proj>h2{display:none}
+.pn .voce{background:none;border:0;padding:0;margin:8px 0;font-weight:500}.pn .voce span{display:inline;font-size:inherit;font-weight:600;letter-spacing:0;text-transform:none;margin:0}
+.pn .voce span::after{content:": "}.pn .faixa h2{font-size:12.5px;letter-spacing:.01em;text-transform:none;color:var(--tx)}
+.pn .proj{max-width:none;margin:0}.pn .proj>.editar{float:right;margin-top:-64px}
+.esperam{list-style:none;margin:0;padding:0;display:grid;gap:8px;max-width:76ch}
+.esperam li{display:grid;gap:2px;padding:12px 16px;border:1px solid color-mix(in srgb,var(--voce) 34%,var(--lin));border-radius:12px;background:color-mix(in srgb,var(--voce) 7%,transparent)}
+.esperam small{color:var(--mut);font-size:13px}.esperam .elo{justify-self:start;font-weight:600;font-size:15px;color:var(--tx);text-decoration-color:rgba(206,228,255,.35)}
+.pn .rel{max-width:76ch;padding:18px 20px;margin-bottom:12px}.pn .rel .balao{background:none;border:0;padding:0;box-shadow:none}
+.pn .rel h3{margin-bottom:12px}.pn .rel h3 span{border:0;padding:0;font-size:12.5px}.pn .rel .balao h4{margin-top:18px}
+.pn .ags{grid-template-columns:minmax(0,1fr);gap:8px;max-width:980px}
+.pn .agc{display:grid;grid-template-columns:minmax(140px,220px) minmax(0,1fr);gap:8px 28px;align-items:baseline;padding:16px 20px}.pn .agc b{margin:0}
+.pn .agc span{-webkit-line-clamp:2}@media (max-width:900px){.pn .agc{grid-template-columns:minmax(0,1fr)}}
+.pn .voltar{display:inline-flex;align-items:center;gap:8px;border-radius:9px;margin-bottom:20px}
+.pn .voltar::before{content:"";width:6px;height:6px;border-left:1.5px solid;border-bottom:1.5px solid;transform:rotate(45deg)}
+.pn .agente h2{font-size:22px;font-weight:650;letter-spacing:-.02em}.pn .desc{max-width:76ch;margin-bottom:16px}
+.pn .fichas{gap:6px 22px;margin-bottom:24px}.pn .fichas span{padding:0;border:0;background:none;border-radius:0;font-size:13px}
+.pn .alinhar{padding:14px 18px;margin-bottom:30px}.pn #alinhar{background:transparent;color:var(--tx);border:1px solid var(--lin);font-weight:500}.pn #alinhar:hover{background:var(--gelo2)}
+.pn .duas{grid-template-columns:230px minmax(0,1fr);gap:32px}.pn .duas nav button{border-radius:9px}.pn .sec .balao{max-width:78ch;padding:18px 20px}
+.pn .sec h3{font-size:16px;margin-bottom:14px}.pn .editar{border-radius:9px}
+.pn dialog{background:rgba(8,12,18,.86);backdrop-filter:blur(26px) saturate(1.3);-webkit-backdrop-filter:blur(26px) saturate(1.3);box-shadow:0 30px 80px -20px rgba(0,0,0,.85),inset 0 1px 0 rgba(255,255,255,.06)}
+.pn dialog[open]{animation:entra .22s cubic-bezier(.16,1,.3,1)}@keyframes entra{from{opacity:0;transform:translateY(8px) scale(.985)}}
+@media (prefers-reduced-motion:reduce){.pn dialog[open]{animation:none}.it{transition:none}}
+@media (max-width:720px){.pn{grid-template-columns:minmax(0,1fr)}.pn aside{position:static;height:auto}.pn main,.pn .antes{padding-left:16px;padding-right:16px}.pn .proj>.editar{float:none;margin:0 0 16px}}
+.chave{margin-top:10px;font:11px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:rgba(222,233,250,.55)}
 """
 
 FAIXAS = dict(zip(COLUNAS, ("voce", "espera", "fila", "fazendo", "feito"), strict=True))
@@ -1071,13 +1111,57 @@ def _visao_projetos(painel: "Painel", projeto: str = "", agente: str = "") -> st
         if projeto not in ("", nome) or (agente and agente not in p["arquivos"]):
             continue
         itens = "".join(
-            f'<button type="button" class="agc" data-p="{e(nome)}" data-a="{e(a)}"><b>{e(a)}</b>'
+            f'<button type="button" class="agc" data-nav data-np="{e(nome)}" data-nv="agentes" data-na="{e(a)}"><b>{e(a)}</b>'
             f'<span>{e(_cabecalho(_ler_texto(arq, 6000))[0].get("description", "") or "Sem descrição no arquivo do agente.")}</span></button>'
             for a, arq in p["arquivos"].items() if agente in ("", a))  # fmt: skip
         onde = "valem em todos os projetos" if nome == GLOBAIS else str(p["raiz"])
         blocos.append(f'<section class="proj"><h2>{e(nome)}<small>{e(onde)}</small></h2>'
                       f'<div class="ags">{itens or "<div class=vazio>Nenhum agente neste projeto</div>"}</div></section>')  # fmt: skip
     return "".join(blocos) or '<div class="vazio">Nenhum projeto com esse filtro</div>'
+
+
+def _esperam(painel: "Painel", nome: str) -> int:
+    q = painel.projetos[nome]["quadro"]
+    return sum(1 for c in q.cards() if c.get("coluna") == COLUNAS[0]) if q else 0
+
+
+def _ordem(painel: "Painel") -> list[str]:
+    return sorted(painel.projetos, key=lambda nome: (nome == GLOBAIS, nome.lower()))
+
+
+def _lado(painel: "Painel", projeto: str, visao: str, agente: str) -> str:
+    """A barra lateral: em cima os projetos; embaixo as telas do projeto escolhido (status, agentes, quadro)."""
+    e = html.escape
+
+    def item(texto: str, attrs: str, sel: bool, n: int = 0, classe: str = "", marca: str = "") -> str:
+        return (f'<button type="button" data-nav {attrs} class="it{classe}{" sel" if sel else ""}"{" aria-current=true" if sel else ""}>{marca}'
+                f'<span>{e(texto)}</span>{f"<b title=esperando-você>{n}</b>" if n else ""}</button>')  # fmt: skip
+
+    projetos = "".join(item(nome, f'data-np="{e(nome)}"', nome == projeto, _esperam(painel, nome), marca=f'<i{" class=q" if _esperam(painel, nome) else ""}></i>') for nome in _ordem(painel))
+    p = painel.projetos[projeto]
+    agentes = "".join(item(a, f'data-nv="agentes" data-na="{e(a)}"', visao == "agentes" and a == agente, classe=" sub") for a in p["agentes"])
+    return (
+        f'<h2 class="rot">Projetos</h2>{projetos}<h2 class="rot seg">{e(projeto)}</h2>'
+        + item("Status", 'data-nv="status"', visao == "status")
+        + item("Agentes", 'data-nv="agentes"', visao == "agentes" and not agente) + agentes
+        + item("Quadro", 'data-nv="quadro"', visao == "quadro", _esperam(painel, projeto))
+    )
+
+
+def _tela(painel: "Painel", f: dict[str, str]) -> dict:
+    """O que a página do painel mostra para um endereço: a barra lateral, o miolo e o projeto que acabou valendo."""
+    p, v, a = f.get("p", ""), f.get("v", "status"), f.get("a", "")
+    if not painel.projetos:
+        return {"p": "", "lado": "", "miolo": '<div class="vazio">Nenhum projeto com agentes ou quadro foi encontrado. Crie um agente pelo kit no terminal e religue o painel.</div>'}
+    if p not in painel.projetos:
+        p = _ordem(painel)[0]  # o painel nunca fica sem projeto: abre no primeiro
+    if v == "quadro":
+        miolo = _colunas(painel.cards(p), True) if painel.projetos[p]["quadro"] else '<h1 class="pg">Quadro</h1><div class="vazio">Este projeto não usa o quadro local</div>'
+    elif v == "agentes":
+        miolo = _visao_agente(painel, p, a) if a in painel.projetos[p]["arquivos"] else '<h1 class="pg">Agentes</h1>' + _visao_projetos(painel, p)
+    else:
+        v, miolo = "status", '<h1 class="pg">Status</h1>' + _visao_status(painel, p)
+    return {"p": p, "lado": _lado(painel, p, v, a if v == "agentes" else ""), "miolo": miolo}
 
 
 def _visao_status(painel: "Painel", projeto: str = "", agente: str = "") -> str:
@@ -1113,7 +1197,8 @@ def _visao_status(painel: "Painel", projeto: str = "", agente: str = "") -> str:
         blocos.append(
             f'<section class="proj" data-p="{e(nome)}"><h2>{e(nome)}</h2>'
             '<button type="button" class="editar" data-ed="f:formato do relatório">Editar formato do relatório</button>'
-            + (f'<div class="voce esperam"><span>Precisa de você</span><ul>{pedem}</ul></div>' if pedem else '<p class="onde">Nada esperando você neste projeto.</p>')
+            + (f'<h3 class="tit">Esperando você</h3><ul class="esperam">{pedem}</ul>' if pedem else '<p class="calmo">Nada esperando você neste projeto.</p>')
+            + '<h3 class="tit">Relatório de cada agente</h3>'
             + (relatos or '<div class="vazio">Nenhum agente neste projeto</div>') + "</section>")
     return "".join(blocos) or '<div class="vazio">Nenhum projeto com quadro local nesse filtro</div>'
 
@@ -1153,7 +1238,7 @@ def _visao_agente(painel: "Painel", projeto: str, agente: str) -> str:
     fichas = [("modelo", cab.get("model")), ("ferramentas", cab.get("tools")), ("memória", cab.get("memory")),
               ("padrão do kit", "sim" if marca else "não"), ("arquivo", str(arq))]  # fmt: skip
     return (
-        f'<div class="agente" data-p="{e(projeto)}" data-a="{e(agente)}"><button type="button" class="voltar" data-p="{e(projeto)}" data-a="">← {e(projeto)}</button>'
+        f'<div class="agente" data-p="{e(projeto)}" data-a="{e(agente)}"><button type="button" class="voltar" data-nav data-nv="agentes">Agentes</button>'
         f'<h2>{e(cab.get("name") or agente)}</h2><p class="desc">{e(cab.get("description", ""))}</p>'
         '<div class="fichas">' + "".join(f"<span><b>{e(k)}</b>{e(v)}</span>" for k, v in fichas if v) + "</div>" + barra +
         '<div class="duas"><nav aria-label="Seções do agente">'
@@ -1219,17 +1304,22 @@ const dp = document.getElementById('dlg-p');
 const envia = (rota, corpo) => fetch(rota, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Quadro-Token': t}, body: JSON.stringify(corpo)});
 const falhou = r => { aviso.textContent = 'Não consegui enviar (' + r.status + ')'; aviso.className = 'estado caido'; };
 let aberto = null, proj = null;
-const filtros = [...document.querySelectorAll('.filtros select')];
-const consulta = () => filtros.map(s => s.value ? '&' + s.name + '=' + encodeURIComponent(s.value) : '').join('');
-const abas = [...document.querySelectorAll('.abas button')], antes = document.querySelector('.antes');
-let visao = abas.length ? new URLSearchParams(location.search).get('v') || 'projetos' : 'quadro';
-function mostra() {  // a visão e os filtros ficam no endereço: recarregar ou mandar o link abre no mesmo lugar
-  abas.forEach(b => b.classList.toggle('ativa', b.dataset.v === visao));
-  if (antes) antes.hidden = visao !== 'quadro';
-  if (abas.length) history.replaceState(null, '', '?t=' + encodeURIComponent(t) + '&v=' + visao + consulta());
-  return atualizar();
-}
-abas.forEach(b => b.addEventListener('click', () => { visao = b.dataset.v; mostra(); }));
+const lado = document.getElementById('lado'), antes = document.querySelector('.antes'), P = new URLSearchParams(location.search);
+const novo = document.getElementById('novo'), np = novo && novo.elements.projeto, mapa = np ? JSON.parse(np.dataset.ag) : {};
+const enche = () => novo.elements.agente.replaceChildren(...(mapa[np.value] || []).map(a => new Option(a)));  // painel: os agentes do pedido são os do projeto
+// painel: projeto (p), tela (v) e agente aberto (a) ficam no endereço: recarregar abre no mesmo lugar
+const est = {p: P.get('p') || '', v: lado ? P.get('v') || 'status' : 'quadro', a: P.get('a') || ''};
+const consulta = () => lado ? Object.entries(est).map(([k, x]) => x ? '&' + k + '=' + encodeURIComponent(x) : '').join('') : '';
+function mostra() { if (lado) history.replaceState(null, '', '?t=' + encodeURIComponent(t) + consulta()); return atualizar(); }
+document.addEventListener('click', ev => {  // toda navegação do painel: projeto, tela e agente
+  const b = ev.target.closest('button[data-nav]');
+  if (!b) return;
+  const d = b.dataset;
+  if ('np' in d) est.p = d.np;
+  if ('nv' in d) est.v = d.nv;
+  est.a = d.na || '';
+  scrollTo(0, 0); mostra();
+});
 function pintar(rolar) {  // o diálogo mostra o card aberto; a cada atualização só troca o que mudou e não mexe no que está sendo escrito
   const c = aberto && main.querySelector('article[data-k="' + CSS.escape(aberto) + '"]' + (proj ? '[data-j="' + CSS.escape(proj) + '"]' : ''));
   if (!c) { if (dlg.open) dlg.close(); return; }
@@ -1250,21 +1340,29 @@ function pintar(rolar) {  // o diálogo mostra o card aberto; a cada atualizaç�
 }
 async function atualizar() {
   try {
-    const r = await fetch((visao === 'quadro' ? '/cards' : visao === 'status' ? '/status' : '/projetos') + '?t=' + encodeURIComponent(t) + consulta());
+    const r = await fetch((lado ? '/tela' : '/cards') + '?t=' + encodeURIComponent(t) + consulta());
     if (!r.ok) throw new Error(r.status);
-    const h = await r.text();
+    let h = await r.text();
+    if (lado) {
+      const j = JSON.parse(h);
+      h = j.miolo; est.p = j.p;
+      if (lado._h !== j.lado) lado.innerHTML = lado._h = j.lado;
+      if (antes) {  // o formulário de pedido só no quadro de um projeto que aceita tarefas
+        antes.hidden = est.v !== 'quadro' || !(est.p in mapa);
+        if (!antes.hidden && np.value !== est.p) { np.value = est.p; enche(); }
+      }
+    }
     if (main._h !== h) main.innerHTML = main._h = h;  // sem mudança, não redesenha: a seção aberta e a rolagem ficam onde estão
     pintar();
     aviso.textContent = 'Ao vivo'; aviso.className = 'estado vivo';
   } catch (e) { aviso.textContent = 'Servidor desligado: os dados podem estar velhos'; aviso.className = 'estado caido'; }
 }
 main.addEventListener('click', ev => {
-  const ir = ev.target.closest('button[data-a]'), sec = ev.target.closest('button[data-sec]'), bed = ev.target.closest('button[data-ed]');
+  const sec = ev.target.closest('button[data-sec]'), bed = ev.target.closest('button[data-ed]');
   if (bed) return abreEdicao(bed.closest('[data-p]').dataset, bed.dataset.ed);
   const elo = ev.target.closest('button[data-card]');
   if (elo) {  // do status direto para a conversa do card, no quadro do projeto dele
-    filtros.forEach(s => { s.value = s.name === 'p' ? elo.dataset.j : ''; });
-    visao = 'quadro'; aberto = elo.dataset.card; proj = elo.dataset.j;
+    est.p = elo.dataset.j; est.v = 'quadro'; est.a = ''; aberto = elo.dataset.card; proj = elo.dataset.j;
     return mostra().then(() => { if (main.querySelector('article[data-k="' + CSS.escape(aberto) + '"]')) { dc._h = null; dlg.showModal(); pintar(true); } });
   }
   if (ev.target.id === 'alinhar') {
@@ -1273,7 +1371,6 @@ main.addEventListener('click', ev => {
       envia('/alinhar', {projeto: d.p, agente: d.a}).then(r => r.ok ? atualizar() : falhou(r));
     return;
   }
-  if (ir) { filtros.forEach(s => { s.value = ir.dataset[s.name]; }); scrollTo(0, 0); return mostra(); }  // abre o agente (ou volta para o projeto)
   if (sec) {
     const area = sec.closest('.duas');
     area.querySelectorAll('nav button').forEach(b => b.classList.toggle('ativa', b === sec));
@@ -1295,7 +1392,6 @@ df.addEventListener('submit', async ev => {
 });
 dp.addEventListener('click', async () => { const r = await envia('/aprovar', {projeto: proj, chave: aberto}); if (r.ok) await atualizar(); else falhou(r); });
 df.addEventListener('keydown', ev => { if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) df.requestSubmit(); });
-const novo = document.getElementById('novo');
 if (novo) novo.addEventListener('submit', async ev => {
   ev.preventDefault();
   const d = Object.fromEntries(new FormData(novo));
@@ -1335,12 +1431,6 @@ if (ed) {
     aviso.textContent = (await r.text()).slice(0, 120); ed.close(); atualizar();
   });
 }
-filtros.forEach(s => s.addEventListener('change', mostra));
-const np = novo && novo.elements.projeto;
-if (np) {  // painel: os agentes do pedido são os do projeto escolhido
-  const mapa = JSON.parse(np.dataset.ag), enche = () => { novo.elements.agente.replaceChildren(...(mapa[np.value] || []).map(a => new Option(a))); };
-  np.addEventListener('change', enche); enche();
-}
 mostra();
 setInterval(atualizar, 2000);
 """
@@ -1349,7 +1439,7 @@ setInterval(atualizar, 2000);
 def _novo(agentes: list[str] | dict[str, list[str]]) -> str:
     """Uma lista: os agentes deste projeto. Um dicionário projeto → agentes (painel): escolhe-se o projeto primeiro."""
     e = html.escape
-    projeto = (f'<label class="largo">Projeto<select name="projeto" required data-ag="{e(json.dumps(agentes, ensure_ascii=False))}">'
+    projeto = (f'<label class="largo lproj">Projeto<select name="projeto" required data-ag="{e(json.dumps(agentes, ensure_ascii=False))}">'
                + "".join(f"<option>{e(p)}</option>" for p in agentes) + "</select></label>") if isinstance(agentes, dict) else ""  # fmt: skip
     return (
         '<details class="novo"><summary>Novo pedido</summary><form id="novo">' + projeto +
@@ -1368,23 +1458,20 @@ def _novo(agentes: list[str] | dict[str, list[str]]) -> str:
 
 
 def _html(titulo: str, cards: list[dict], interativo: bool = False, nonce: str = "", agentes: list[str] | dict[str, list[str]] | None = None,
-          filtros: dict[str, list[str]] | None = None, escolha: dict[str, str] | None = None, miolo: str | None = None) -> str:  # fmt: skip
-    """Página inteira. Como arquivo: só leitura, recarrega sozinha. Servida: ao vivo, com formulário de comentário."""
+          painel: bool = False) -> str:  # fmt: skip
+    """Página inteira. Como arquivo: só leitura, recarrega sozinha. Servida: ao vivo, com formulário de comentário.
+    Painel: só a casca (barra lateral e miolo vazios); o conteúdo chega por `/tela`."""
     e = html.escape
-    barra = ('<div class="filtros">' + "".join(
-        f'<label>{rotulo}<select name="{nome}"><option value="">todos</option>'
-        + "".join(f'<option{" selected" if x == (escolha or {}).get(nome) else ""}>{e(x)}</option>' for x in filtros[nome]) + "</select></label>"
-        for nome, rotulo in (("p", "Projeto"), ("a", "Agente"))) + "</div>") if filtros else ""  # fmt: skip
-    abas = '<nav class="abas" aria-label="Visão"><button type="button" data-v="projetos">Projetos</button><button type="button" data-v="status">Status</button><button type="button" data-v="quadro">Quadro</button></nav>' if filtros else ""
     topo = ('<span class="estado vivo" id="aviso">Ao vivo</span>' if interativo else
             f'<span class="estado">Só leitura · atualiza a cada 5 s · {datetime.now():%H:%M:%S}</span>')
+    antes = f'<div class="antes"{" hidden" if painel else ""}>{_novo(agentes)}</div>' if interativo and agentes else ""
+    corpo = (f'<body class="pn"><aside><nav id="lado" aria-label="Projetos e telas"></nav><div class="pe">{topo}</div></aside><div class="col">{antes}<main></main></div>'
+             if painel else
+             f'<body><header><h1><small>Quadro</small>{e(titulo)}</h1>{topo}</header>{antes}<main>{_colunas(cards, interativo)}</main>')  # fmt: skip
     return (
         '<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
         + ("" if interativo else '<meta http-equiv="refresh" content="5">')
-        + f'<title>Quadro {e(titulo)}</title><style>{CSS}</style></head><body>'
-        f'<header><h1><small>{"Painel" if filtros else "Quadro"}</small>{e(titulo)}</h1>{abas}{barra}{topo}</header>'
-        + (f'<div class="antes">{_novo(agentes)}</div>' if interativo and agentes else "")
-        + f'<main>{_colunas(cards, interativo) if miolo is None else miolo}</main>'
+        + f'<title>{"Painel" if painel else "Quadro"} {e(titulo)}</title><style>{CSS}</style></head>{corpo}'
         + ('<dialog id="dlg" aria-labelledby="dlg-t"><div class="dh"><div><h2 id="dlg-t"></h2><div class="quem" id="dlg-s"></div><div id="dlg-v"></div>'
            '<button id="dlg-p" type="button" hidden>Aprovar plano</button></div>'
            '<button class="fechar" type="button" aria-label="Fechar">Fechar</button></div><div class="chat" id="dlg-c"></div>'
@@ -1394,7 +1481,7 @@ def _html(titulo: str, cards: list[dict], interativo: bool = False, nonce: str =
            '<button class="fechar" type="button" aria-label="Fechar">Fechar</button></div><form method="dialog">'
            '<textarea aria-label="Texto do trecho"></textarea><pre id="ed-d" hidden></pre><div id="ed-o" hidden></div><div class="botoes">'
            '<button type="button" class="fechar" id="ed-voltar" hidden>Voltar a editar</button><button type="button" id="ed-ver">Ver o que muda</button>'
-           '<button type="button" id="ed-ok" hidden>Confirmar e gravar</button></div></form></dialog>' if filtros else "")
+           '<button type="button" id="ed-ok" hidden>Confirmar e gravar</button></div></form></dialog>' if painel else "")
         + (f'<script nonce="{nonce}">{JS}</script>' if interativo else "") + "</body></html>"
     )
 
@@ -1437,14 +1524,13 @@ def _servidor(quadro: "Quadro | Painel", porta: int) -> ThreadingHTTPServer:
             if not self._permitido(recebido):
                 return self._responde(403, "recusado: use o endereço completo que o `quadro.py servir` imprimiu")
             f = {k: v[0] for k, v in urllib.parse.parse_qs(consulta).items() if k in ("p", "a", "v")} if painel else {}
-            miolo = None
-            if painel and (caminho == "/status" or (caminho == "/" and f.get("v") == "status")):
-                miolo = _visao_status(painel, f.get("p", ""), f.get("a", ""))
-            elif painel and (caminho == "/projetos" or (caminho == "/" and f.get("v") != "quadro")):
+            if painel and caminho == "/tela":
+                return self._responde(200, json.dumps(_tela(painel, f), ensure_ascii=False), "application/json")
+            if painel and caminho == "/status":
+                return self._responde(200, _visao_status(painel, f.get("p", ""), f.get("a", "")), "text/html")
+            if painel and caminho == "/projetos":
                 um = f.get("a", "") in (painel.projetos.get(f.get("p", "")) or {"arquivos": {}})["arquivos"]
-                miolo = _visao_agente(painel, f["p"], f["a"]) if um else _visao_projetos(painel, f.get("p", ""), f.get("a", ""))
-            if caminho in ("/projetos", "/status") and painel:
-                return self._responde(200, miolo, "text/html")
+                return self._responde(200, _visao_agente(painel, f["p"], f["a"]) if um else _visao_projetos(painel, f.get("p", ""), f.get("a", "")), "text/html")
             cards = painel.cards(f.get("p", ""), f.get("a", "")) if painel else quadro.cards()
             if caminho == "/cards":
                 return self._responde(200, _colunas(cards, True), "text/html")
@@ -1452,7 +1538,7 @@ def _servidor(quadro: "Quadro | Painel", porta: int) -> ThreadingHTTPServer:
                 nonce = secrets.token_urlsafe(12)
                 csp = f"default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-{nonce}'; connect-src 'self'; base-uri 'none'; form-action 'none'"
                 agentes = quadro.agentes() if quadro.despacho else None
-                pag = _html(quadro.titulo, cards, True, nonce, agentes, painel.filtros() if painel else None, f, miolo)
+                pag = _html(quadro.titulo, [] if painel else cards, True, nonce, agentes, bool(painel))
                 return self._responde(200, pag, "text/html", {"Content-Security-Policy": csp})
             self._responde(404, "não existe")
 
@@ -1676,6 +1762,7 @@ def _autoteste() -> int:
                 assert r.codigo == 2
             else:
                 raise AssertionError("agente despachado conseguiu despachar")
+            assert "<header>" in _html("p", q.cards()) and 'id="lado"' not in _html("p", q.cards(), True, "n", q.agentes())
             pag = _html("p", q.cards(), True, "n", q.agentes())
             assert 'id="novo"' in pag and "<option>p-dev</option>" in pag and "US$ 0.50 de 0.40" in pag
             # painel: três projetos (um achado de uma subpasta, um só com agentes, um com card de mesma chave)
@@ -1694,7 +1781,7 @@ def _autoteste() -> int:
             (so_ag / ".claude" / "agent-memory" / "x" / "regras.md").write_text("- regra aprendida", encoding="utf-8")
             (so_ag / ".claude" / "agent-memory" / "x" / "diario" / "2026-01-02-0900-coleta.md").write_text("coletei 10", encoding="utf-8")
             vp, va = _visao_projetos(pn), _visao_agente(pn, "so-agentes", "x")
-            assert "Cuida de &lt;b&gt;X&lt;/b&gt;: coleta." in vp and 'data-p="so-agentes" data-a="x"' in vp and "<b>X</b>" not in vp
+            assert "Cuida de &lt;b&gt;X&lt;/b&gt;: coleta." in vp and 'data-np="so-agentes" data-nv="agentes" data-na="x"' in vp and "<b>X</b>" not in vp
             assert "x.md" not in _visao_projetos(pn, "b") and "so-agentes" not in _visao_projetos(pn, agente="p-dev")
             assert 'data-ed="s:Autonomia"' in va and 'data-ed="m:regras.md"' in va and 'data-ed="s:Apresentação"' not in va
             arq_x, trecho, inteiro, monta = _alvo_edicao(pn, "so-agentes", "x", "s:Autonomia")
@@ -1729,13 +1816,23 @@ def _autoteste() -> int:
                 tk = _token(pn.pasta)
                 assert pede("GET", "/cards?t=errado")[0] == 403 and pede("POST", "/comentar", {"projeto": "b", "chave": "api", "texto": "oi"})[0] == 403
                 so_b = pede("GET", f"/cards?t={tk}&p=b")[1]
-                assert "Do b" in so_b and "Tela" not in so_b and 'name="p"' in pede("GET", f"/?t={tk}&p=b")[1]
-                assert 'class="rel' in pede("GET", f"/status?t={tk}")[1] and 'class="rel' in pede("GET", f"/?t={tk}&v=status")[1] and pede("GET", "/status")[0] == 403
+                assert "Do b" in so_b and "Tela" not in so_b
+                casca = pede("GET", f"/?t={tk}")[1]
+                assert 'id="lado"' in casca and 'class="pn"' in casca and "<header>" not in casca and 'id="ed"' in casca
+                tela = lambda **q: json.loads(pede("GET", f"/tela?t={tk}&" + urllib.parse.urlencode(q))[1])  # noqa: E731
+                t2 = tela()
+                assert t2["p"] == "b" and 'data-np="p"' in t2["lado"] and 'class="rot seg">b<' in t2["lado"] and 'class="rel' in t2["miolo"]  # já abre num projeto
+                assert "Esperando você" not in t2["miolo"] and "Nada esperando você" in t2["miolo"] and '<i class=q>' in tela(p="p")["lado"]
+                assert 'class="quadro"' in tela(p="p", v="quadro")["miolo"] and "não usa o quadro local" in tela(p="so-agentes", v="quadro")["miolo"]
+                ta = tela(p="so-agentes", v="agentes", a="x")
+                assert 'class="agente"' in ta["miolo"] and 'data-na="x" class="it sub sel"' in ta["lado"] and 'class="agc"' in tela(p="so-agentes", v="agentes")["miolo"]
+                assert tela(p="nao-existe")["p"] == "b" and pede("GET", "/tela")[0] == 403
+                assert 'class="rel' in pede("GET", f"/status?t={tk}")[1] and pede("GET", "/status")[0] == 403
                 fm = {"projeto": "b", "alvo": "f:formato do relatório"}
                 assert pede("POST", "/gravar", {**fm, "base": json.loads(pede("POST", "/editar", fm, tk)[1])["base"], "texto": "## Por segmento"}, tk)[0] == 200
                 assert Quadro(b).modelo_status() == "## Por segmento\n"
                 assert 'class="agente"' in pede("GET", f"/projetos?t={tk}&p=so-agentes&a=x")[1] and 'class="proj"' in pede("GET", f"/projetos?t={tk}&a=x")[1]
-                assert pede("GET", "/projetos")[0] == 403 and 'class="quadro"' in pede("GET", f"/?t={tk}&v=quadro")[1] and 'class="proj"' in pede("GET", f"/?t={tk}")[1]
+                assert pede("GET", "/projetos")[0] == 403
                 assert pede("POST", "/comentar", {"projeto": "b", "chave": "api", "texto": "só no b"}, tk)[0] == 200
                 assert Quadro(b)._ler("api")["coluna"] == AGUARDANDO and "só no b" not in json.dumps(q._ler("api"), ensure_ascii=False)
                 assert pede("POST", "/comentar", {"chave": "api", "texto": "sem projeto"}, tk)[0] == 400

@@ -26,7 +26,7 @@ Uso:
 Outras: --incluir <pasta> (sessões de uma pasta que já foi apagada), --sem-clones.
 """
 import argparse, json, os, re, subprocess, sys, tempfile
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 
 SINAIS = {
@@ -131,8 +131,18 @@ def textos(content):
     return out
 
 
+# Segredo colado numa sessão não pode chegar ao digest (daí iria para a memória e para o git).
+SEGREDO = re.compile(
+    r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)"
+    r"|\bAKIA[0-9A-Z]{16}\b|\bsk-[\w-]{20,}|\bgh[pousr]_\w{20,}|\bgithub_pat_\w{20,}|\bxox[abprs]-[\w-]{10,}"
+    r"|\bAIza[\w-]{30,}|\beyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{5,}"
+    r"|(?i:\b[\w.-]*(?:senha|password|passwd|token|secret|segredo|api[_-]?key|access[_-]?key)[\w.-]*[\"']?\s*[=:]\s*[\"']?(?:bearer\s+)?)[^\s\"',;]{4,}"
+    r"|(?i:\bbearer\s+)[\w.~+/-]{16,}=*"
+    r"|(?<=://)[^\s/:@]+:[^\s/@]+(?=@)", re.S)
+
+
 def corta(s: str, n: int) -> str:
-    s = re.sub(r"\s+", " ", s).strip()
+    s = SEGREDO.sub("[segredo removido]", re.sub(r"\s+", " ", s)).strip()
     return s if len(s) <= n else s[: n - 1] + "…"
 
 
@@ -493,5 +503,15 @@ def main():
     print("\n".join(resumo))
 
 
+def autoteste():
+    for s in ("use AKIAABCDEFGHIJKLMNOP aqui", "senha=hunter2", "DB_PASSWORD: abc123", "sk-ant-api03-abcdefghijklmnopqrstuv",
+              "ghp_abcdefghijklmnopqrstuvwxyz0123", "Authorization: Bearer abcdefghijklmnop1234", "postgres://u:s3nh4@host/db",
+              '"api_key": "zzzz9999"', "-----BEGIN RSA PRIVATE KEY----- MIIE -----END RSA PRIVATE KEY-----"):
+        assert "[segredo removido]" in corta(s, 700), s
+    for s in ("o token expirou ontem", "veja a senha do cofre", "arquivo: quadro_local.py linha 20", "https://github.com/a/b"):
+        assert corta(s, 700) == s, s
+    print("autoteste da mineração: tudo OK")
+
+
 if __name__ == "__main__":
-    main()
+    autoteste() if sys.argv[1:] == ["--autoteste"] else main()

@@ -39,7 +39,10 @@ def git(args, cwd):
 
 
 def raiz_trabalho():
-    return Path(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
+    if os.environ.get("CLAUDE_PROJECT_DIR"):
+        return Path(os.environ["CLAUDE_PROJECT_DIR"])
+    rc, topo = git(["rev-parse", "--show-toplevel"], os.getcwd())   # chamado de uma subpasta: a memória fica na raiz, não ali
+    return Path(topo if not rc and topo else os.getcwd())
 
 
 def raiz_principal():
@@ -68,7 +71,11 @@ def pasta_comum(projeto, escopo):
 def agentes(projeto, escopo):
     p = slug(projeto)
     b = base(escopo)
-    return sorted(d for d in b.glob(f"{p}-*") if d.is_dir() and d.name != f"{p}-comum") if b.is_dir() else []
+    if not b.is_dir():
+        return []
+    # projeto "loja" não pode levar os agentes de "loja-admin": sai o que pertence a um projeto de nome mais longo
+    outros = [c.name[:-len("comum")] for c in b.glob(f"{p}-*-comum") if c.is_dir()]
+    return sorted(d for d in b.glob(f"{p}-*") if d.is_dir() and d.name != f"{p}-comum" and not d.name.startswith(tuple(outros)))
 
 
 def le_json(arq):
@@ -79,7 +86,9 @@ def le_json(arq):
 
 
 def grava_json(arq, dados):
-    Path(arq).write_text(json.dumps(dados, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    tmp = Path(f"{arq}.tmp")   # troca atômica: morrer no meio não deixa o arquivo pela metade
+    tmp.write_text(json.dumps(dados, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    os.replace(tmp, arq)
 
 
 def limites(comum):
@@ -327,6 +336,8 @@ def consolidado(projeto, escopo, resumo):
     rc, repo = git(["rev-parse", "--show-toplevel"], base(escopo))
     if rc:
         print("consolidado: data gravada; a memória não está num repositório git, então não há commit"); return 0
+    if escopo != "project" and Path(repo).resolve() != base(escopo).resolve():   # ex.: ~ é um repositório de dotfiles
+        print(f"consolidado: data gravada, commit não feito: {base(escopo)} está dentro de outro repositório ({repo}). Rode: git -C \"{base(escopo)}\" init"); return 0
     ps = [str(p) for p in pastas(projeto, escopo) if any(f.is_file() for f in p.rglob('*'))]   # pasta vazia quebraria o commit
     git(["add", "-A", "--"] + ps, repo)
     r = subprocess.run(["git", "-C", repo, "commit", "-q", "-m", f"dreaming {slug(projeto)} {dt.date.today()}: {resumo}", "--"] + ps, capture_output=True, text=True)

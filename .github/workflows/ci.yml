@@ -25,5 +25,7 @@ jobs:
         run: |
           python scripts/guarda.py --autoteste
           python scripts/memoria.py --autoteste
+          python scripts/minerar_sessoes.py --autoteste
+          python scripts/validar_agente.py --autoteste
           python scripts/quadro.py --autoteste
           python scripts/quadro_local.py --autoteste

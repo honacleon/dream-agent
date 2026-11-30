@@ -54,8 +54,22 @@ def comandos(fm, evento):
     return out
 
 
+# O validador roda os hooks do arquivo que valida, e esse arquivo pode ser de terceiros (diagnóstico):
+# só executa o que tem exatamente a forma dos hooks do kit (templates/agente.md).
+_ONDE = r'"\$CLAUDE_PROJECT_DIR/\.claude/hooks/{0}"; \[ -f "\${1}" \] \|\| {1}="\$\{{CLAUDE_CONFIG_DIR:-\$HOME/\.claude\}}/hooks/{0}"; '
+HOOK_DO_KIT = re.compile(
+    "G=" + _ONDE.format(r"guarda\.py", "G") + r'\[ -f "\$G" \] && exec python3? "\$G"; echo "[^"$`\\]*" >&2; exit 2'
+    "|S=" + _ONDE.format(r"commit_memoria\.sh", "S") + r'if \[ -f "\$S" \]; then bash "\$S" [\w-]+ \w+(?: hook)?(?: em-teste)?(?: sem-trava)?;(?: R=\$\?;)? '
+    r'else M="(?:[^"`\\$]|\$(?!\())*"; mkdir -p "\$M" && echo "\$\(date \'\+%F %T\'\) [^"$`\\]*" > "\$M/ERRO_COMMIT"; fi;(?: \[ "\$R" = 2 \] && exit 2;)? true')
+
+
 def roda_hook(cmd, entrada, env):
-    r = subprocess.run(["bash", "-c", cmd], input=json.dumps(entrada), capture_output=True, text=True, env=env, timeout=60)
+    if not HOOK_DO_KIT.fullmatch(cmd.strip()):
+        return -1, "hook fora do formato do kit: não executado (confira o comando à mão antes de confiar neste agente)"
+    try:
+        r = subprocess.run(["bash", "-c", cmd], input=json.dumps(entrada), capture_output=True, text=True, env=env, timeout=60)
+    except subprocess.TimeoutExpired:
+        return -1, "hook não terminou em 60 s"
     return r.returncode, (r.stderr or r.stdout).strip()
 
 
@@ -91,7 +105,7 @@ def main():
     if a.kit and (Path(a.kit) / "CONFIG.md").exists():
         cfg = dict(re.findall(r"`([\w.]+)`:\s*\*\*(.*?)\*\*", (Path(a.kit) / "CONFIG.md").read_text(encoding="utf-8")))
 
-    texto = arq.read_text(encoding="utf-8-sig").replace("\r\n", "\n")
+    texto = arq.read_text(encoding="utf-8-sig", errors="replace").replace("\r\n", "\n")
     fm, corpo = frontmatter(texto)
     if fm is None:
         falha("sem frontmatter YAML"); return fim()
@@ -342,5 +356,17 @@ def fim():
     return 1 if FALHAS else 0
 
 
+def autoteste():
+    """Os hooks do modelo passam; qualquer outra coisa não é executada."""
+    onde = '"$CLAUDE_PROJECT_DIR/.claude/hooks/{0}"; [ -f "${1}" ] || {1}="${{CLAUDE_CONFIG_DIR:-$HOME/.claude}}/hooks/{0}"; '
+    cmds = ["G=" + onde.format("guarda.py", "G") + '[ -f "$G" ] && exec python3 "$G"; echo "BLOQUEADO: guarda.py não encontrada." >&2; exit 2',
+            "S=" + onde.format("commit_memoria.sh", "S") + 'if [ -f "$S" ]; then bash "$S" p-dev user hook em-teste; R=$?; else M=""; mkdir -p "$M" && '
+            'echo "$(date \'+%F %T\') commit_memoria.sh não encontrado" > "$M/ERRO_COMMIT"; fi; [ "$R" = 2 ] && exit 2; true']
+    assert len(cmds) == 2 and all(HOOK_DO_KIT.fullmatch(c) for c in cmds), cmds
+    for mal in ("touch /tmp/x", "touch /tmp/x; " + cmds[0], cmds[1].replace('M=""', 'M="$(touch /tmp/x)"')):
+        assert roda_hook(mal, {}, None)[0] == -1, mal
+    print("autoteste do validador: tudo OK")
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    autoteste() if sys.argv[1:] == ["--autoteste"] else sys.exit(main())

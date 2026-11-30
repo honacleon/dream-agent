@@ -40,6 +40,8 @@ git -C "$repo" rev-parse --git-dir >/dev/null 2>&1 \
 if [ "$escopo" != "project" ] && [ "$(cd "$repo" && pwd -P)" != "$(cd "$(git -C "$repo" rev-parse --show-toplevel)" && pwd -P)" ]; then
   falha "$repo está dentro de outro repositório git ($(git -C "$repo" rev-parse --show-toplevel)). Rode: git -C \"$repo\" init"
 fi
+git -C "$repo" check-ignore -q -- "$spec/MEMORY.md" \
+  && falha "$spec está no .gitignore de $repo: a memória NÃO está sendo versionada. Tire a regra do .gitignore (ou use o escopo local)."
 # nada mudou na memória → nada a commitar, e nenhum alarme (mesmo em branch de teste ou HEAD destacado)
 [ -z "$(git -C "$repo" status --porcelain --untracked-files=all -- "$spec" 2>/dev/null)" ] && exit 0
 if [ -z "$(git -C "$repo" config user.name)" ] || [ -z "$(git -C "$repo" config user.email)" ]; then

@@ -846,8 +846,8 @@ border-radius:10px;padding:9px 11px;margin:10px 0;font-weight:500}
 .pend{display:inline-block;margin-top:10px;font-size:12.5px;color:var(--espera)}
 details{margin-top:12px;border-top:1px solid var(--lin);padding-top:10px}
 summary{cursor:pointer;font-size:12.5px;color:var(--mut);font-weight:500;list-style:none;display:flex;align-items:center;gap:6px}
-summary::-webkit-details-marker{display:none}summary::before{content:"›";display:inline-block;transition:transform .15s;font-size:15px;line-height:1}
-details[open] summary::before{transform:rotate(90deg)}summary b{color:var(--tx);font-weight:600}summary:hover{color:var(--tx)}
+summary::-webkit-details-marker{display:none}summary::before{content:"";flex:none;width:5px;height:5px;margin:0 3px 0 1px;border-right:1.5px solid;border-bottom:1.5px solid;transform:rotate(-45deg);transition:transform .15s}
+details[open] summary::before{transform:rotate(45deg)}summary b{color:var(--tx);font-weight:600}summary:hover{color:var(--tx)}
 .chat{display:grid;gap:9px;margin-top:12px}.msg{max-width:92%}.msg.dono{justify-self:end}
 .quem{font-size:11.5px;color:var(--mut);margin:0 4px 3px}.msg.dono .quem{text-align:right}
 .balao{background:var(--gelo);border:1px solid var(--lin);border-radius:4px 13px 13px 13px;padding:8px 11px;font-size:14px}
@@ -922,37 +922,53 @@ border-radius:11px;background:var(--gelo)}label.op:has(input){cursor:pointer}
 .rel.velho h3 span{color:var(--espera)}.rel.velho h3:only-child{margin:0}.rel .balao{background:transparent;border:0;padding:0}
 .elo{display:inline;background:transparent;color:var(--ac2);font-weight:500;padding:0;border-radius:4px;text-decoration:underline;text-underline-offset:2px}.elo:hover{background:transparent;color:var(--tx)}
 .esperam{max-width:980px;clear:both}.esperam ul{margin:0;padding-left:18px}.esperam small{display:block;color:var(--mut);font-weight:400}
-.pn{display:grid;grid-template-columns:236px minmax(0,1fr);min-height:100vh;background:#0a0a0c}
-.pn aside{position:sticky;top:0;height:100vh;display:flex;flex-direction:column;border-right:1px solid var(--lin);background:#060608;
-font:13px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
-#lado{flex:1;overflow-y:auto;padding:16px 8px}.pe{padding:10px 18px;border-top:1px solid var(--lin)}
-.pn .estado{margin:0;padding:0;border:0;background:none;font-size:12px}
-.rot{display:block;width:100%;text-align:left;font:inherit;font-size:11.5px;font-weight:400;color:var(--mut);background:transparent;padding:0 10px;margin:0 0 8px;border-radius:5px}
-button.rot:hover{background:transparent;color:var(--tx)}.rot.seg{margin-top:22px;padding-top:18px;border-top:1px solid var(--lin);border-radius:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.it{display:flex;align-items:center;gap:8px;width:100%;text-align:left;background:transparent;color:var(--mut);font:inherit;font-weight:400;padding:5px 10px;border-radius:5px}
-.it:hover{background:var(--gelo);color:var(--tx)}.it.sel{background:var(--gelo2);color:var(--tx);font-weight:650}
-.it i{flex:none;font-style:normal;font-size:10px;color:var(--fila)}.it.sel i{color:var(--feito)}
-.it span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.it b{flex:none;font-weight:600;font-size:12px;color:var(--voce)}
-.it.sub{padding-left:28px;font-size:12.5px}
-.ab{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:26px;padding:0 10px;font:11.5px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--mut)}
-.ab button{background:transparent;border:1px solid var(--lin);color:var(--mut);font:inherit;font-weight:400;padding:1px 8px;border-radius:5px}
-.ab button:hover{background:var(--gelo);color:var(--tx)}.ab button.sel{color:var(--tx);border-color:var(--ac)}
-.pn.inicio{grid-template-columns:minmax(0,1fr)}.pn.inicio aside,.pn.inicio .antes{display:none}
-.col{min-width:0}.pn main{padding:30px 36px 48px}.pn .antes{padding:30px 36px 0}.pn .lproj{display:none}
-.ini{min-height:calc(100vh - 100px);display:grid;place-content:center;justify-items:center;gap:18px}
-.ini h1{font:400 12.5px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--mut);margin:0}.ini .ab{margin-top:10px}
-.tiles{display:grid;gap:8px;width:min(440px,88vw)}
-.tile{display:flex;justify-content:space-between;align-items:baseline;gap:14px;text-align:left;background:transparent;border:1px solid var(--lin);border-radius:8px;padding:14px 16px;color:var(--tx);font-weight:600}
-.tile:hover{background:var(--gelo);border-color:rgba(214,232,255,.24)}.tile small{flex:none;font-weight:400;font-size:12.5px;color:var(--mut)}.tile em{font-style:normal;color:var(--voce)}
-.pn .card,.pn .novo,.pn .agc,.pn .rel,.pn .alinhar,.pn .vazio{border-radius:8px;backdrop-filter:none;-webkit-backdrop-filter:none}
-.pn .card{background:var(--gelo);border-color:var(--lin)}.pn .agc,.pn .rel,.pn .alinhar,.pn .novo{background:transparent}
-.pn .resumo span,.pn .fichas span,.pn .rel h3 span{border-radius:6px;background:transparent}.pn .proj h2{font-size:15px}
-.pn .sec .balao,.pn .rel .balao{background:transparent}
-.pn .pj{display:none}.pn .proj{max-width:980px}.pn .proj h2{display:inline-block;margin-bottom:14px}.pn .proj h2 small{display:none}
-.pn #alinhar{background:transparent;color:var(--tx);border:1px solid var(--lin);font-weight:500}.pn #alinhar:hover{background:var(--gelo2)}
-.pn .ags{grid-template-columns:repeat(auto-fill,minmax(300px,1fr))}
-@media (max-width:720px){.pn{grid-template-columns:minmax(0,1fr)}.pn aside{position:static;height:auto}.pn main,.pn .antes{padding-left:16px;padding-right:16px}}
-.chave{margin-top:10px;font:11px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:rgba(222,233,250,.32)}
+.pn{--bg:#05070b;--gelo:rgba(206,228,255,.05);--gelo2:rgba(206,228,255,.1);--lin:rgba(206,228,255,.12);--mut:rgba(214,228,248,.64);
+display:grid;grid-template-columns:244px minmax(0,1fr);min-height:100vh;font-variant-numeric:tabular-nums;caret-color:var(--ac2);
+background:radial-gradient(1100px 620px at 8% -12%,rgba(86,150,255,.13),transparent 62%),radial-gradient(900px 520px at 104% 4%,rgba(110,214,255,.06),transparent 58%),var(--bg) fixed}
+.pn ::selection{background:rgba(98,163,255,.34);color:#fff}.pn *{scrollbar-width:thin;scrollbar-color:rgba(206,228,255,.2) transparent}
+.pn button:focus-visible,.pn summary:focus-visible,.pn textarea:focus-visible,.pn select:focus-visible,.pn input:focus-visible{outline:2px solid var(--ac2);outline-offset:2px}
+.pn aside{position:sticky;top:0;height:100vh;display:flex;flex-direction:column;border-right:1px solid var(--lin);background:rgba(206,228,255,.028);
+backdrop-filter:blur(18px) saturate(1.25);-webkit-backdrop-filter:blur(18px) saturate(1.25)}
+#lado{flex:1;overflow-y:auto;padding:20px 10px}.pe{padding:12px 20px;border-top:1px solid var(--lin)}
+.pn .estado{margin:0;padding:0;border:0;background:none;font-size:12.5px}
+.rot{font-size:12px;font-weight:600;color:var(--mut);padding:0 10px;margin:0 0 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rot.seg{margin-top:26px;padding-top:20px;border-top:1px solid var(--lin);color:var(--tx);font-size:13.5px}
+.it{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:transparent;color:var(--mut);font-weight:450;font-size:13.5px;padding:7px 10px;
+border:1px solid transparent;border-radius:9px;transition:background-color .16s cubic-bezier(.16,1,.3,1),color .16s cubic-bezier(.16,1,.3,1)}
+.it:hover{background:var(--gelo);color:var(--tx)}.it.sel{background:var(--gelo2);border-color:var(--lin);color:var(--tx);font-weight:600;box-shadow:inset 0 1px 0 rgba(255,255,255,.05)}
+.it i{flex:none;width:7px;height:7px;border-radius:50%;border:1.5px solid rgba(206,228,255,.38)}.it i.q{border-color:var(--voce);background:var(--voce)}
+.it span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.it b{flex:none;min-width:20px;text-align:center;font-weight:600;font-size:11.5px;color:#0b0d12;background:var(--voce);border-radius:99px;padding:1px 6px}
+.it.sub{padding:5px 10px 5px 30px;font-size:13px}
+.col{min-width:0}.pn main{padding:34px 40px 56px;max-width:1560px}.pn .antes{padding:34px 40px 0}.pn .antes:not([hidden])+main{padding-top:20px}.pn .lproj{display:none}
+.pg{font-size:22px;font-weight:650;letter-spacing:-.02em;margin:0 0 26px;text-wrap:balance}
+.tit{font-size:14.5px;font-weight:600;margin:34px 0 12px}.pg+.proj .tit:first-of-type,.proj>.calmo+.tit{margin-top:26px}.calmo{color:var(--mut);margin:0}
+.pn .card,.pn .rel,.pn .novo,.pn .alinhar,.pn .agc,.pn .sec>.balao,.pn .sec details>.balao{background:var(--gelo);border:1px solid var(--lin);border-radius:14px;
+backdrop-filter:blur(14px) saturate(1.2);-webkit-backdrop-filter:blur(14px) saturate(1.2);box-shadow:inset 0 1px 0 rgba(255,255,255,.05),0 10px 30px -18px rgba(0,0,0,.8)}
+.pn .card:hover,.pn .agc:hover{background:var(--gelo2);border-color:rgba(206,228,255,.24)}.pn .pj,.pn .resumo,.pn .proj>h2{display:none}
+.pn .voce{background:none;border:0;padding:0;margin:8px 0;font-weight:500}.pn .voce span{display:inline;font-size:inherit;font-weight:600;letter-spacing:0;text-transform:none;margin:0}
+.pn .voce span::after{content:": "}.pn .faixa h2{font-size:12.5px;letter-spacing:.01em;text-transform:none;color:var(--tx)}
+.pn .proj{max-width:none;margin:0}.pn .proj>.editar{float:right;margin-top:-64px}
+.esperam{list-style:none;margin:0;padding:0;display:grid;gap:8px;max-width:76ch}
+.esperam li{display:grid;gap:2px;padding:12px 16px;border:1px solid color-mix(in srgb,var(--voce) 34%,var(--lin));border-radius:12px;background:color-mix(in srgb,var(--voce) 7%,transparent)}
+.esperam small{color:var(--mut);font-size:13px}.esperam .elo{justify-self:start;font-weight:600;font-size:15px;color:var(--tx);text-decoration-color:rgba(206,228,255,.35)}
+.pn .rel{max-width:76ch;padding:18px 20px;margin-bottom:12px}.pn .rel .balao{background:none;border:0;padding:0;box-shadow:none}
+.pn .rel h3{margin-bottom:12px}.pn .rel h3 span{border:0;padding:0;font-size:12.5px}.pn .rel .balao h4{margin-top:18px}
+.pn .ags{grid-template-columns:minmax(0,1fr);gap:8px;max-width:980px}
+.pn .agc{display:grid;grid-template-columns:minmax(140px,220px) minmax(0,1fr);gap:8px 28px;align-items:baseline;padding:16px 20px}.pn .agc b{margin:0}
+.pn .agc span{-webkit-line-clamp:2}@media (max-width:900px){.pn .agc{grid-template-columns:minmax(0,1fr)}}
+.pn .voltar{display:inline-flex;align-items:center;gap:8px;border-radius:9px;margin-bottom:20px}
+.pn .voltar::before{content:"";width:6px;height:6px;border-left:1.5px solid;border-bottom:1.5px solid;transform:rotate(45deg)}
+.pn .agente h2{font-size:22px;font-weight:650;letter-spacing:-.02em}.pn .desc{max-width:76ch;margin-bottom:16px}
+.pn .fichas{gap:6px 22px;margin-bottom:24px}.pn .fichas span{padding:0;border:0;background:none;border-radius:0;font-size:13px}
+.pn .alinhar{padding:14px 18px;margin-bottom:30px}.pn #alinhar{background:transparent;color:var(--tx);border:1px solid var(--lin);font-weight:500}.pn #alinhar:hover{background:var(--gelo2)}
+.pn .duas{grid-template-columns:230px minmax(0,1fr);gap:32px}.pn .duas nav button{border-radius:9px}.pn .sec .balao{max-width:78ch;padding:18px 20px}
+.pn .sec h3{font-size:16px;margin-bottom:14px}.pn .editar{border-radius:9px}
+.pn dialog{background:rgba(8,12,18,.86);backdrop-filter:blur(26px) saturate(1.3);-webkit-backdrop-filter:blur(26px) saturate(1.3);box-shadow:0 30px 80px -20px rgba(0,0,0,.85),inset 0 1px 0 rgba(255,255,255,.06)}
+.pn dialog[open]{animation:entra .22s cubic-bezier(.16,1,.3,1)}@keyframes entra{from{opacity:0;transform:translateY(8px) scale(.985)}}
+@media (prefers-reduced-motion:reduce){.pn dialog[open]{animation:none}.it{transition:none}}
+@media (max-width:720px){.pn{grid-template-columns:minmax(0,1fr)}.pn aside{position:static;height:auto}.pn main,.pn .antes{padding-left:16px;padding-right:16px}.pn .proj>.editar{float:none;margin:0 0 16px}}
+.chave{margin-top:10px;font:11px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:rgba(222,233,250,.55)}
 """
 
 FAIXAS = dict(zip(COLUNAS, ("voce", "espera", "fila", "fazendo", "feito"), strict=True))
@@ -1109,17 +1125,11 @@ def _esperam(painel: "Painel", nome: str) -> int:
     return sum(1 for c in q.cards() if c.get("coluna") == COLUNAS[0]) if q else 0
 
 
-def _ab(ab: str) -> str:
-    """Teste das duas telas iniciais, lado a lado: 1 = começa numa lista de projetos sem barra; 2 = já abre com a barra e um projeto."""
-    return '<div class="ab">tela inicial' + "".join(
-        f'<button type="button" data-nav data-ab="{x}"{" class=sel" if x == ab else ""}>opção {x}</button>' for x in ("1", "2")) + "</div>"  # fmt: skip
-
-
 def _ordem(painel: "Painel") -> list[str]:
     return sorted(painel.projetos, key=lambda nome: (nome == GLOBAIS, nome.lower()))
 
 
-def _lado(painel: "Painel", projeto: str, visao: str, agente: str, ab: str) -> str:
+def _lado(painel: "Painel", projeto: str, visao: str, agente: str) -> str:
     """A barra lateral: em cima os projetos; embaixo as telas do projeto escolhido (status, agentes, quadro)."""
     e = html.escape
 
@@ -1127,45 +1137,31 @@ def _lado(painel: "Painel", projeto: str, visao: str, agente: str, ab: str) -> s
         return (f'<button type="button" data-nav {attrs} class="it{classe}{" sel" if sel else ""}"{" aria-current=true" if sel else ""}>{marca}'
                 f'<span>{e(texto)}</span>{f"<b title=esperando-você>{n}</b>" if n else ""}</button>')  # fmt: skip
 
-    projetos = "".join(item(nome, f'data-np="{e(nome)}"', nome == projeto, _esperam(painel, nome), marca="<i>○</i>") for nome in _ordem(painel))
+    projetos = "".join(item(nome, f'data-np="{e(nome)}"', nome == projeto, _esperam(painel, nome), marca=f'<i{" class=q" if _esperam(painel, nome) else ""}></i>') for nome in _ordem(painel))
     p = painel.projetos[projeto]
     agentes = "".join(item(a, f'data-nv="agentes" data-na="{e(a)}"', visao == "agentes" and a == agente, classe=" sub") for a in p["agentes"])
-    topo = '<button type="button" data-nav data-np="" class="rot">‹ projetos</button>' if ab == "1" else '<div class="rot">projetos</div>'
     return (
-        f"{topo}{projetos}<div class=\"rot seg\">{e(projeto)}</div>"
-        + item("status", 'data-nv="status"', visao == "status")
-        + item("agentes", 'data-nv="agentes"', visao == "agentes" and not agente) + agentes
-        + item("quadro", 'data-nv="quadro"', visao == "quadro", _esperam(painel, projeto)) + _ab(ab)
+        f'<h2 class="rot">Projetos</h2>{projetos}<h2 class="rot seg">{e(projeto)}</h2>'
+        + item("Status", 'data-nv="status"', visao == "status")
+        + item("Agentes", 'data-nv="agentes"', visao == "agentes" and not agente) + agentes
+        + item("Quadro", 'data-nv="quadro"', visao == "quadro", _esperam(painel, projeto))
     )
-
-
-def _inicio(painel: "Painel", ab: str) -> str:
-    """Opção 1 de tela inicial: só a lista de projetos, no centro. Escolher um abre a barra lateral nele."""
-    e = html.escape
-
-    def resumo(nome: str) -> str:
-        n, k = len(painel.projetos[nome]["agentes"]), _esperam(painel, nome)
-        return f'{n} agente{"" if n == 1 else "s"}' + (f' · <em>{k} esperando você</em>' if k else "")
-
-    return ('<div class="ini"><h1>projetos</h1><div class="tiles">' + "".join(
-        f'<button type="button" class="tile" data-nav data-np="{e(nome)}"><span>{e(nome)}</span><small>{resumo(nome)}</small></button>' for nome in _ordem(painel))
-        + f"</div>{_ab(ab)}</div>")  # fmt: skip
 
 
 def _tela(painel: "Painel", f: dict[str, str]) -> dict:
     """O que a página do painel mostra para um endereço: a barra lateral, o miolo e o projeto que acabou valendo."""
-    ab, p, v, a = f.get("ab", "2"), f.get("p", ""), f.get("v", "status"), f.get("a", "")
+    p, v, a = f.get("p", ""), f.get("v", "status"), f.get("a", "")
+    if not painel.projetos:
+        return {"p": "", "lado": "", "miolo": '<div class="vazio">Nenhum projeto com agentes ou quadro foi encontrado. Crie um agente pelo kit no terminal e religue o painel.</div>'}
     if p not in painel.projetos:
-        p = "" if ab == "1" or not painel.projetos else _ordem(painel)[0]  # opção 2: nunca fica sem projeto
-    if not p:
-        return {"p": "", "lado": "", "miolo": _inicio(painel, ab) if painel.projetos else '<div class="vazio">Nenhum projeto com agentes ou quadro foi encontrado</div>'}
+        p = _ordem(painel)[0]  # o painel nunca fica sem projeto: abre no primeiro
     if v == "quadro":
-        miolo = _colunas(painel.cards(p), True) if painel.projetos[p]["quadro"] else '<div class="vazio">Este projeto não usa o quadro local</div>'
+        miolo = _colunas(painel.cards(p), True) if painel.projetos[p]["quadro"] else '<h1 class="pg">Quadro</h1><div class="vazio">Este projeto não usa o quadro local</div>'
     elif v == "agentes":
-        miolo = _visao_agente(painel, p, a) if a in painel.projetos[p]["arquivos"] else _visao_projetos(painel, p)
+        miolo = _visao_agente(painel, p, a) if a in painel.projetos[p]["arquivos"] else '<h1 class="pg">Agentes</h1>' + _visao_projetos(painel, p)
     else:
-        v, miolo = "status", _visao_status(painel, p)
-    return {"p": p, "lado": _lado(painel, p, v, a if v == "agentes" else "", ab), "miolo": miolo}
+        v, miolo = "status", '<h1 class="pg">Status</h1>' + _visao_status(painel, p)
+    return {"p": p, "lado": _lado(painel, p, v, a if v == "agentes" else ""), "miolo": miolo}
 
 
 def _visao_status(painel: "Painel", projeto: str = "", agente: str = "") -> str:
@@ -1201,7 +1197,8 @@ def _visao_status(painel: "Painel", projeto: str = "", agente: str = "") -> str:
         blocos.append(
             f'<section class="proj" data-p="{e(nome)}"><h2>{e(nome)}</h2>'
             '<button type="button" class="editar" data-ed="f:formato do relatório">Editar formato do relatório</button>'
-            + (f'<div class="voce esperam"><span>Precisa de você</span><ul>{pedem}</ul></div>' if pedem else '<p class="onde">Nada esperando você neste projeto.</p>')
+            + (f'<h3 class="tit">Esperando você</h3><ul class="esperam">{pedem}</ul>' if pedem else '<p class="calmo">Nada esperando você neste projeto.</p>')
+            + '<h3 class="tit">Relatório de cada agente</h3>'
             + (relatos or '<div class="vazio">Nenhum agente neste projeto</div>') + "</section>")
     return "".join(blocos) or '<div class="vazio">Nenhum projeto com quadro local nesse filtro</div>'
 
@@ -1241,7 +1238,7 @@ def _visao_agente(painel: "Painel", projeto: str, agente: str) -> str:
     fichas = [("modelo", cab.get("model")), ("ferramentas", cab.get("tools")), ("memória", cab.get("memory")),
               ("padrão do kit", "sim" if marca else "não"), ("arquivo", str(arq))]  # fmt: skip
     return (
-        f'<div class="agente" data-p="{e(projeto)}" data-a="{e(agente)}"><button type="button" class="voltar" data-nav data-nv="agentes">← agentes</button>'
+        f'<div class="agente" data-p="{e(projeto)}" data-a="{e(agente)}"><button type="button" class="voltar" data-nav data-nv="agentes">Agentes</button>'
         f'<h2>{e(cab.get("name") or agente)}</h2><p class="desc">{e(cab.get("description", ""))}</p>'
         '<div class="fichas">' + "".join(f"<span><b>{e(k)}</b>{e(v)}</span>" for k, v in fichas if v) + "</div>" + barra +
         '<div class="duas"><nav aria-label="Seções do agente">'
@@ -1310,15 +1307,14 @@ let aberto = null, proj = null;
 const lado = document.getElementById('lado'), antes = document.querySelector('.antes'), P = new URLSearchParams(location.search);
 const novo = document.getElementById('novo'), np = novo && novo.elements.projeto, mapa = np ? JSON.parse(np.dataset.ag) : {};
 const enche = () => novo.elements.agente.replaceChildren(...(mapa[np.value] || []).map(a => new Option(a)));  // painel: os agentes do pedido são os do projeto
-// painel: projeto (p), tela (v), agente aberto (a) e a tela inicial em teste (ab) ficam no endereço: recarregar abre no mesmo lugar
-const est = {p: P.get('p') || '', v: lado ? P.get('v') || 'status' : 'quadro', a: P.get('a') || '', ab: P.get('ab') || '2'};
+// painel: projeto (p), tela (v) e agente aberto (a) ficam no endereço: recarregar abre no mesmo lugar
+const est = {p: P.get('p') || '', v: lado ? P.get('v') || 'status' : 'quadro', a: P.get('a') || ''};
 const consulta = () => lado ? Object.entries(est).map(([k, x]) => x ? '&' + k + '=' + encodeURIComponent(x) : '').join('') : '';
 function mostra() { if (lado) history.replaceState(null, '', '?t=' + encodeURIComponent(t) + consulta()); return atualizar(); }
-document.addEventListener('click', ev => {  // toda navegação do painel: projeto, tela, agente e a opção de tela inicial
+document.addEventListener('click', ev => {  // toda navegação do painel: projeto, tela e agente
   const b = ev.target.closest('button[data-nav]');
   if (!b) return;
   const d = b.dataset;
-  if ('ab' in d) { est.ab = d.ab; if (d.ab === '1') est.p = ''; }
   if ('np' in d) est.p = d.np;
   if ('nv' in d) est.v = d.nv;
   est.a = d.na || '';
@@ -1351,7 +1347,6 @@ async function atualizar() {
       const j = JSON.parse(h);
       h = j.miolo; est.p = j.p;
       if (lado._h !== j.lado) lado.innerHTML = lado._h = j.lado;
-      document.body.classList.toggle('inicio', !j.p);
       if (antes) {  // o formulário de pedido só no quadro de um projeto que aceita tarefas
         antes.hidden = est.v !== 'quadro' || !(est.p in mapa);
         if (!antes.hidden && np.value !== est.p) { np.value = est.p; enche(); }
@@ -1470,7 +1465,7 @@ def _html(titulo: str, cards: list[dict], interativo: bool = False, nonce: str =
     topo = ('<span class="estado vivo" id="aviso">Ao vivo</span>' if interativo else
             f'<span class="estado">Só leitura · atualiza a cada 5 s · {datetime.now():%H:%M:%S}</span>')
     antes = f'<div class="antes"{" hidden" if painel else ""}>{_novo(agentes)}</div>' if interativo and agentes else ""
-    corpo = (f'<body class="pn inicio"><aside><nav id="lado" aria-label="Projetos e telas"></nav><div class="pe">{topo}</div></aside><div class="col">{antes}<main></main></div>'
+    corpo = (f'<body class="pn"><aside><nav id="lado" aria-label="Projetos e telas"></nav><div class="pe">{topo}</div></aside><div class="col">{antes}<main></main></div>'
              if painel else
              f'<body><header><h1><small>Quadro</small>{e(titulo)}</h1>{topo}</header>{antes}<main>{_colunas(cards, interativo)}</main>')  # fmt: skip
     return (
@@ -1528,7 +1523,7 @@ def _servidor(quadro: "Quadro | Painel", porta: int) -> ThreadingHTTPServer:
             recebido = next((p[2:] for p in consulta.split("&") if p.startswith("t=")), "")
             if not self._permitido(recebido):
                 return self._responde(403, "recusado: use o endereço completo que o `quadro.py servir` imprimiu")
-            f = {k: v[0] for k, v in urllib.parse.parse_qs(consulta).items() if k in ("p", "a", "v", "ab")} if painel else {}
+            f = {k: v[0] for k, v in urllib.parse.parse_qs(consulta).items() if k in ("p", "a", "v")} if painel else {}
             if painel and caminho == "/tela":
                 return self._responde(200, json.dumps(_tela(painel, f), ensure_ascii=False), "application/json")
             if painel and caminho == "/status":
@@ -1823,12 +1818,11 @@ def _autoteste() -> int:
                 so_b = pede("GET", f"/cards?t={tk}&p=b")[1]
                 assert "Do b" in so_b and "Tela" not in so_b
                 casca = pede("GET", f"/?t={tk}")[1]
-                assert 'id="lado"' in casca and 'class="pn inicio"' in casca and "<header>" not in casca and 'id="ed"' in casca
+                assert 'id="lado"' in casca and 'class="pn"' in casca and "<header>" not in casca and 'id="ed"' in casca
                 tela = lambda **q: json.loads(pede("GET", f"/tela?t={tk}&" + urllib.parse.urlencode(q))[1])  # noqa: E731
-                t2, t1 = tela(), tela(ab="1")
-                assert t2["p"] == "b" and 'data-np="p"' in t2["lado"] and 'class="rot seg">b<' in t2["lado"] and 'class="rel' in t2["miolo"]  # opção 2: já abre num projeto
-                assert t1["p"] == "" and t1["lado"] == "" and 'class="tile" data-nav data-np="so-agentes"' in t1["miolo"] and "esperando você" in t1["miolo"]
-                assert 'data-np="" class="rot"' in tela(ab="1", p="p")["lado"] and 'data-ab="1" class=sel' in t1["miolo"]
+                t2 = tela()
+                assert t2["p"] == "b" and 'data-np="p"' in t2["lado"] and 'class="rot seg">b<' in t2["lado"] and 'class="rel' in t2["miolo"]  # já abre num projeto
+                assert "Esperando você" not in t2["miolo"] and "Nada esperando você" in t2["miolo"] and '<i class=q>' in tela(p="p")["lado"]
                 assert 'class="quadro"' in tela(p="p", v="quadro")["miolo"] and "não usa o quadro local" in tela(p="so-agentes", v="quadro")["miolo"]
                 ta = tela(p="so-agentes", v="agentes", a="x")
                 assert 'class="agente"' in ta["miolo"] and 'data-na="x" class="it sub sel"' in ta["lado"] and 'class="agc"' in tela(p="so-agentes", v="agentes")["miolo"]

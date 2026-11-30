@@ -1130,7 +1130,7 @@ def _colunas(cards: list[dict], interativo: bool = False) -> str:
     resumo = (f'<span class="{"r-voce" if contagem[COLUNAS[0]] else ""}"><b>{contagem[COLUNAS[0]]}</b>precisa{"m" if contagem[COLUNAS[0]] != 1 else ""} de você</span>'
               f'<span><b>{contagem[AGUARDANDO]}</b>aguardando agente</span><span><b>{contagem["Fazendo"]}</b>em andamento</span>'
               f'<span><b>{contagem["Feito"]}</b>feito{"s" if contagem["Feito"] != 1 else ""}</span>')
-    return f'{_sessoes(sessoes or [])}<div class="resumo">{resumo}</div><div class="quadro">{"".join(faixas)}</div>'
+    return f'<div class="resumo">{resumo}</div><div class="quadro">{"".join(faixas)}</div>'
 
 
 JS = """

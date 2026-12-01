@@ -163,7 +163,7 @@ def _config() -> Path:
     return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
 
 
-def _pasta(inicio: Path | None = None) -> tuple[Path, dict, Path]:
+def _pasta(inicio: Path | None = None) -> tuple[Path, dict, Path, Path]:
     """Pasta dos cards: sempre a da checkout principal, para a worktree de uma tarefa ver o mesmo quadro."""
     inicio = inicio or Path.cwd()
     for pasta in (inicio, *inicio.parents):
@@ -181,7 +181,7 @@ def _pasta(inicio: Path | None = None) -> tuple[Path, dict, Path]:
         base = raiz / ".claude" / "agent-memory"
     else:
         base = _config() / "agent-memory"
-    return base / f"{conf['projeto']}-comum" / "quadro", conf, raiz
+    return base / f"{conf['projeto']}-comum" / "quadro", conf, raiz, pasta
 
 
 def _gravar(arq: Path, texto: str) -> None:
@@ -205,7 +205,8 @@ def _card_ok(card: object, nome: str) -> bool:
 
 class Quadro:
     def __init__(self, inicio: Path | None = None, criar: bool = True) -> None:
-        self.pasta, conf, self.raiz = _pasta(inicio)
+        # `origem` = a checkout que tem o quadro.json: é dali que saem os agentes e a base das tarefas (projeto cujos agentes vivem só numa branch)
+        self.pasta, conf, self.raiz, self.origem = _pasta(inicio)
         self.titulo, self.dias = conf["projeto"], int(conf.get("arquivar_dias", 14))
         self.despacho = bool(conf.get("despacho"))
         try:  # teto de gasto de um pedido quando o dono não diz outro (0 = livre)
@@ -274,7 +275,7 @@ class Quadro:
 
     # ── tarefa pontual ──
     def agentes(self) -> list[str]:
-        return sorted(a.stem for a in (self.raiz / ".claude" / "agents").glob("*.md"))
+        return sorted(a.stem for a in (self.origem / ".claude" / "agents").glob("*.md"))
 
     def pedir(self, agente: str, titulo: str, texto: str, modelo: str = "", esforco: str = "",
               teto: float = 0.0, env: bool = False, plano: bool = True) -> str:  # fmt: skip
@@ -372,14 +373,16 @@ class Quadro:
     def _preparar(self, card: dict) -> None:
         """Worktree da tarefa dentro do projeto: é ali que os hooks do agente (a guarda) valem."""
         chave, ex = card["chave"], card["execucao"]
-        agente = self.raiz / ".claude" / "agents" / f"{card['agente']}.md"
-        if _git(self.raiz, "ls-files", "--error-unmatch", str(agente))[0]:
+        agente = self.origem / ".claude" / "agents" / f"{card['agente']}.md"
+        if _git(self.origem, "ls-files", "--error-unmatch", str(agente))[0]:
             raise Recusa(3, f"O agente {card['agente']} não está commitado no git, então a cópia de trabalho da tarefa nasceria "
                             "sem ele e sem a guarda. Commite `.claude/agents/`, `.claude/hooks/` e `.claude/quadro.py` e comente aqui.")
         wt = self.raiz / ".claude" / "worktrees" / chave
         if not wt.is_dir():
             base, remotos = "HEAD", _git(self.raiz, "remote")[1].split()
-            if remotos:
+            if self.origem != self.raiz:  # quadro numa worktree: a tarefa nasce do commit dela, não da branch padrão
+                base = _git(self.origem, "rev-parse", "HEAD")[1].strip() or "HEAD"
+            elif remotos:
                 _git(self.raiz, "fetch", "-q", remotos[0])
                 rc, ref = _git(self.raiz, "symbolic-ref", "-q", "--short", f"refs/remotes/{remotos[0]}/HEAD")
                 base = ref if rc == 0 and ref else "HEAD"
@@ -391,8 +394,8 @@ class Quadro:
                 _git(self.raiz, "branch", "-D", f"tarefa/{chave}")
                 raise Recusa(3, f"O agente {card['agente']} existe aqui mas não em `{base}`, de onde a cópia de trabalho nasce: ela ficaria "
                                 "sem ele e sem a guarda. Envie (push) o commit do agente e comente aqui.")
-            if card["pedido"].get("env") and (self.raiz / ".env").is_file():
-                shutil.copy(self.raiz / ".env", wt / ".env")  # só quando o dono ligou no card
+            if card["pedido"].get("env") and (self.origem / ".env").is_file():
+                shutil.copy(self.origem / ".env", wt / ".env")  # só quando o dono ligou no card
             ex["base"] = base
         ex.update(worktree=str(wt), branch=f"tarefa/{chave}")
 
@@ -429,7 +432,7 @@ class Quadro:
             if espera:
                 self._executar(c["chave"])
             else:
-                subprocess.Popen([sys.executable, os.path.abspath(__file__), "_executar", c["chave"]], cwd=str(self.raiz),
+                subprocess.Popen([sys.executable, os.path.abspath(__file__), "_executar", c["chave"]], cwd=str(self.origem),
                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)  # fmt: skip
         return iniciados
 
@@ -1844,6 +1847,18 @@ def _autoteste() -> int:
             (Path(tmp) / "so-wt-b" / ".claude" / "quadro.json").write_text('{"projeto": "w", "memoria": "project"}', encoding="utf-8")
             pw = Painel([Path(tmp) / "so-wt-b"]).projetos["w"]
             assert pw["quadro"] is not None and pw["raiz"] == so_wt.resolve()
+            wtb = Path(tmp) / "so-wt-b"  # nível local numa worktree: agentes e base da tarefa vêm dela, não da principal
+            (wtb / ".claude" / "quadro.json").write_text('{"projeto": "w", "memoria": "project", "despacho": true}', encoding="utf-8")
+            (wtb / ".claude" / "agents").mkdir()
+            (wtb / ".claude" / "agents" / "w-dev.md").write_text("x", encoding="utf-8")
+            assert _git(wtb, "add", "-A")[0] == 0 and _git(wtb, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "a")[0] == 0
+            qw = Quadro(wtb)
+            assert qw.agentes() == ["w-dev"] and qw.raiz == so_wt.resolve() and qw.origem == wtb
+            cw = qw._ler(qw.pedir("w-dev", "Tarefa", "faça", plano=False))
+            cw.setdefault("execucao", {})
+            qw._preparar(cw)
+            assert (so_wt / ".claude" / "worktrees" / cw["chave"] / ".claude" / "agents" / "w-dev.md").is_file()
+            assert cw["execucao"]["base"] == _git(wtb, "rev-parse", "HEAD")[1].strip()
             pn = Painel([proj / "sub", so_ag, b, proj, Path(tmp) / "nao-existe"])
             assert sorted(pn.projetos) == ["b", "p", "so-agentes"] and pn.projetos["so-agentes"]["quadro"] is None
             ag = so_ag / ".claude" / "agents" / "x.md"

@@ -72,6 +72,7 @@ Valores usados quando o usuário escolhe "Usar o padrão". Esta tabela não muda
 | `autonomia.moeda` | USD |
 | `autonomia.teto_por_acao` | 10 |
 | `autonomia.teto_por_dia` | 30 |
+| `quadro.teto_pedido` | 5 |
 | `autonomia.tentativas_erro` | 3 |
 | `autonomia.guarda` | sim |
 | `autonomia.guarda_sessao` | perguntar |
@@ -167,8 +168,9 @@ Uma por vez, mesmo formato, para as demais chaves do `CONFIG.md`: `modelo.julgam
 - Se `cleanupPeriodDays` não está no `settings.json` da pasta de configuração **desta sessão** (`${CLAUDE_CONFIG_DIR:-~/.claude}/settings.json`; confira com `echo $CLAUDE_CONFIG_DIR`), pergunte (uma pergunta) se pode adicionar `"cleanupPeriodDays": <mineracao.reter_historico_dias>`. Explique: "O Claude Code apaga conversas com mais de 30 dias. Isso faz ele guardar por mais tempo, e o histórico é o que deixa os agentes bons."
 - **Onde acompanhar os agentes** (`quadro.usar`): no modo **criar**, se `quadro.usar` = `perguntar` **e o projeto ainda não tem quadro** (`<projeto>/.claude/quadro.json` não existe), faça esta pergunta, qualquer que tenha sido o caminho acima, e anote na ficha (vale para o projeto; o `CONFIG.md` não muda). Se o projeto já tem quadro, o agente novo herda: não pergunte. Explique: "Depois de criados, os agentes trabalham e você acompanha como um gerente: o que precisa de você, o que cada um está fazendo, o que vem a seguir e o que já ficou pronto. Onde você quer ver isso?" Opções, da mais simples para a mais completa:
   - **Uma página no meu computador (HTML)** (Recomendado quando não há `gh` logado): abre no navegador e se atualiza sozinha. Só leitura: para pedir algo você fala com o agente no Claude Code, como hoje. Sem conta, sem login.
+  - **Página com pedidos (local)**: a mesma página, ligada por um comando no terminal, onde você também **pede tarefas, responde dúvidas e aprova o plano** do agente. Com ela ligada, um pedido seu faz o agente trabalhar sozinho numa cópia separada do projeto (nada chega à branch principal sem você). Gasta modelo a cada pedido: **ofereça só se o comando `claude` existe no terminal**, e pergunte em seguida o teto: "Quanto, no máximo, um pedido pode gastar sem você dizer outro valor?" Opções: US$ 5 (Recomendado) · US$ 2 · US$ 10 · outro valor. Anote na ficha como `quadro.teto_pedido`.
   - **Quadro no GitHub** (Recomendado quando há `gh` logado e você quer usar o celular): quadro privado na sua conta, com as mesmas colunas. Você comenta no card e o agente responde ali quando rodar. Cria um repositório privado só para guardar os cards (sem código). **Pule esta opção se `gh auth status` falhar** (guia 00, "O que o projeto dispensa": não ofereça o que o projeto não tem).
   - **Não, só o resumo no terminal.**
-  Com `html`, `github` ou `nao` no `CONFIG.md`, não pergunte: aplique.
+  Com `html`, `local`, `github` ou `nao` no `CONFIG.md`, não pergunte: aplique (no `local`, o teto é o `quadro.teto_pedido` do `CONFIG.md`).
   Se a resposta for GitHub e `quadro.vigia` = `perguntar`, pergunte também (anote na ficha): "Quer que um vigia rode de 5 em 5 minutos (sem gastar Claude, só o `gh`) para mover o card para Aguardando agente assim que você comentar? Sem ele, o card só muda de coluna quando o agente começar a próxima sessão." Opções: Sim (Recomendado) · Não.
 - **Para onde ir**: pedido "revisar configuração" → pare aqui. Senão, sincronize o `kit-analista` (SKILL.md, passo 2) e volte ao que foi pedido: no modo criar, fase 1 se o projeto ainda não foi lido (caminho "usar o padrão"), senão fase 3; nos outros modos, o guia do modo (08, 09, 10 ou 06).

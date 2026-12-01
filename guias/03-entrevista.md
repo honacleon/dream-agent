@@ -28,6 +28,7 @@ Modelos, quantidade de sessões, memória, tetos de gasto, push/PR, modo teste e
 8. **Mudanças de regra**: "Em <data> você trocou X por Y. Y é o que vale hoje?"
 8b. **Nome**: confirme o nome proposto (`<prefixo>-<funcao>`, prefixo da checkout principal).
 8c. **Valores herdados do CONFIG** (modelo/esforço do agente, escopo da memória e, só se o histórico tem experimentos, modo teste): **uma** pergunta confirmando todos juntos, mesmo no modo `so_obrigatorias`. Ela **substitui** as perguntas 10, 12 e 14 abaixo (não repita).
+8d. **Quadro** (só se `quadro.usar` é `perguntar` e nenhuma checkout do projeto tem `.claude/quadro.json`; confira com `git worktree list`): onde você acompanha os agentes? `local` = página com pedidos (confirme o teto por pedido, `quadro.teto_pedido`); `html` = página só de leitura; `github` = quadro no GitHub; `nao` = só o terminal. Pergunta **obrigatória** no primeiro agente do projeto, mesmo no modo `so_obrigatorias`: sem ela o passo 4b do checklist fica sem resposta e o projeto nasce sem quadro.
 
 ### Importantes
 9. **Validação**: como o agente prova que acertou? (comando de teste, checagem manual, métrica)
@@ -43,7 +44,6 @@ Modelos, quantidade de sessões, memória, tetos de gasto, push/PR, modo teste e
 17. Isolamento: rodar sempre em worktree própria (`isolation: worktree`)?
 18. Há tarefas recorrentes que ele deveria fazer sem ser pedido?
 19. Algo que já deu muito errado com agentes antes e você quer garantir que não aconteça?
-8d. **Quadro** (só se `quadro.usar` é `perguntar` e nenhuma checkout do projeto tem `.claude/quadro.json`; confira com `git worktree list`): onde você acompanha os agentes? `local` = página com pedidos (confirme o teto por pedido, `quadro.teto_pedido`); `html` = página só de leitura; `github` = quadro no GitHub; `nao` = só o terminal. Pergunta **obrigatória** no primeiro agente do projeto, mesmo no modo `so_obrigatorias`: sem ela o passo 4b do checklist fica sem resposta e o projeto nasce sem quadro.
 
 ## Rodadas sugeridas
 1. Objetivo + gatilho + entregável + escopo

@@ -43,11 +43,12 @@ Modelos, quantidade de sessões, memória, tetos de gasto, push/PR, modo teste e
 17. Isolamento: rodar sempre em worktree própria (`isolation: worktree`)?
 18. Há tarefas recorrentes que ele deveria fazer sem ser pedido?
 19. Algo que já deu muito errado com agentes antes e você quer garantir que não aconteça?
+8d. **Quadro** (só se `quadro.usar` é `perguntar` e nenhuma checkout do projeto tem `.claude/quadro.json`; confira com `git worktree list`): onde você acompanha os agentes? `local` = página com pedidos (confirme o teto por pedido, `quadro.teto_pedido`); `html` = página só de leitura; `github` = quadro no GitHub; `nao` = só o terminal. Pergunta **obrigatória** no primeiro agente do projeto, mesmo no modo `so_obrigatorias`: sem ela o passo 4b do checklist fica sem resposta e o projeto nasce sem quadro.
 
 ## Rodadas sugeridas
 1. Objetivo + gatilho + entregável + escopo
 2. Autonomia (matriz) + dinheiro (se houver custo)
 3. Regras/mudanças do histórico (quantas rodadas precisar)
-4. Nome + valores herdados do CONFIG (8b e 8c: memória, modelo, modo teste se couber)
+4. Nome + valores herdados do CONFIG (8b e 8c: memória, modelo, modo teste se couber) + quadro (8d, se o projeto ainda não tem)
 5. Validação + quando chamar + ferramentas
 6. Opcionais, enquanto o usuário quiser

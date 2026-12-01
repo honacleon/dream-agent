@@ -25,7 +25,7 @@
 | Modelo / esforço | | | |
 | Isolamento em worktree | não | | |
 | Dreaming do projeto (`dreaming.*` do CONFIG; pasta comum já existe?) | | | |
-| Quadro do projeto: `nao` / `html` / `github` (e vigia de 5 min, só no `github`); já existe no projeto? | <quadro.usar / quadro.vigia: perguntar = pergunte, se o projeto ainda não tem quadro> | | |
+| Quadro do projeto: `nao` / `html` / `local` (com teto por pedido) / `github` (e vigia de 5 min, só no `github`); já existe no projeto? (entrevista 8d) | <quadro.usar / quadro.vigia: perguntar = pergunte, se o projeto ainda não tem quadro> | | |
 
 ## Regras do histórico para confirmar
 | Regra | Data | Sessões | Status (vigente / substituída / dúvida) |

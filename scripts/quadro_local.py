@@ -1057,16 +1057,19 @@ backdrop-filter:blur(14px) saturate(1.2);-webkit-backdrop-filter:blur(14px) satu
 .duas nav .grp{font-size:11px;font-weight:650;text-transform:uppercase;letter-spacing:.08em;color:var(--mut);margin:16px 12px 6px}.duas nav .grp:first-child{margin-top:0}
 /* From Uiverse.io by Cksunandh - https://uiverse.io/Cksunandh/loud-crab-37
    MIT License, Copyright (c) Cksunandh (Sunandh ck)
-   Adaptado: o fundo que respira e a borda com brilho nas quatro cores viram a moldura do texto da seção aberta do agente. */
-.pn .sec{isolation:isolate}
-.pn .sec>.balao{position:relative;border:0;backdrop-filter:none;-webkit-backdrop-filter:none;box-shadow:none;border-radius:14px;background:linear-gradient(135deg,#1e1e24 10%,#050505 60%);background-size:200% 200%;animation:m2-fundo 5s ease-in-out infinite}
-.pn .sec>.balao::before,.pn .sec>.balao::after{--size:5px;content:"";position:absolute;top:calc(var(--size)/-2);left:calc(var(--size)/-2);width:calc(100% + var(--size));height:calc(100% + var(--size));border-radius:16px;
+   Adaptado e mais sutil: fundo que respira, borda fina nas quatro cores e brilho fraco, nos botões de ação do painel. */
+.pn #alinhar,.pn .editar,.pn .voltar{position:relative;border-color:transparent!important;
+background:linear-gradient(135deg,#1e1e24 10%,#050505 60%)!important;background-size:200% 200%!important;animation:m2-fundo 5s ease-in-out infinite}
+.pn #alinhar::before,.pn #alinhar::after,.pn .editar::before,.pn .editar::after,.pn .voltar::after{
+--size:2px;content:"";position:absolute;top:calc(var(--size)/-2);left:calc(var(--size)/-2);width:calc(100% + var(--size));height:calc(100% + var(--size));border-radius:inherit;pointer-events:none;
 background:radial-gradient(circle at 0 0,hsl(27deg 93% 60%),transparent),radial-gradient(circle at 100% 0,#00a6ff,transparent),radial-gradient(circle at 0 100%,#ff0056,transparent),radial-gradient(circle at 100% 100%,#6500ff,transparent)}
-.pn .sec>.balao::after{--size:2px;z-index:-1}
-.pn .sec>.balao::before{--size:10px;z-index:-2;filter:blur(2vmin);animation:m2-brilho 3s ease-in-out alternate infinite}
-@keyframes m2-brilho{to{filter:blur(3vmin);transform:scale(1.05)}}
+.pn #alinhar::after,.pn .editar::after,.pn .voltar::after{z-index:-1;opacity:.55}
+.pn #alinhar::before,.pn .editar::before{--size:6px;z-index:-2;opacity:.22;filter:blur(8px);animation:m2-brilho 3s ease-in-out alternate infinite}
+.pn #alinhar:hover::after,.pn .editar:hover::after,.pn .voltar:hover::after{opacity:.9}
+.pn #alinhar:hover::before,.pn .editar:hover::before{opacity:.4}
+@keyframes m2-brilho{to{filter:blur(11px);transform:scale(1.04)}}
 @keyframes m2-fundo{0%{background-position:0% 50%}50%{background-position:100% 50%}100%{background-position:0% 50%}}
-@media (prefers-reduced-motion:reduce){.pn .sec>.balao,.pn .sec>.balao::before{animation:none}}
+@media (prefers-reduced-motion:reduce){.pn #alinhar,.pn .editar,.pn .voltar,.pn #alinhar::before,.pn .editar::before{animation:none}}
 .pn .voltar{display:inline-flex;align-items:center;gap:8px;border-radius:9px;margin-bottom:20px}
 .pn .voltar::before{content:"";width:6px;height:6px;border-left:1.5px solid;border-bottom:1.5px solid;transform:rotate(45deg)}
 .pn .agente h2{font-size:22px;font-weight:650;letter-spacing:-.02em}.pn .desc{max-width:76ch;margin-bottom:16px}

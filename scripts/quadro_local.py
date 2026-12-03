@@ -1311,7 +1311,7 @@ def _visao_agente(painel: "Painel", projeto: str, agente: str) -> str:
     e, arq = html.escape, painel.projetos[projeto]["arquivos"][agente]
     inteiro = _ler_texto(arq)
     cab, linhas = _cabecalho(inteiro)[0], inteiro.split("\n")
-    marca = re.search(r"<!--\s*criar-agente[^>]*-->\s*$", inteiro)
+    marca = re.search(r"<!--\s*criar-agente[^>]*-->\s*$", _ler_texto(arq, 10**7))  # a marca fica no fim: o texto da tela pode vir cortado
 
     def editar(alvo: str) -> str:
         return f'<button type="button" class="editar" data-ed="{e(alvo)}">Editar</button>'

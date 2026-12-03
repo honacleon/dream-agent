@@ -19,6 +19,7 @@ Todos os caminhos abaixo são relativos à pasta deste arquivo (o "kit").
 | Criar | "crie um agente para X" | fases 0–7 abaixo |
 | Diagnosticar / tunar | "diagnostique o agente X", "deixe meu agente no padrão do kit" | `guias/08-diagnosticar.md` |
 | Manutenção | "ajuste o agente X", "ele continua errando Y", "adicione Z ao agente" | `guias/09-manutencao.md` |
+| Atualizar todos | "atualize os agentes", "kit atualizado, e os agentes?" | Rode `python3 scripts/atualizar.py` e mostre o relatório. Scripts para trás: `--aplicar <pasta>` em cada pasta que o usuário aprovar (recusa a branch padrão e mudança não commitada). Texto para trás: guia 09, "Sincronizar", na pasta atual; nas outras, diga a frase que o relatório dá. Worktrees do mesmo repositório: uma branch só, as outras com merge |
 | Sugerir | "que agentes eu deveria ter?", "sugira agentes pelo meu histórico" | `guias/10-sugerir.md` |
 | Dreaming | "rode o dreaming do projeto", "rode o dreaming do agente X", "resolva as pendências do dreaming" (também roda sozinho quando vence) | `guias/06-dreaming.md` |
 | Revisar configuração | "revisar configuração do criar-agente" | `guias/00-configuracao.md` |

@@ -35,7 +35,7 @@ Extraia, citando sessão (8 primeiros caracteres do id) e data em cada item:
 7. EXPERIMENTOS: coisas marcadas como teste/POC. Não são regras.
 8. CUSTOS e LIMITES: menções a gasto, dinheiro, tokens, aprovação.
 9. AUTONOMIA: onde o usuário mandou o assistente seguir sozinho vs. onde mandou parar e perguntar.
-10. O QUE O USUÁRIO QUER SABER: as perguntas que ele repete ("e aí?", "o que falta?", "quanto custou?", "funcionou?", "está completo?"), com contagem; os números que ele pede ou confere; e como ele pediu ou corrigiu um report (ordem, tamanho, o que sobrou, o que faltou). As perguntas dele, com as palavras dele.
+10. O QUE O USUÁRIO QUER SABER: as perguntas que ele repete ("e aí?", "como estamos?", "como foi?", "o que falta?", "quanto falta?", "quanto custou?", "funcionou?", "está completo?", "por quê?", e o que mais soar como pedido de situação), com contagem; os números que ele pede ou confere; e como ele pediu ou corrigiu um report (ordem, tamanho, o que sobrou, o que faltou). As perguntas dele, com as palavras dele.
 
 Regras: não invente; se um item é ambíguo, marque [?]. Conte ocorrências quando o mesmo ponto aparecer em várias sessões.
 Saída: Markdown com as 10 seções, itens curtos, no máximo ~80 linhas.

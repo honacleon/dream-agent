@@ -1000,7 +1000,17 @@ backdrop-filter:blur(18px) saturate(1.25);-webkit-backdrop-filter:blur(18px) sat
 .rot.seg{margin-top:26px;padding-top:20px;border-top:1px solid var(--lin);color:var(--tx);font-size:13.5px}
 .it{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:transparent;color:var(--mut);font-weight:450;font-size:13.5px;padding:7px 10px;
 border:1px solid transparent;border-radius:9px;transition:background-color .16s cubic-bezier(.16,1,.3,1),color .16s cubic-bezier(.16,1,.3,1)}
-.it:hover{background:var(--gelo);color:var(--tx)}.it.sel{background:var(--gelo2);border-color:var(--lin);color:var(--tx);font-weight:600;box-shadow:inset 0 1px 0 rgba(255,255,255,.05)}
+.it:hover{background:var(--gelo);color:var(--tx)}.it.sel{background:transparent;color:var(--gl);font-weight:600}
+/* From Uiverse.io by Smit-Prajapati - https://uiverse.io/Smit-Prajapati/quick-panther-98
+   MIT License, Copyright (c) Smit-Prajapati (Smit Prajapati)
+   Adaptado: o "glider" desliza até o item escolhido da barra lateral (um por grupo: projeto e tela), posicionado pelo JS. */
+#lado{position:relative;--gl:#f7e479;--gl-op:#f7e4791c}.it.sel{--gl:#f7e479}
+#lado .gtrilho{position:absolute;left:0;top:0;width:1px;background:linear-gradient(0deg,rgba(0,0,0,0) 0%,rgba(27,27,27,1) 50%,rgba(0,0,0,0) 100%);pointer-events:none}
+#lado .gl{position:absolute;left:0;top:0;width:1px;pointer-events:none;background:linear-gradient(0deg,rgba(0,0,0,0) 0%,var(--gl) 50%,rgba(0,0,0,0) 100%);
+transition:transform .5s cubic-bezier(.37,1.95,.66,.56),height .3s ease}
+#lado .gl::before{content:"";position:absolute;height:60%;width:300%;top:50%;transform:translateY(-50%);background:var(--gl);filter:blur(10px)}
+#lado .gl::after{content:"";position:absolute;left:0;height:100%;width:150px;background:linear-gradient(90deg,var(--gl-op) 0%,rgba(0,0,0,0) 100%)}
+#lado .it{transition:all .3s ease-in-out}
 .it i{flex:none;width:7px;height:7px;border-radius:50%;border:1.5px solid rgba(206,228,255,.38)}.it i.q{border-color:var(--voce);background:var(--voce)}
 .it span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .it b{flex:none;min-width:20px;text-align:center;font-weight:600;font-size:11.5px;color:#0b0d12;background:var(--voce);border-radius:99px;padding:1px 6px}
@@ -1025,18 +1035,23 @@ backdrop-filter:blur(14px) saturate(1.2);-webkit-backdrop-filter:blur(14px) satu
 .pn .rel .balao ul{padding-left:18px}.pn .rel .balao li{margin:3px 0}.pn .rel .balao{background:none;border:0;padding:0;box-shadow:none}
 .pn .rel h3{margin-bottom:12px}.pn .rel h3 span{border:0;padding:0;font-size:12.5px}.pn .rel .balao h4{margin-top:18px}
 .pn .ags{grid-template-columns:minmax(0,1fr);gap:8px;max-width:980px}
-.pn .agc{display:grid;grid-template-columns:minmax(140px,220px) minmax(0,1fr);gap:8px 28px;align-items:baseline;padding:16px 20px}.pn .agc b{margin:0}
-.pn .agc span{-webkit-line-clamp:2}@media (max-width:900px){.pn .agc{grid-template-columns:minmax(0,1fr)}}
+.pn .ags{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:14px;max-width:none}
+.pn .agc{display:flex;flex-direction:column;gap:10px;padding:18px 20px;min-height:100%}
+.agc .agt{display:flex;align-items:center;gap:10px;overflow:visible}.agc .agt b{margin:0;font-size:16.5px;color:var(--tx)}
+.agt i,.cab>i{display:grid;place-items:center;flex:none;width:30px;height:30px;border-radius:9px;background:var(--gelo2);font-style:normal;font-size:13.5px;font-weight:700;color:var(--ac2)}
+.pn .agc .agd{-webkit-line-clamp:3;flex:1}.pn .agc small{color:var(--mut);font-size:12px;padding-top:10px;border-top:1px solid var(--lin)}
+.cab{display:flex;gap:14px;align-items:flex-start;margin:0 0 18px}.cab>i{width:44px;height:44px;border-radius:12px;font-size:19px;margin-top:2px}
+.cab h2{margin:0 0 6px}.cab .fichas{margin:0}
 .pn .voltar{display:inline-flex;align-items:center;gap:8px;border-radius:9px;margin-bottom:20px}
 .pn .voltar::before{content:"";width:6px;height:6px;border-left:1.5px solid;border-bottom:1.5px solid;transform:rotate(45deg)}
 .pn .agente h2{font-size:22px;font-weight:650;letter-spacing:-.02em}.pn .desc{max-width:76ch;margin-bottom:16px}
 .pn .fichas{gap:6px 22px;margin-bottom:24px}.pn .fichas span{padding:0;border:0;background:none;border-radius:0;font-size:13px}
-.pn .alinhar{padding:14px 18px;margin-bottom:30px}.pn #alinhar{background:transparent;color:var(--tx);border:1px solid var(--lin);font-weight:500}.pn #alinhar:hover{background:var(--gelo2)}
-.pn .duas{grid-template-columns:230px minmax(0,1fr);gap:32px}.pn .duas nav button{border-radius:9px}.pn .sec .balao{max-width:78ch;padding:18px 20px}
+.pn .alinhar{padding:12px 16px;margin-bottom:30px;width:fit-content;max-width:100%}.pn #alinhar{background:transparent;color:var(--tx);border:1px solid var(--lin);font-weight:500}.pn #alinhar:hover{background:var(--gelo2)}
+.pn .duas{grid-template-columns:230px minmax(0,1fr);gap:32px}.pn .duas nav button{border-radius:9px}.pn .sec .balao{max-width:110ch;padding:20px 24px}
 .pn .sec h3{font-size:16px;margin-bottom:14px}.pn .editar{border-radius:9px}
 .pn dialog{background:rgba(8,12,18,.86);backdrop-filter:blur(26px) saturate(1.3);-webkit-backdrop-filter:blur(26px) saturate(1.3);box-shadow:0 30px 80px -20px rgba(0,0,0,.85),inset 0 1px 0 rgba(255,255,255,.06)}
 .pn dialog[open]{animation:entra .22s cubic-bezier(.16,1,.3,1)}@keyframes entra{from{opacity:0;transform:translateY(8px) scale(.985)}}
-@media (prefers-reduced-motion:reduce){.pn dialog[open]{animation:none}.it{transition:none}}
+@media (prefers-reduced-motion:reduce){.pn dialog[open]{animation:none}.it,#lado .it,#lado .gl{transition:none}}
 @media (max-width:720px){.pn{grid-template-columns:minmax(0,1fr)}.pn aside{position:static;height:auto}.pn main,.pn .antes{padding-left:16px;padding-right:16px}.pn .proj>.editar{float:none;margin:0 0 16px}}
 .chave{margin-top:10px;font:11px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:rgba(222,233,250,.55)}
 """
@@ -1180,10 +1195,18 @@ def _visao_projetos(painel: "Painel", projeto: str = "", agente: str = "") -> st
     for nome, p in sorted(painel.projetos.items(), key=lambda par: (par[0] == GLOBAIS, par[0].lower())):
         if projeto not in ("", nome) or (agente and agente not in p["arquivos"]):
             continue
-        itens = "".join(
-            f'<button type="button" class="agc" data-nav data-np="{e(nome)}" data-nv="agentes" data-na="{e(a)}"><b>{e(a)}</b>'
-            f'<span>{e(_cabecalho(_ler_texto(arq, 6000))[0].get("description", "") or "Sem descrição no arquivo do agente.")}</span></button>'
-            for a, arq in p["arquivos"].items() if agente in ("", a))  # fmt: skip
+        itens = ""
+        for a, arq in p["arquivos"].items():
+            if agente not in ("", a):
+                continue
+            cab = _cabecalho(_ler_texto(arq, 6000))[0]
+            ult = p["quadro"].ultimo_status(a) if p["quadro"] else None
+            rel = f"relatório {ult[0][8:10]}/{ult[0][5:7]}" if ult else ("sem relatório" if p["quadro"] else "")
+            meta = " · ".join(x for x in (cab.get("model", ""), f'memória {cab["memory"]}' if cab.get("memory") else "", rel) if x)
+            itens += (f'<button type="button" class="agc" data-nav data-np="{e(nome)}" data-nv="agentes" data-na="{e(a)}">'
+                      f'<span class="agt"><i>{e(a[:1].upper())}</i><b>{e(a)}</b></span>'
+                      f'<span class="agd">{e(cab.get("description", "") or "Sem descrição no arquivo do agente.")}</span>'
+                      f'<small>{e(meta)}</small></button>')  # fmt: skip
         onde = "valem em todos os projetos" if nome == GLOBAIS else str(p["raiz"])
         blocos.append(f'<section class="proj"><h2>{e(nome)}<small>{e(onde)}</small></h2>'
                       f'<div class="ags">{itens or "<div class=vazio>Nenhum agente neste projeto</div>"}</div></section>')  # fmt: skip
@@ -1319,8 +1342,8 @@ def _visao_agente(painel: "Painel", projeto: str, agente: str) -> str:
               ("padrão do kit", "sim" if marca else "não"), ("arquivo", str(arq))]  # fmt: skip
     return (
         f'<div class="agente" data-p="{e(projeto)}" data-a="{e(agente)}"><button type="button" class="voltar" data-nav data-nv="agentes">Agentes</button>'
-        f'<h2>{e(cab.get("name") or agente)}</h2><p class="desc">{e(cab.get("description", ""))}</p>'
-        '<div class="fichas">' + "".join(f"<span><b>{e(k)}</b>{e(v)}</span>" for k, v in fichas if v) + "</div>" + barra +
+        f'<div class="cab"><i>{e((cab.get("name") or agente)[:1].upper())}</i><div><h2>{e(cab.get("name") or agente)}</h2><p class="desc">{e(cab.get("description", ""))}</p>'
+        '<div class="fichas">' + "".join(f"<span><b>{e(k)}</b>{e(v)}</span>" for k, v in fichas if v) + "</div></div></div>" + barra +
         '<div class="duas"><nav aria-label="Seções do agente">'
         + "".join(f'<button type="button" data-sec="{i}"{" class=ativa" if i == 0 else ""}>{e(titulo)}</button>' for i, (titulo, _) in enumerate(paineis))
         + "</nav><div>" + "".join(f'<section class="sec"{"" if i == 0 else " hidden"}><h3>{e(titulo)}</h3>{conteudo}</section>' for i, (titulo, conteudo) in enumerate(paineis))
@@ -1418,6 +1441,21 @@ function pintar(rolar) {  // o diálogo mostra o card aberto; a cada atualizaç�
   dc.innerHTML = dc._h = h;
   dc.scrollTop = rolar || fim ? dc.scrollHeight : topo;
 }
+const trilho = Object.assign(document.createElement('div'), {className: 'gtrilho'});
+const gliders = [0, 1].map(() => Object.assign(document.createElement('div'), {className: 'gl'}));
+function deslizar() {  // um glider por item escolhido (projeto e tela); os mesmos nós voltam à barra para a transição sair do lugar antigo
+  if (!lado) return;
+  const sels = [...lado.querySelectorAll('.it.sel')];
+  lado.append(trilho, ...gliders);
+  trilho.style.height = lado.scrollHeight + 'px';
+  void lado.offsetHeight;
+  gliders.forEach((g, i) => {
+    const s = sels[i];
+    g.hidden = !s;
+    if (s) { g.style.height = s.offsetHeight + 'px'; g.style.transform = `translateY(${s.offsetTop}px)`; }
+  });
+}
+addEventListener('resize', deslizar);
 async function atualizar() {
   try {
     const r = await fetch((lado ? '/tela' : '/cards') + '?t=' + encodeURIComponent(t) + consulta());
@@ -1426,7 +1464,7 @@ async function atualizar() {
     if (lado) {
       const j = JSON.parse(h);
       h = j.miolo; est.p = j.p;
-      if (lado._h !== j.lado) lado.innerHTML = lado._h = j.lado;
+      if (lado._h !== j.lado) { lado.innerHTML = lado._h = j.lado; deslizar(); }
       if (antes) {  // o formulário de pedido só no quadro de um projeto que aceita tarefas
         antes.hidden = est.v !== 'quadro' || !(est.p in mapa);
         if (!antes.hidden && np.value !== est.p) { np.value = est.p; enche(); }

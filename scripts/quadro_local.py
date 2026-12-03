@@ -767,6 +767,7 @@ class Painel:
         limite, vistas = Path.home(), set()
         for pasta in pastas if pastas is not None else _pastas_conhecidas():
             raiz = _raiz_de(pasta, limite) if pasta.is_dir() else None
+            raiz = raiz.resolve() if raiz else None  # pasta que é link para outra: o mesmo projeto, não um segundo
             if not raiz or raiz in vistas:
                 continue
             vistas.add(raiz)
@@ -1013,10 +1014,15 @@ backdrop-filter:blur(14px) saturate(1.2);-webkit-backdrop-filter:blur(14px) satu
 .pn .voce{background:none;border:0;padding:0;margin:8px 0;font-weight:500}.pn .voce span{display:inline;font-size:inherit;font-weight:600;letter-spacing:0;text-transform:none;margin:0}
 .pn .voce span::after{content:": "}.pn .faixa h2{font-size:12.5px;letter-spacing:.01em;text-transform:none;color:var(--tx)}
 .pn .proj{max-width:none;margin:0}.pn .proj>.editar{float:right;margin-top:-64px}
-.esperam{list-style:none;margin:0;padding:0;display:grid;gap:8px;max-width:76ch}
+.esperam{list-style:none;margin:0;padding:0;display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(min(100%,440px),1fr))}
 .esperam li{display:grid;gap:2px;padding:12px 16px;border:1px solid color-mix(in srgb,var(--voce) 34%,var(--lin));border-radius:12px;background:color-mix(in srgb,var(--voce) 7%,transparent)}
-.esperam small{color:var(--mut);font-size:13px}.esperam .elo{justify-self:start;font-weight:600;font-size:15px;color:var(--tx);text-decoration-color:rgba(206,228,255,.35)}
-.pn .rel{max-width:76ch;padding:18px 20px;margin-bottom:12px}.pn .rel .balao{background:none;border:0;padding:0;box-shadow:none}
+.esperam small{color:var(--mut);font-size:13px}.esperam .elo{justify-self:start;text-align:left;font-weight:600;font-size:15px;color:var(--tx);text-decoration-color:rgba(206,228,255,.35)}
+.rels{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,440px),1fr));gap:14px;align-items:start;margin-bottom:14px}
+.pn .rel{max-width:none;padding:18px 20px;margin:0}
+.rel h3 i{display:grid;place-items:center;width:28px;height:28px;border-radius:8px;background:var(--gelo2);font-style:normal;font-size:13px;font-weight:700;color:var(--ac2)}
+.pn .rel h3{font-size:17px;padding-bottom:12px;border-bottom:1px solid var(--lin)}.pn .rel h3 span{margin-left:auto}
+.pn .rel .balao h4{font-size:11.5px;font-weight:650;text-transform:uppercase;letter-spacing:.07em;color:var(--mut);margin:16px 0 6px}
+.pn .rel .balao ul{padding-left:18px}.pn .rel .balao li{margin:3px 0}.pn .rel .balao{background:none;border:0;padding:0;box-shadow:none}
 .pn .rel h3{margin-bottom:12px}.pn .rel h3 span{border:0;padding:0;font-size:12.5px}.pn .rel .balao h4{margin-top:18px}
 .pn .ags{grid-template-columns:minmax(0,1fr);gap:8px;max-width:980px}
 .pn .agc{display:grid;grid-template-columns:minmax(140px,220px) minmax(0,1fr);gap:8px 28px;align-items:baseline;padding:16px 20px}.pn .agc b{margin:0}
@@ -1228,6 +1234,13 @@ def _tela(painel: "Painel", f: dict[str, str]) -> dict:
     return {"p": p, "lado": _lado(painel, p, v, a if v == "agentes" else ""), "miolo": miolo}
 
 
+def _quebra_linhas(texto: str) -> str:
+    """Relatório que chegou numa linha só (o agente passou o Markdown sem as quebras): devolve as quebras antes de título e de item."""
+    if "\n" in texto.strip():
+        return texto
+    return re.sub(r"\s+(?=-\s)", "\n", re.sub(r"\s*(#{1,6}\s)", r"\n\n\1", texto)).strip()
+
+
 def _visao_status(painel: "Painel", projeto: str = "", agente: str = "") -> str:
     """O relatório do dia de cada agente, por projeto, e o que está parado esperando o dono. Chave de card citada vira link para o card."""
     e, hoje, blocos = html.escape, date.today(), []
@@ -1241,19 +1254,22 @@ def _visao_status(painel: "Painel", projeto: str = "", agente: str = "") -> str:
         def liga(m: re.Match) -> str:
             return f'<button type="button" class="elo" data-card="{m.group(1)}" data-j="{e(nome)}">{m.group(1)}</button>' if m.group(1) in chaves else m.group(0)
 
-        relatos = ""
-        for a in sorted({*p["agentes"], *(a for _, a, _ in q.relatorios()), *(c.get("agente") or "-" for c in cards)} - {"-"}):
+        relatos, calados = "", []
+        for a in sorted({*p["agentes"], *(a for _, a, _ in q.relatorios()), *(c.get("agente") or "-" for c in cards)} - {"-", "dono"}):
             if agente not in ("", a):
                 continue
             ult = q.ultimo_status(a)
             if not ult:
-                relatos += f'<article class="rel velho"><h3>{e(a)}<span>nunca reportou</span></h3></article>'
+                calados.append(a)
                 continue
             dias = (hoje - date.fromisoformat(ult[0])).days
             quando = "hoje" if dias == 0 else "ontem" if dias == 1 else f"há {dias} dias"
-            texto = re.sub(r"\[([a-z0-9-]{1,60})\]", liga, _md(ult[1]))  # fora da f-string: Python 3.10 não aceita `\` dentro dela
-            relatos += (f'<article class="rel{"" if dias == 0 else " velho"}"><h3>{e(a)}<span title="{ult[0]}">{quando}</span></h3>'
+            texto = re.sub(r"\[([a-z0-9-]{1,60})\]", liga, _md(_quebra_linhas(ult[1])))  # fora da f-string: Python 3.10 não aceita `\` dentro dela
+            relatos += (f'<article class="rel{"" if dias == 0 else " velho"}"><h3><i>{e(a[:1].upper())}</i>{e(a)}'
+                        f'<span title="{ult[0]}">{quando} · {ult[0][8:10]}/{ult[0][5:7]}</span></h3>'
                         f'<div class="balao">{texto}</div></article>')  # fmt: skip
+        relatos = (f'<div class="rels">{relatos}</div>' if relatos else "") + (
+            f'<p class="calmo">Sem relatório ainda: {e(", ".join(calados))}</p>' if calados else "")
         pedem = "".join(
             f'<li><button type="button" class="elo" data-card="{e(c["chave"])}" data-j="{e(nome)}">{e(c.get("titulo", ""))}</button>'
             f'<small>{e(c.get("agente", ""))} · {e(c.get("voce", "") if c.get("voce", "-") != "-" else c.get("situacao", ""))}</small></li>'
@@ -1859,6 +1875,8 @@ def _autoteste() -> int:
             qw._preparar(cw)
             assert (so_wt / ".claude" / "worktrees" / cw["chave"] / ".claude" / "agents" / "w-dev.md").is_file()
             assert cw["execucao"]["base"] == _git(wtb, "rev-parse", "HEAD")[1].strip()
+            (Path(tmp) / "link-b").symlink_to(b)  # pasta que é link para um projeto: um projeto só
+            assert list(Painel([b, Path(tmp) / "link-b"]).projetos) == ["b"]
             pn = Painel([proj / "sub", so_ag, b, proj, Path(tmp) / "nao-existe"])
             assert sorted(pn.projetos) == ["b", "p", "so-agentes"] and pn.projetos["so-agentes"]["quadro"] is None
             ag = so_ag / ".claude" / "agents" / "x.md"
@@ -1907,7 +1925,7 @@ def _autoteste() -> int:
                 assert 'id="lado"' in casca and 'class="pn"' in casca and "<header>" not in casca and 'id="ed"' in casca
                 tela = lambda **q: json.loads(pede("GET", f"/tela?t={tk}&" + urllib.parse.urlencode(q))[1])  # noqa: E731
                 t2 = tela()
-                assert t2["p"] == "b" and 'data-np="p"' in t2["lado"] and 'class="rot seg">b<' in t2["lado"] and 'class="rel' in t2["miolo"]  # já abre num projeto
+                assert t2["p"] == "b" and 'data-np="p"' in t2["lado"] and 'class="rot seg">b<' in t2["lado"] and 'Sem relatório ainda' in t2["miolo"]  # já abre num projeto
                 assert "Esperando você" not in t2["miolo"] and "Nada esperando você" in t2["miolo"] and '<i class=q>' in tela(p="p")["lado"]
                 assert 'class="quadro"' in tela(p="p", v="quadro")["miolo"] and "não usa o quadro local" in tela(p="so-agentes", v="quadro")["miolo"]
                 ta = tela(p="so-agentes", v="agentes", a="x")
@@ -1982,8 +2000,9 @@ def _autoteste() -> int:
             for nome in ("forjado.json", "sem-coluna.json"):
                 (q.pasta / nome).unlink()
             vs = _visao_status(pn)
-            assert ">hoje<" in vs and 'data-card="api" data-j="p"' in vs and "[nao-existe]" in vs and "&lt;b&gt;ok" in vs
-            assert "nunca reportou" in _visao_status(pn, "b") and "p-dev" not in _visao_status(pn, "p", "outro") and "so-agentes" not in vs
+            assert ">hoje · " in vs and 'data-card="api" data-j="p"' in vs and "[nao-existe]" in vs and "&lt;b&gt;ok" in vs
+            assert "Sem relatório ainda: b-dev" in _visao_status(pn, "b") and "p-dev" not in _visao_status(pn, "p", "outro") and "so-agentes" not in vs
+            assert _quebra_linhas("## Ontem - a: 10 - b ## Hoje - c") == "## Ontem\n- a: 10\n- b\n\n## Hoje\n- c" and _quebra_linhas("## A\n- x - y") == "## A\n- x - y"
             alvo_f = _alvo_edicao(pn, "p", "", "f:formato do relatório")
             assert alvo_f[1] == MODELO_STATUS and alvo_f[2] == "" and alvo_f[3]("## Coleta por segmento") == "## Coleta por segmento\n"
             q.faxina()

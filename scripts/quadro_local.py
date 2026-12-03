@@ -997,7 +997,8 @@ backdrop-filter:blur(18px) saturate(1.25);-webkit-backdrop-filter:blur(18px) sat
 #lado{flex:1;overflow-y:auto;padding:20px 10px}.pe{padding:12px 20px;border-top:1px solid var(--lin)}
 .pn .estado{margin:0;padding:0;border:0;background:none;font-size:12.5px}
 .rot{font-size:12px;font-weight:600;color:var(--mut);padding:0 10px;margin:0 0 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.rot.seg{margin-top:26px;padding-top:20px;border-top:1px solid var(--lin);color:var(--tx);font-size:13.5px}
+.rot.seg{margin-top:26px;padding-top:20px;border-top:1px solid var(--lin);color:var(--tx);font-size:18px;font-weight:700;letter-spacing:-.01em}
+#lado>.rot:first-child{font-size:14.5px;color:var(--tx);opacity:.85}
 .it{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:transparent;color:var(--mut);font-weight:450;font-size:13.5px;padding:7px 10px;
 border:1px solid transparent;border-radius:9px;transition:background-color .16s cubic-bezier(.16,1,.3,1),color .16s cubic-bezier(.16,1,.3,1)}
 .it:hover{background:var(--gelo);color:var(--tx)}.it.sel{background:transparent;color:var(--gl);font-weight:600}
@@ -1042,12 +1043,36 @@ backdrop-filter:blur(14px) saturate(1.2);-webkit-backdrop-filter:blur(14px) satu
 .pn .agc .agd{-webkit-line-clamp:3;flex:1}.pn .agc small{color:var(--mut);font-size:12px;padding-top:10px;border-top:1px solid var(--lin)}
 .cab{display:flex;gap:14px;align-items:flex-start;margin:0 0 18px}.cab>i{width:44px;height:44px;border-radius:12px;font-size:19px;margin-top:2px}
 .cab h2{margin:0 0 6px}.cab .fichas{margin:0}
+.pn .topo{background:var(--gelo);border:1px solid var(--lin);border-radius:16px;padding:22px 24px;margin:0 0 18px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:18px 28px;align-items:start}
+.pn .topo .cab{margin:0}.pn .topo h2{color:var(--tx)}.pn .topo .desc{max-width:none;margin-bottom:14px}
+.acoes{display:grid;gap:6px;justify-items:end;max-width:260px;text-align:right}.acoes small{color:var(--mut);font-size:12px}.acoes details{justify-self:stretch;text-align:left;margin:0;border:0;padding:0}
+.pn #alinhar{background:var(--gelo2);color:var(--tx);border:1px solid var(--lin);font-weight:600;padding:9px 16px;border-radius:10px}.pn #alinhar:hover{border-color:var(--ac)}
+@media (max-width:900px){.pn .topo{grid-template-columns:minmax(0,1fr)}.acoes{justify-items:start;text-align:left;max-width:none}}
+.agora{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:12px;margin:0 0 30px}
+.tile{background:var(--gelo);border:1px solid var(--lin);border-radius:14px;padding:14px 16px;display:grid;gap:4px;align-content:start;min-width:0}
+.tile small{font-size:11.5px;font-weight:650;text-transform:uppercase;letter-spacing:.07em;color:var(--mut)}.tile>b{font-size:17px;font-weight:650;color:var(--feito)}
+.tile.velho>b{color:var(--espera)}.tile.pede{border-color:color-mix(in srgb,var(--voce) 40%,var(--lin));background:color-mix(in srgb,var(--voce) 7%,transparent)}.tile.pede>b{color:var(--voce)}
+.tile ul{margin:4px 0 0;padding:0;list-style:none;display:grid;gap:3px;font-size:13px;color:var(--mut)}.tile li{overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.tile .elo{text-align:left;font-size:13px}
+.duas nav .grp{font-size:11px;font-weight:650;text-transform:uppercase;letter-spacing:.08em;color:var(--mut);margin:16px 12px 6px}.duas nav .grp:first-child{margin-top:0}
+/* From Uiverse.io by Cksunandh - https://uiverse.io/Cksunandh/loud-crab-37
+   MIT License, Copyright (c) Cksunandh (Sunandh ck)
+   Adaptado: o fundo que respira e a borda com brilho nas quatro cores viram a moldura do texto da seção aberta do agente. */
+.pn .sec{isolation:isolate}
+.pn .sec>.balao{position:relative;border:0;backdrop-filter:none;-webkit-backdrop-filter:none;box-shadow:none;border-radius:14px;background:linear-gradient(135deg,#1e1e24 10%,#050505 60%);background-size:200% 200%;animation:m2-fundo 5s ease-in-out infinite}
+.pn .sec>.balao::before,.pn .sec>.balao::after{--size:5px;content:"";position:absolute;top:calc(var(--size)/-2);left:calc(var(--size)/-2);width:calc(100% + var(--size));height:calc(100% + var(--size));border-radius:16px;
+background:radial-gradient(circle at 0 0,hsl(27deg 93% 60%),transparent),radial-gradient(circle at 100% 0,#00a6ff,transparent),radial-gradient(circle at 0 100%,#ff0056,transparent),radial-gradient(circle at 100% 100%,#6500ff,transparent)}
+.pn .sec>.balao::after{--size:2px;z-index:-1}
+.pn .sec>.balao::before{--size:10px;z-index:-2;filter:blur(2vmin);animation:m2-brilho 3s ease-in-out alternate infinite}
+@keyframes m2-brilho{to{filter:blur(3vmin);transform:scale(1.05)}}
+@keyframes m2-fundo{0%{background-position:0% 50%}50%{background-position:100% 50%}100%{background-position:0% 50%}}
+@media (prefers-reduced-motion:reduce){.pn .sec>.balao,.pn .sec>.balao::before{animation:none}}
 .pn .voltar{display:inline-flex;align-items:center;gap:8px;border-radius:9px;margin-bottom:20px}
 .pn .voltar::before{content:"";width:6px;height:6px;border-left:1.5px solid;border-bottom:1.5px solid;transform:rotate(45deg)}
 .pn .agente h2{font-size:22px;font-weight:650;letter-spacing:-.02em}.pn .desc{max-width:76ch;margin-bottom:16px}
 .pn .fichas{gap:6px 22px;margin-bottom:24px}.pn .fichas span{padding:0;border:0;background:none;border-radius:0;font-size:13px}
 .pn .alinhar{padding:12px 16px;margin-bottom:30px;width:fit-content;max-width:100%}.pn #alinhar{background:transparent;color:var(--tx);border:1px solid var(--lin);font-weight:500}.pn #alinhar:hover{background:var(--gelo2)}
-.pn .duas{grid-template-columns:230px minmax(0,1fr);gap:32px}.pn .duas nav button{border-radius:9px}.pn .sec .balao{max-width:110ch;padding:20px 24px}
+.pn .duas{grid-template-columns:230px minmax(0,1fr);gap:32px}.pn .duas nav button{border-radius:9px}.pn .sec .balao{max-width:none;padding:22px 26px}
 .pn .sec h3{font-size:16px;margin-bottom:14px}.pn .editar{border-radius:9px}
 .pn dialog{background:rgba(8,12,18,.86);backdrop-filter:blur(26px) saturate(1.3);-webkit-backdrop-filter:blur(26px) saturate(1.3);box-shadow:0 30px 80px -20px rgba(0,0,0,.85),inset 0 1px 0 rgba(255,255,255,.06)}
 .pn dialog[open]{animation:entra .22s cubic-bezier(.16,1,.3,1)}@keyframes entra{from{opacity:0;transform:translateY(8px) scale(.985)}}
@@ -1306,8 +1331,57 @@ def _visao_status(painel: "Painel", projeto: str = "", agente: str = "") -> str:
     return "".join(blocos) or '<div class="vazio">Nenhum projeto com quadro local nesse filtro</div>'
 
 
+GRUPOS = (  # a tela do agente na ordem em que o dono procura: o que ele faz, o que você define, o que ele aprendeu, a mecânica do kit
+    ("O que ele faz", ()),
+    ("Você define", ("regras do negócio", "autonomia")),
+    ("O que ele aprendeu", ("arquivos de memória", "últimas atividades")),
+    ("Como o kit faz ele trabalhar", ("princípios", "memória", "quadro", "modo teste", "como validar", "ferramentas", "resumo final", "como escrever")),
+)
+
+
+def _grupo(titulo: str) -> int:
+    t = titulo.lower()
+    return next((i for i, (_, pref) in enumerate(GRUPOS) if any(t.startswith(p) for p in pref)), 0)
+
+
+def _agora(painel: "Painel", projeto: str, agente: str, mem: Path | None) -> str:
+    """Os quatro quadrinhos do topo: o que o dono quer saber antes de ler o agente (reportou? espera por mim? rodou? aprendeu?)."""
+    e, q, hoje = html.escape, painel.projetos[projeto]["quadro"], date.today()
+
+    def dia(iso: str) -> str:
+        dias = (hoje - date.fromisoformat(iso)).days
+        return ("hoje" if dias == 0 else "ontem" if dias == 1 else f"há {dias} dias") + f" · {iso[8:10]}/{iso[5:7]}"
+
+    tiles = []
+    ult = q.ultimo_status(agente) if q else None
+    if ult:
+        linhas = [re.sub(r"^[-*]\s+", "", x.strip()) for x in _quebra_linhas(ult[1]).split("\n") if x.strip() and not x.lstrip().startswith("#")]
+        tiles.append(("Último relatório", dia(ult[0]), "".join(f"<li>{_md_linha(x)}</li>" for x in linhas[:2]), "" if ult[0] == hoje.isoformat() else " velho"))
+    elif q:
+        tiles.append(("Último relatório", "nunca reportou", "", " velho"))
+    pend = [c for c in q.cards() if c.get("agente") == agente and c.get("coluna") == COLUNAS[0]] if q else []
+    if q:
+        tiles.append(("Esperando você", f"{len(pend)} card(s)" if pend else "nada",
+                      "".join(f'<li><button type="button" class="elo" data-card="{e(c["chave"])}" data-j="{e(projeto)}">{e(c.get("titulo", ""))}</button></li>' for c in pend[:3]),
+                      " pede" if pend else ""))  # fmt: skip
+    diario = sorted((mem / "diario").glob("*.md"), reverse=True) if mem else []
+    if diario:
+        m = re.match(r"(\d{4}-\d{2}-\d{2})(?:-(\d{2})(\d{2}))?-?(.*)", diario[0].stem)
+        quando = (dia(m[1]) + (f" · {m[2]}:{m[3]}" if m[2] else "")) if m else diario[0].stem
+        try:
+            date.fromisoformat(m[1]) if m else None
+        except ValueError:
+            quando = diario[0].stem
+        tiles.append(("Última atividade", quando, f"<li>{e((m[4] if m else '').replace('-', ' ') or diario[0].stem)}</li>", ""))
+    if mem:
+        conta = {n: sum(1 for x in _ler_texto(mem / n).splitlines() if x.lstrip().startswith("- ")) for n in ("regras.md", "erros-conhecidos.md")}
+        tiles.append(("Memória", f"{conta['regras.md']} regra(s)", f"<li>{conta['erros-conhecidos.md']} erro(s) conhecido(s)</li>", ""))
+    return '<div class="agora">' + "".join(
+        f'<div class="tile{cl}"><small>{e(t)}</small><b>{e(v)}</b>{f"<ul>{li}</ul>" if li else ""}</div>' for t, v, li, cl in tiles) + "</div>"
+
+
 def _visao_agente(painel: "Painel", projeto: str, agente: str) -> str:
-    """Um agente por dentro: cada seção do arquivo dele, a memória e as últimas atividades. Só leitura."""
+    """Um agente por dentro, na ordem da jornada do dono: quem é e o que está acontecendo agora; depois o que ele define, o que o agente aprendeu e, por último, a mecânica do kit."""
     e, arq = html.escape, painel.projetos[projeto]["arquivos"][agente]
     inteiro = _ler_texto(arq)
     cab, linhas = _cabecalho(inteiro)[0], inteiro.split("\n")
@@ -1331,22 +1405,30 @@ def _visao_agente(painel: "Painel", projeto: str, agente: str) -> str:
             for i, f in enumerate(diario)) or '<div class="vazio">Nenhuma nota no diário ainda</div>'))  # fmt: skip
     else:
         paineis.append(("Arquivos de memória", '<div class="vazio">Este agente não tem pasta de memória</div>'))
+    paineis.sort(key=lambda par: _grupo(par[0]))  # estável: dentro do grupo, a ordem do arquivo
     al = painel.alinhamento(projeto, agente)
-    barra = "" if projeto == GLOBAIS else (
-        '<div class="alinhar">' + ('<span class="exec rodando">Alinhando agora…</span>' if al.get("estado") == "rodando" else
-                                   '<button type="button" id="alinhar">Alinhar guarda e git</button>')  # fmt: skip
-        + '<small>Depois de editar: o kit ajusta a guarda ao texto, testa e commita. Usa o modelo (até US$ 2).</small>'
+    acoes = "" if projeto == GLOBAIS else (
+        '<div class="acoes">' + ('<span class="exec rodando">Alinhando agora…</span>' if al.get("estado") == "rodando" else
+                                 '<button type="button" id="alinhar">Alinhar guarda e git</button>')  # fmt: skip
+        + '<small>Depois de editar: o kit ajusta a guarda ao texto, testa e commita (usa o modelo, até US$ 2).</small>'
         + (f'<details><summary>Último alinhamento · {e(al.get("quando", ""))} · {"deu erro" if al["estado"] == "erro" else "feito"} · US$ {al.get("custo_usd", 0):.2f}</summary>'
            f'<div class="balao">{_md(al.get("resposta", ""))}</div></details>' if al.get("estado") in ("feito", "erro") else "") + "</div>")  # fmt: skip
     fichas = [("modelo", cab.get("model")), ("ferramentas", cab.get("tools")), ("memória", cab.get("memory")),
               ("padrão do kit", "sim" if marca else "não"), ("arquivo", str(arq))]  # fmt: skip
+    nav, grupo = "", None
+    for i, (titulo, _) in enumerate(paineis):
+        g = _grupo(titulo)
+        if g != grupo:
+            nav, grupo = nav + f'<h4 class="grp">{e(GRUPOS[g][0])}</h4>', g
+        nav += f'<button type="button" data-sec="{i}"{" class=ativa" if i == 0 else ""}>{e(titulo)}</button>'
     return (
         f'<div class="agente" data-p="{e(projeto)}" data-a="{e(agente)}"><button type="button" class="voltar" data-nav data-nv="agentes">Agentes</button>'
-        f'<div class="cab"><i>{e((cab.get("name") or agente)[:1].upper())}</i><div><h2>{e(cab.get("name") or agente)}</h2><p class="desc">{e(cab.get("description", ""))}</p>'
-        '<div class="fichas">' + "".join(f"<span><b>{e(k)}</b>{e(v)}</span>" for k, v in fichas if v) + "</div></div></div>" + barra +
-        '<div class="duas"><nav aria-label="Seções do agente">'
-        + "".join(f'<button type="button" data-sec="{i}"{" class=ativa" if i == 0 else ""}>{e(titulo)}</button>' for i, (titulo, _) in enumerate(paineis))
-        + "</nav><div>" + "".join(f'<section class="sec"{"" if i == 0 else " hidden"}><h3>{e(titulo)}</h3>{conteudo}</section>' for i, (titulo, conteudo) in enumerate(paineis))
+        f'<section class="topo"><div class="cab"><i>{e((cab.get("name") or agente)[:1].upper())}</i><div><h2>{e(cab.get("name") or agente)}</h2>'
+        f'<p class="desc">{e(cab.get("description", ""))}</p>'
+        '<div class="fichas">' + "".join(f"<span><b>{e(k)}</b>{e(v)}</span>" for k, v in fichas if v) + "</div></div></div>" + acoes + "</section>"
+        + _agora(painel, projeto, agente, mem)
+        + f'<div class="duas"><nav aria-label="Seções do agente">{nav}</nav><div>'
+        + "".join(f'<section class="sec"{"" if i == 0 else " hidden"}><h3>{e(titulo)}</h3>{conteudo}</section>' for i, (titulo, conteudo) in enumerate(paineis))
         + "</div></div></div>"
     )
 

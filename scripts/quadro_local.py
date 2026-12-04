@@ -197,6 +197,26 @@ def _gravar(arq: Path, texto: str) -> None:
     os.replace(tmp, arq)
 
 
+NO_TERMINAL = "Abri este card no terminal e estou resolvendo por lá. Não refaça nem responda até eu registrar aqui o que foi feito."
+
+
+def _abrir_terminal(cmd: str) -> bool:
+    """Roda o comando numa aba nova do Windows Terminal (WSL). Onde não dá, devolve False e a página copia o comando."""
+    wt, distro = shutil.which("wt.exe"), os.environ.get("WSL_DISTRO_NAME")
+    if not wt or not distro or os.environ.get("QUADRO_SEM_TERMINAL"):
+        return False
+    fd, arq = tempfile.mkstemp(prefix="quadro-", suffix=".sh")  # por arquivo: `;` e aspas do comando não sobrevivem à linha do wt.exe
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(f'rm -f -- "$0"\n{cmd}\nexec bash -i\n')  # ao sair do claude, a aba fica num shell na pasta
+    try:  # shell de login: é ele que põe o `claude` no PATH
+        subprocess.Popen([wt, "-w", "0", "nt", "wsl.exe", "-d", distro, "--", "bash", "-li", arq],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)  # fmt: skip
+    except OSError:
+        os.unlink(arq)
+        return False
+    return True
+
+
 def _card_ok(card: object, nome: str) -> bool:
     """Card é arquivo que agente também escreve: só vale o que tem a forma certa e a chave igual ao nome do arquivo
     (uma `chave` com `../` faria o quadro gravar fora da pasta)."""
@@ -287,6 +307,12 @@ class Quadro:
         prompt = (f"Vou resolver com você o card [{chave}] do quadro: “{card.get('titulo', '')}” (agente {card.get('agente') or '-'}). "
                   f"Leia a conversa inteira em {self.pasta / (chave + '.json')} e me diga o que falta antes de mexer. "
                   f"Ao terminar, registre o que foi feito com:\n{registro}\n(o agente lê isso ao acordar e anota na memória dele).")
+        # o card passa a dizer que o dono está nisso: o agente vê ao acordar e não atropela; quem olha o quadro vê em Fazendo
+        if not (card["eventos"] and card["eventos"][-1].get("terminal")):
+            agora = datetime.now().strftime("%Y-%m-%d %H:%M")
+            card["eventos"].append({"quem": "dono", "nome": "dono", "quando": agora, "texto": NO_TERMINAL, "lido": False, "terminal": True})
+            card.update(coluna="Fazendo", atualizado=agora)
+            self._salvar(card)
         return f"cd {shlex.quote(str(pasta))} && claude {shlex.quote(prompt)}"
 
     # ── tarefa pontual ──
@@ -1589,9 +1615,9 @@ def _colunas(cards: list[dict], interativo: bool = False) -> str:
             sigla = e((agente.split("-", 1)[-1] or agente)[:2].upper())
             matiz = int(hashlib.sha256(agente.encode()).hexdigest()[:4], 16) % 360
             conversa = "".join(
-                f'<div class="msg {"dono" if ev["quem"] == "dono" else "agente"}{" aut" if ev.get("autoriza") else ""}"><div class="quem">'
+                f'<div class="msg {"dono" if ev["quem"] == "dono" else "agente"}{" aut" if ev.get("autoriza") or ev.get("terminal") else ""}"><div class="quem">'
                 f'{"você" if ev["quem"] == "dono" else e(ev.get("nome", ""))} · <span title="{e(ev.get("quando", ""))}">{e(_quando(ev.get("quando", "")))}</span>'
-                f'{" · lido" if ev["quem"] == "dono" and ev.get("lido") else ""}{" · <b>autorização</b>" if ev.get("autoriza") else ""}</div><div class="balao">{_md(ev.get("texto", ""))}</div></div>'
+                f'{" · lido" if ev["quem"] == "dono" and ev.get("lido") else ""}{" · <b>autorização</b>" if ev.get("autoriza") else " · <b>no terminal</b>" if ev.get("terminal") else ""}</div><div class="balao">{_md(ev.get("texto", ""))}</div></div>'
                 for ev in c.get("eventos", [])[-20:]
             )
             aberto, n = " open" if nome in COLUNAS[:2] else "", len(c.get("eventos", []))
@@ -1773,11 +1799,12 @@ da.addEventListener('click', async () => {  // o mesmo comentário, marcado como
 document.getElementById('dlg-x').addEventListener('click', async ev => {
   const b = ev.currentTarget, r = await envia('/terminal', {projeto: proj, chave: aberto});
   if (!r.ok) return falhou(r);
-  const cmd = await r.text();
-  try {  // o aviso da página fica atrás do diálogo: a confirmação vai no próprio botão
-    await navigator.clipboard.writeText(cmd); b.textContent = 'Comando copiado: cole no terminal';
-    setTimeout(() => { b.textContent = 'Abrir no terminal'; }, 4000);
-  } catch (e) { prompt('Copie e cole no terminal:', cmd); }
+  const j = await r.json();  // o aviso da página fica atrás do diálogo: a confirmação vai no próprio botão
+  if (j.aberto) b.textContent = 'Aberto numa aba nova do terminal';
+  else try { await navigator.clipboard.writeText(j.cmd); b.textContent = 'Não consegui abrir o terminal: comando copiado, cole nele'; }
+  catch (e) { prompt('Copie e cole no terminal:', j.cmd); }
+  setTimeout(() => { b.textContent = 'Abrir no terminal'; }, 6000);
+  atualizar();
 });
 dp.addEventListener('click', async () => { const r = await envia('/aprovar', {projeto: proj, chave: aberto}); if (r.ok) await atualizar(); else falhou(r); });
 df.addEventListener('keydown', ev => { if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) df.requestSubmit(); });
@@ -1867,7 +1894,7 @@ def _html(titulo: str, cards: list[dict], interativo: bool = False, nonce: str =
            '<form id="dlg-f"><div id="dlg-o"></div><textarea rows="1" aria-label="Mensagem para o agente" placeholder="Responder ao agente…"></textarea>'
            '<button title="Ctrl+Enter">Enviar</button>'
            '<button id="dlg-a" type="button" title="Envia como ordem sua: o agente pode fazer o que está escrito, só neste card">Autorizar</button>'
-           '<button id="dlg-x" class="abrir" type="button" title="Copia o comando que abre este card numa sessão sua do Claude Code">Abrir no terminal</button>'
+           '<button id="dlg-x" class="abrir" type="button" title="Abre este card numa sessão sua do Claude Code, numa aba nova do terminal, e avisa o agente que você está resolvendo">Abrir no terminal</button>'
            '</form></dialog>' if interativo else "")
         + ('<dialog id="ed" aria-labelledby="ed-t"><div class="dh"><div><h2 id="ed-t"></h2><div class="quem">Você escreve, vê o que muda e confirma; só então grava e commita.</div></div>'
            '<button class="fechar" type="button" aria-label="Fechar">Fechar</button></div><form method="dialog">'
@@ -1972,7 +1999,8 @@ def _servidor(quadro: "Quadro | Painel", porta: int) -> ThreadingHTTPServer:
                     alvo.aprovar(str(dados.get("chave", "")))
                     return self._responde(200, "ok")
                 if self.path == "/terminal":
-                    return self._responde(200, alvo.terminal(str(dados.get("chave", ""))))
+                    cmd = alvo.terminal(str(dados.get("chave", "")))
+                    return self._responde(200, json.dumps({"cmd": cmd, "aberto": _abrir_terminal(cmd)}), "application/json")
                 if self.path != "/comentar":
                     return self._responde(404, "não existe")
                 _validar(["comentar", str(dados.get("chave", "")), str(dados.get("texto", ""))])
@@ -1993,6 +2021,7 @@ def _servidor(quadro: "Quadro | Painel", porta: int) -> ThreadingHTTPServer:
 
 
 def _autoteste() -> int:
+    os.environ["QUADRO_SEM_TERMINAL"] = "1"  # o teste não abre aba no terminal de ninguém
     for ruim in (["card"], ["card", "A", "Feito", "rev", "novo", "t", "-", "s", "l"],
                  ["card", "a", "Feito", "rev", "abc", "t", "-", "s", "l"],
                  ["card", "a", "Feito", "rev", "novo", "t\nt", "-", "s", "l"],
@@ -2071,6 +2100,11 @@ def _autoteste() -> int:
                 q.ver()
             assert "DONO AUTORIZA: pode gastar 2000 créditos" in visto.getvalue() and AUTORIZADO in visto.getvalue() and "DONO PEDE: não marca" in visto.getvalue()
             st, cmd, _ = pede("/terminal", ok, b'{"chave": "api"}')
+            assert st == 200 and json.loads(cmd)["aberto"] is False
+            cmd, ct = json.loads(cmd)["cmd"], q._ler("api")
+            assert ct["coluna"] == "Fazendo" and ct["eventos"][-1]["texto"] == NO_TERMINAL and "<b>no terminal</b>" in pede(f"/cards?t={tk}")[1]
+            pede("/terminal", ok, b'{"chave": "api"}')  # clicar de novo não repete o aviso
+            assert sum(1 for ev in q._ler("api")["eventos"] if ev.get("terminal")) == 1
             assert st == 200 and cmd.startswith(f"cd {shlex.quote(str(q.origem))} && claude ") and "api.json" in cmd and shlex.split(cmd)[3] == "claude"
             assert pede("/terminal", ok, b'{"chave": "nao-existe"}')[0] == 400 and pede("/terminal", {"X-Quadro-Token": "x"}, b'{"chave": "api"}')[0] == 403
             srv.shutdown()

@@ -1603,8 +1603,9 @@ def _colunas(cards: list[dict], interativo: bool = False) -> str:
                 dados += f' data-q="{"a" if c.get("resposta") is None else "r"}"'
             if interativo and ped.get("plano_primeiro") and not ped.get("plano_aprovado") and ex.get("execucoes") and ex.get("estado") == "parado":
                 dados += ' data-p="1"'
+            cor = f' style="--c:{c["cor"]}"' if c.get("cor") else ""  # fora da f-string do card: Python 3.10 não aceita a mesma aspa aninhada
             blocos.append(
-                f'<article class="card"{dados}{f' style="--c:{c["cor"]}"' if c.get("cor") else ""}><div class="topo"><span class="ag" style="--h:{matiz}"><i>{sigla}</i>{e(agente)}</span>'
+                f'<article class="card"{dados}{cor}><div class="topo"><span class="ag" style="--h:{matiz}"><i>{sigla}</i>{e(agente)}</span>'
                 + (f'<span class="pj">{e(c["projeto"])}</span>' if c.get("projeto") else "") +
                 f'<time title="{e(c.get("atualizado", ""))}">{e(_quando(c.get("atualizado", "")))}</time></div>'
                 f'<h3>{e(c.get("titulo", ""))}</h3>'

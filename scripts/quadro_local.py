@@ -612,6 +612,7 @@ AUTORIZADO = ("(DONO AUTORIZA é a ordem do dono para o que está escrito: vale 
               "escreva no card o comando exato para ele rodar. Ao terminar, diga no card o que rodou e o resultado, e anote na sua memória "
               "o que foi autorizado, quando e o que você fez.)")
 GLOBAIS = "(globais)"
+CORES = ("#e8c95a", "#e8836b", "#7fc8a0", "#6fa8e8", "#a58be8", "#e07ab0")  # uma por agente, na ordem do projeto; apagadas para conviver com o dourado
 MODELO_STATUS = """## O que foi feito
 
 ## Números
@@ -1067,6 +1068,22 @@ backdrop-filter:blur(14px) saturate(1.2);-webkit-backdrop-filter:blur(14px) satu
 .pn .agc{display:flex;flex-direction:column;gap:10px;padding:18px 20px;min-height:100%}
 .agc .agt{display:flex;align-items:center;gap:10px;overflow:visible}.agc .agt b{margin:0;font-size:16.5px;color:var(--tx)}
 .agt i,.cab>i{display:grid;place-items:center;flex:none;width:30px;height:30px;border-radius:9px;background:var(--gelo2);font-style:normal;font-size:13.5px;font-weight:700;color:var(--ac2)}
+/* Halo: anel fino e brilho baixo por trás, na cor do agente. Ideia do contorno:
+   From Uiverse.io by Cksunandh - https://uiverse.io/Cksunandh/loud-crab-37
+   MIT License, Copyright (c) Cksunandh (Sunandh ck)
+   Adaptado: uma cor por card, menos brilho e menos expansão. */
+.pn .ags{isolation:isolate}
+.pn .agc,.pn .agc:hover{position:relative;border-color:transparent;background:rgba(10,12,17,.86);backdrop-filter:none;-webkit-backdrop-filter:none;box-shadow:none}
+.pn .agc::before,.pn .agc::after{content:"";position:absolute;border-radius:inherit;pointer-events:none;transition:opacity .3s}
+.pn .agc::after{inset:-1px;padding:1px;opacity:.5;
+background:radial-gradient(circle at 0 0,var(--c),transparent 55%),radial-gradient(circle at 100% 100%,color-mix(in srgb,var(--c) 60%,#000),transparent 55%),rgba(214,232,255,.08);
+-webkit-mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0)}
+.pn .agc::before{inset:-3px;z-index:-1;opacity:.13;filter:blur(14px);
+background:radial-gradient(circle at 0 0,var(--c),transparent 60%),radial-gradient(circle at 100% 100%,var(--c),transparent 60%);animation:halo 4s ease-in-out alternate infinite}
+.pn .agc:hover::after{opacity:.95}.pn .agc:hover::before{opacity:.3}
+.pn .agc .agt i{background:color-mix(in srgb,var(--c) 16%,transparent);color:var(--c)}
+@keyframes halo{to{filter:blur(18px);transform:scale(1.015)}}
+@media (prefers-reduced-motion:reduce){.pn .agc::before{animation:none}}
 .pn .agc .agd{-webkit-line-clamp:3;flex:1}.pn .agc small{color:var(--mut);font-size:12px;padding-top:10px;border-top:1px solid var(--lin)}
 .cab{display:flex;gap:14px;align-items:flex-start;margin:0 0 18px}.cab>i{width:44px;height:44px;border-radius:12px;font-size:19px;margin-top:2px}
 .cab h2{margin:0 0 6px}.cab .fichas{margin:0}
@@ -1251,14 +1268,14 @@ def _visao_projetos(painel: "Painel", projeto: str = "", agente: str = "") -> st
         if projeto not in ("", nome) or (agente and agente not in p["arquivos"]):
             continue
         itens = ""
-        for a, arq in p["arquivos"].items():
+        for i, (a, arq) in enumerate(p["arquivos"].items()):
             if agente not in ("", a):
                 continue
             cab = _cabecalho(_ler_texto(arq, 6000))[0]
             ult = p["quadro"].ultimo_status(a) if p["quadro"] else None
             rel = f"relatório {ult[0][8:10]}/{ult[0][5:7]}" if ult else ("sem relatório" if p["quadro"] else "")
             meta = " · ".join(x for x in (cab.get("model", ""), f'memória {cab["memory"]}' if cab.get("memory") else "", rel) if x)
-            itens += (f'<button type="button" class="agc" data-nav data-np="{e(nome)}" data-nv="agentes" data-na="{e(a)}">'
+            itens += (f'<button type="button" class="agc" style="--c:{CORES[i % len(CORES)]}" data-nav data-np="{e(nome)}" data-nv="agentes" data-na="{e(a)}">'
                       f'<span class="agt"><i>{e(a[:1].upper())}</i><b>{e(a)}</b></span>'
                       f'<span class="agd">{e(cab.get("description", "") or "Sem descrição no arquivo do agente.")}</span>'
                       f'<small>{e(meta)}</small></button>')  # fmt: skip
@@ -2114,7 +2131,7 @@ def _autoteste() -> int:
                 assert "Esperando você" not in t2["miolo"] and "Nada esperando você" in t2["miolo"] and '<i class=q>' in tela(p="p")["lado"]
                 assert 'class="quadro"' in tela(p="p", v="quadro")["miolo"] and "não usa o quadro local" in tela(p="so-agentes", v="quadro")["miolo"]
                 ta = tela(p="so-agentes", v="agentes", a="x")
-                assert 'class="agente"' in ta["miolo"] and 'data-na="x" class="it sub sel"' in ta["lado"] and 'class="agc"' in tela(p="so-agentes", v="agentes")["miolo"]
+                assert 'class="agente"' in ta["miolo"] and 'data-na="x" class="it sub sel"' in ta["lado"] and f'class="agc" style="--c:{CORES[0]}"' in tela(p="so-agentes", v="agentes")["miolo"]
                 assert tela(p="nao-existe")["p"] == "b" and pede("GET", "/tela")[0] == 403
                 fm = {"projeto": "b", "alvo": "f:formato do relatório"}
                 assert pede("POST", "/gravar", {**fm, "base": json.loads(pede("POST", "/editar", fm, tk)[1])["base"], "texto": "## Por segmento"}, tk)[0] == 200

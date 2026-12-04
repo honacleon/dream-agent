@@ -59,6 +59,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import shutil
 import stat
 import subprocess
@@ -261,17 +262,32 @@ class Quadro:
         self._salvar(card)
         print(f"card {'atualizado' if atual else 'criado'}: [{chave}] {titulo} [{coluna}]")
 
-    def comentar(self, chave: str, texto: str, calado: bool = False) -> None:
+    def comentar(self, chave: str, texto: str, calado: bool = False, autoriza: bool = False) -> None:
         card = self._ler(chave)
         if not card:
             raise Recusa(2, f"quadro: não existe o card [{chave}]")
         if card.get("tipo") == "pergunta":
             raise Recusa(2, "quadro: dúvida se responde com `responder <chave> <n|0> [comentário]` (ou pela lista na página)")
         agora = datetime.now().strftime("%Y-%m-%d %H:%M")
-        card["eventos"].append({"quem": "dono", "nome": "dono", "quando": agora, "texto": texto.strip(), "lido": False})
+        card["eventos"].append({"quem": "dono", "nome": "dono", "quando": agora, "texto": texto.strip(), "lido": False,
+                                **({"autoriza": True} if autoriza else {})})  # fmt: skip
         card.update(coluna=AGUARDANDO, atualizado=agora)
         self._salvar(card)
         calado or print(f"comentário registrado em [{chave}]; o card foi para `{AGUARDANDO}`")
+
+    def terminal(self, chave: str) -> str:
+        """O comando que abre o card numa sessão do dono no terminal: ali valem as permissões dele, não as do agente."""
+        card = self._ler(chave)
+        if not card:
+            raise Recusa(2, f"quadro: não existe o card [{chave}]")
+        wt = Path((card.get("execucao") or {}).get("worktree") or "")
+        pasta = wt if wt.is_dir() and str(wt) != "." else self.origem
+        script = ".claude/quadro.py" if (self.origem / ".claude" / "quadro.py").is_file() else os.path.abspath(__file__)
+        registro = f"cd {shlex.quote(str(self.origem))} && python3 {script} comentar {chave} \"Resolvido no terminal: <o que foi feito>\""
+        prompt = (f"Vou resolver com você o card [{chave}] do quadro: “{card.get('titulo', '')}” (agente {card.get('agente') or '-'}). "
+                  f"Leia a conversa inteira em {self.pasta / (chave + '.json')} e me diga o que falta antes de mexer. "
+                  f"Ao terminar, registre o que foi feito com:\n{registro}\n(o agente lê isso ao acordar e anota na memória dele).")
+        return f"cd {shlex.quote(str(pasta))} && claude {shlex.quote(prompt)}"
 
     # ── tarefa pontual ──
     def agentes(self) -> list[str]:
@@ -444,7 +460,9 @@ class Quadro:
         duvida = f'{sys.executable} {os.path.abspath(__file__)} pergunta {chave} "<pergunta>" --opcao "<título>|<explicação>" --opcao "…" --recomendo <n>'
         trava, texto, erro, dados = self.pasta / f".exec-{c['agente']}.lock", "", "", {}
         try:
-            falado = "\n\n".join(p["texto"] for p in pend)
+            falado = "\n\n".join(("DONO AUTORIZA: " if p.get("autoriza") else "") + p["texto"] for p in pend)
+            if any(p.get("autoriza") for p in pend):
+                falado += "\n\n" + AUTORIZADO
             if ex.get("sessao"):
                 prompt = f"O dono respondeu no card [{chave}]:\n\n{falado}\n\nContinue o trabalho a partir daí." + (
                     "\nLembrete: o código só começa depois que o dono aprovar o plano. Se ele ainda não aprovou acima, ajuste o plano "
@@ -572,7 +590,7 @@ class Quadro:
         for c in self.cards():
             pedidos = _pedidos(c)
             datas = f"desde {c.get('desde', '-')[:10]} · atualizado {c.get('atualizado', '-')[:10]}"
-            aviso = f" · DONO PEDE ({len(pedidos)})" if pedidos else ""
+            aviso = f" · DONO {'AUTORIZA' if any(p.get('autoriza') for p in pedidos) else 'PEDE'} ({len(pedidos)})" if pedidos else ""
             print(f"[{c['coluna']}] [{c['chave']}] {c['titulo']} · {c.get('agente') or '-'} · {datas}"
                   f" · hash {_hash(c)}{aviso}")  # fmt: skip
             if c.get("voce", "-") != "-":
@@ -582,10 +600,17 @@ class Quadro:
             if robos:
                 print("última resposta: " + " ".join(robos[-1]["texto"].split())[:300])
             for p in pedidos:
-                print("DONO PEDE: " + p["texto"].strip())
+                print(("DONO AUTORIZA: " if p.get("autoriza") else "DONO PEDE: ") + p["texto"].strip())
+            if any(p.get("autoriza") for p in pedidos):
+                print(AUTORIZADO)
             print("---")
 
 
+# vai junto de toda autorização: agente criado antes deste texto existir no template também recebe a regra
+AUTORIZADO = ("(DONO AUTORIZA é a ordem do dono para o que está escrito: vale só neste card e só para isso, e libera o que o seu texto "
+              "manda parar e pedir a ele. Não estenda a outra ação nem a outro card. A guarda continua valendo: se ela barrar, não contorne; "
+              "escreva no card o comando exato para ele rodar. Ao terminar, diga no card o que rodou e o resultado, e anote na sua memória "
+              "o que foi autorizado, quando e o que você fez.)")
 GLOBAIS = "(globais)"
 MODELO_STATUS = """## O que foi feito
 
@@ -956,6 +981,8 @@ border-radius:11px;background:var(--gelo)}label.op:has(input){cursor:pointer}
 .op small{display:block;color:var(--mut);font-size:13px;margin-top:2px}
 .op em{font-style:normal;font-size:10.5px;font-weight:650;letter-spacing:.06em;text-transform:uppercase;color:var(--feito);margin-left:8px;white-space:nowrap}
 #dlg-f{flex-wrap:wrap}#dlg-o{flex:0 0 100%;max-height:38vh;overflow-y:auto}#dlg-o .ops{margin:0 0 4px}#dlg-p{margin-top:10px}
+#dlg-a{background:transparent;color:var(--espera);border:1px solid color-mix(in srgb,var(--espera) 55%,transparent)}#dlg-x{flex:0 0 100%}
+.msg.aut .balao{border-color:color-mix(in srgb,var(--espera) 60%,transparent)}.msg.aut .quem b{color:var(--espera);font-weight:600}
 .pj{padding:1px 8px;border:1px solid var(--lin);border-radius:99px;font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .proj{margin-bottom:28px}.proj h2,.agente h2{font-size:17px;font-weight:600;margin:0 0 12px;letter-spacing:-.01em}
 .proj h2 small{display:block;font-weight:400;font-size:12px;color:var(--mut);margin-top:2px;overflow-wrap:anywhere}
@@ -1447,9 +1474,9 @@ def _colunas(cards: list[dict], interativo: bool = False) -> str:
             sigla = e((agente.split("-", 1)[-1] or agente)[:2].upper())
             matiz = int(hashlib.sha256(agente.encode()).hexdigest()[:4], 16) % 360
             conversa = "".join(
-                f'<div class="msg {"dono" if ev["quem"] == "dono" else "agente"}"><div class="quem">'
+                f'<div class="msg {"dono" if ev["quem"] == "dono" else "agente"}{" aut" if ev.get("autoriza") else ""}"><div class="quem">'
                 f'{"você" if ev["quem"] == "dono" else e(ev.get("nome", ""))} · <span title="{e(ev.get("quando", ""))}">{e(_quando(ev.get("quando", "")))}</span>'
-                f'{" · lido" if ev["quem"] == "dono" and ev.get("lido") else ""}</div><div class="balao">{_md(ev.get("texto", ""))}</div></div>'
+                f'{" · lido" if ev["quem"] == "dono" and ev.get("lido") else ""}{" · <b>autorização</b>" if ev.get("autoriza") else ""}</div><div class="balao">{_md(ev.get("texto", ""))}</div></div>'
                 for ev in c.get("eventos", [])[-20:]
             )
             aberto, n = " open" if nome in COLUNAS[:2] else "", len(c.get("eventos", []))
@@ -1488,7 +1515,7 @@ def _colunas(cards: list[dict], interativo: bool = False) -> str:
 JS = """
 const t = new URLSearchParams(location.search).get('t'), main = document.querySelector('main'), aviso = document.getElementById('aviso');
 const dlg = document.getElementById('dlg'), dc = document.getElementById('dlg-c'), df = document.getElementById('dlg-f');
-const dp = document.getElementById('dlg-p');
+const dp = document.getElementById('dlg-p'), da = document.getElementById('dlg-a');
 const envia = (rota, corpo) => fetch(rota, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Quadro-Token': t}, body: JSON.stringify(corpo)});
 const falhou = r => { aviso.textContent = 'Não consegui enviar (' + r.status + ')'; aviso.className = 'estado caido'; };
 let aberto = null, proj = null;
@@ -1521,6 +1548,7 @@ function pintar(rolar) {  // o diálogo mostra o card aberto; a cada atualizaç�
   df.hidden = q === 'r'; dp.hidden = !c.dataset.p;
   df.querySelector('textarea').placeholder = q ? 'Comentário (opcional)…' : 'Responder ao agente…';
   df.querySelector('button').textContent = q ? 'Responder' : 'Enviar';
+  da.hidden = !!q;
   if (dc._h === h) return;
   const topo = dc.scrollTop, fim = dc.scrollHeight - topo - dc.clientHeight < 60;
   dc.innerHTML = dc._h = h;
@@ -1592,6 +1620,22 @@ df.addEventListener('submit', async ev => {
   if (!aberto || (lista ? !op || (op.value === '0' && !a.value.trim()) : !a.value.trim())) { a.focus(); return; }
   const r = lista ? await envia('/responder', {projeto: proj, chave: aberto, opcao: +op.value, comentario: a.value}) : await envia('/comentar', {projeto: proj, chave: aberto, texto: a.value});
   if (r.ok) { a.value = ''; await atualizar(); dc.scrollTop = dc.scrollHeight; } else falhou(r);
+});
+da.addEventListener('click', async () => {  // o mesmo comentário, marcado como ordem do dono
+  const a = df.querySelector('textarea'), txt = a.value.trim();
+  if (!aberto || !txt) { a.focus(); return; }
+  if (!confirm('Autorizar o agente a fazer isto, só neste card?\\n\\n' + txt.slice(0, 400))) return;
+  const r = await envia('/comentar', {projeto: proj, chave: aberto, texto: a.value, autoriza: true});
+  if (r.ok) { a.value = ''; await atualizar(); dc.scrollTop = dc.scrollHeight; } else falhou(r);
+});
+document.getElementById('dlg-x').addEventListener('click', async ev => {
+  const b = ev.currentTarget, r = await envia('/terminal', {projeto: proj, chave: aberto});
+  if (!r.ok) return falhou(r);
+  const cmd = await r.text();
+  try {  // o aviso da página fica atrás do diálogo: a confirmação vai no próprio botão
+    await navigator.clipboard.writeText(cmd); b.textContent = 'Comando copiado: cole no terminal';
+    setTimeout(() => { b.textContent = 'Abrir no terminal'; }, 4000);
+  } catch (e) { prompt('Copie e cole no terminal:', cmd); }
 });
 dp.addEventListener('click', async () => { const r = await envia('/aprovar', {projeto: proj, chave: aberto}); if (r.ok) await atualizar(); else falhou(r); });
 df.addEventListener('keydown', ev => { if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) df.requestSubmit(); });
@@ -1679,7 +1723,10 @@ def _html(titulo: str, cards: list[dict], interativo: bool = False, nonce: str =
            '<button id="dlg-p" type="button" hidden>Aprovar plano</button></div>'
            '<button class="fechar" type="button" aria-label="Fechar">Fechar</button></div><div class="chat" id="dlg-c"></div>'
            '<form id="dlg-f"><div id="dlg-o"></div><textarea rows="1" aria-label="Mensagem para o agente" placeholder="Responder ao agente…"></textarea>'
-           '<button title="Ctrl+Enter">Enviar</button></form></dialog>' if interativo else "")
+           '<button title="Ctrl+Enter">Enviar</button>'
+           '<button id="dlg-a" type="button" title="Envia como ordem sua: o agente pode fazer o que está escrito, só neste card">Autorizar</button>'
+           '<button id="dlg-x" class="abrir" type="button" title="Copia o comando que abre este card numa sessão sua do Claude Code">Abrir no terminal</button>'
+           '</form></dialog>' if interativo else "")
         + ('<dialog id="ed" aria-labelledby="ed-t"><div class="dh"><div><h2 id="ed-t"></h2><div class="quem">Você escreve, vê o que muda e confirma; só então grava e commita.</div></div>'
            '<button class="fechar" type="button" aria-label="Fechar">Fechar</button></div><form method="dialog">'
            '<textarea aria-label="Texto do trecho"></textarea><pre id="ed-d" hidden></pre><div id="ed-o" hidden></div><div class="botoes">'
@@ -1782,10 +1829,12 @@ def _servidor(quadro: "Quadro | Painel", porta: int) -> ThreadingHTTPServer:
                 if self.path == "/aprovar":
                     alvo.aprovar(str(dados.get("chave", "")))
                     return self._responde(200, "ok")
+                if self.path == "/terminal":
+                    return self._responde(200, alvo.terminal(str(dados.get("chave", ""))))
                 if self.path != "/comentar":
                     return self._responde(404, "não existe")
                 _validar(["comentar", str(dados.get("chave", "")), str(dados.get("texto", ""))])
-                alvo.comentar(dados["chave"], dados["texto"], calado=True)
+                alvo.comentar(dados["chave"], dados["texto"], calado=True, autoriza=dados.get("autoriza") is True)
             except Recusa as r:
                 return self._responde(400, str(r))
             except UnicodeDecodeError:
@@ -1869,6 +1918,19 @@ def _autoteste() -> int:
             c = q._ler("api")
             assert c["coluna"] == AGUARDANDO and _pedidos(c)[0]["texto"] == "pelo navegador"
             assert "pelo navegador" in pede(f"/cards?t={tk}")[1]
+            # autorização: o mesmo comentário, marcado; só `true` marca; o agente vê DONO AUTORIZA e a regra junto
+            ok = {"X-Quadro-Token": tk, "Origin": f"http://127.0.0.1:{porta}"}
+            assert pede("/comentar", ok, json.dumps({"chave": "api", "texto": "não marca", "autoriza": "sim"}).encode())[0] == 200
+            assert "autoriza" not in _pedidos(q._ler("api"))[-1]
+            assert pede("/comentar", ok, json.dumps({"chave": "api", "texto": "pode gastar 2000 créditos", "autoriza": True}).encode())[0] == 200
+            assert _pedidos(q._ler("api"))[-1]["autoriza"] is True and "<b>autorização</b>" in pede(f"/cards?t={tk}")[1]
+            import contextlib, io
+            with contextlib.redirect_stdout(io.StringIO()) as visto:
+                q.ver()
+            assert "DONO AUTORIZA: pode gastar 2000 créditos" in visto.getvalue() and AUTORIZADO in visto.getvalue() and "DONO PEDE: não marca" in visto.getvalue()
+            st, cmd, _ = pede("/terminal", ok, b'{"chave": "api"}')
+            assert st == 200 and cmd.startswith(f"cd {shlex.quote(str(q.origem))} && claude ") and "api.json" in cmd and shlex.split(cmd)[3] == "claude"
+            assert pede("/terminal", ok, b'{"chave": "nao-existe"}')[0] == 400 and pede("/terminal", {"X-Quadro-Token": "x"}, b'{"chave": "api"}')[0] == 403
             srv.shutdown()
             assert "<form" not in (q.pasta / "quadro.html").read_text(encoding="utf-8")  # o arquivo continua só leitura
             c.update(atualizado="2000-01-01 00:00", coluna="Feito")
@@ -1906,11 +1968,11 @@ def _autoteste() -> int:
             assert c["execucao"]["custo_usd"] == 0.25 and c["execucao"]["estado"] == "parado" and _pedidos(c) == []
             assert wt.is_dir() and not (wt / ".env").exists() and _git(wt, "rev-parse", "--abbrev-ref", "HEAD")[1] == f"tarefa/{k}"
             assert not (q.pasta / ".exec-p-dev.lock").exists() and q.despachar(espera=True) == 0  # nada pendente: não roda de novo
-            q.comentar(k, "aprovado", calado=True)
+            q.comentar(k, "aprovado", calado=True, autoriza=True)
             assert q.despachar(espera=True) == 1
             vezes = [json.loads(l) for l in (Path(tmp) / "falso.log").read_text(encoding="utf-8").splitlines()]
             assert "--resume" not in vezes[0] and "NÃO escreva código" in vezes[0][1] and vezes[0][vezes[0].index("--max-budget-usd") + 1] == "0.40"
-            assert vezes[1][vezes[1].index("--resume") + 1] == "s-1" and "aprovado" in vezes[1][1] and vezes[1][vezes[1].index("--max-budget-usd") + 1] == "0.15"
+            assert vezes[1][vezes[1].index("--resume") + 1] == "s-1" and "DONO AUTORIZA: aprovado" in vezes[1][1] and AUTORIZADO in vezes[1][1] and vezes[1][vezes[1].index("--max-budget-usd") + 1] == "0.15"
             assert q._ler(k)["execucao"]["custo_usd"] == 0.5
             q.comentar(k, "mais uma coisa", calado=True)
             assert q.despachar(espera=True) == 1 and len((Path(tmp) / "falso.log").read_text(encoding="utf-8").splitlines()) == 2  # teto esgotado: não chama o claude

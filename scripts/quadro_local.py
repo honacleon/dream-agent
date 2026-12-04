@@ -1870,7 +1870,7 @@ def _html(titulo: str, cards: list[dict], interativo: bool = False, nonce: str =
 def _servidor(quadro: "Quadro | Painel", porta: int) -> ThreadingHTTPServer:
     """Serve um quadro (um projeto) ou o painel (todos): no painel, toda escrita diz de que projeto é o card."""
     # A chave vive só na memória deste processo e muda a cada vez que o quadro liga: em arquivo, um agente a leria e agiria como o dono.
-    token, painel = secrets.token_urlsafe(24), quadro if isinstance(quadro, Painel) else None
+    token, painel = secrets.token_hex(16), quadro if isinstance(quadro, Painel) else None  # só letras e números: `_` ou `-` no fim somem quando o terminal vira o endereço em link
     (quadro.pasta / ".token").unlink(missing_ok=True)  # sobra das versões que guardavam a chave em disco
 
     class Pedido(BaseHTTPRequestHandler):

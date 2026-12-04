@@ -29,6 +29,7 @@ Modelos, quantidade de sessões, memória, tetos de gasto, push/PR, modo teste e
 8b. **Nome**: confirme o nome proposto (`<prefixo>-<funcao>`, prefixo da checkout principal).
 8c. **Valores herdados do CONFIG** (modelo/esforço do agente, escopo da memória e, só se o histórico tem experimentos, modo teste): **uma** pergunta confirmando todos juntos, mesmo no modo `so_obrigatorias`. Ela **substitui** as perguntas 10, 12 e 14 abaixo (não repita).
 8d. **Quadro** (só se `quadro.usar` é `perguntar` e nenhuma checkout do projeto tem `.claude/quadro.json`; confira com `git worktree list`): onde você acompanha os agentes? `local` = página com pedidos (confirme o teto por pedido, `quadro.teto_pedido`); `html` = página só de leitura; `github` = quadro no GitHub; `nao` = só o terminal. Pergunta **obrigatória** no primeiro agente do projeto, mesmo no modo `so_obrigatorias`: sem ela o passo 4b do checklist fica sem resposta e o projeto nasce sem quadro.
+8e. **Report** (só se a mineração achou perguntas que se repetem): mostre o rascunho do relatório (guia 02, passo 3) com as contagens ao lado ("você perguntou 'o que falta?' em 14 sessões"). Pergunte: "É isto que você quer ver no fim de cada ciclo?" Ajuste até ele aprovar. Uma pergunta só, mesmo no modo `so_obrigatorias`: é o que o agente vai entregar todo dia.
 
 ### Importantes
 9. **Validação**: como o agente prova que acertou? (comando de teste, checagem manual, métrica)
@@ -49,6 +50,6 @@ Modelos, quantidade de sessões, memória, tetos de gasto, push/PR, modo teste e
 1. Objetivo + gatilho + entregável + escopo
 2. Autonomia (matriz) + dinheiro (se houver custo)
 3. Regras/mudanças do histórico (quantas rodadas precisar)
-4. Nome + valores herdados do CONFIG (8b e 8c: memória, modelo, modo teste se couber) + quadro (8d, se o projeto ainda não tem)
+4. Nome + valores herdados do CONFIG (8b e 8c: memória, modelo, modo teste se couber) + quadro (8d, se o projeto ainda não tem) + report (8e)
 5. Validação + quando chamar + ferramentas
 6. Opcionais, enquanto o usuário quiser

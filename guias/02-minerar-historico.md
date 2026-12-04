@@ -35,9 +35,10 @@ Extraia, citando sessão (8 primeiros caracteres do id) e data em cada item:
 7. EXPERIMENTOS: coisas marcadas como teste/POC. Não são regras.
 8. CUSTOS e LIMITES: menções a gasto, dinheiro, tokens, aprovação.
 9. AUTONOMIA: onde o usuário mandou o assistente seguir sozinho vs. onde mandou parar e perguntar.
+10. O QUE O USUÁRIO QUER SABER: as perguntas que ele repete ("e aí?", "como estamos?", "como foi?", "o que falta?", "quanto falta?", "quanto custou?", "funcionou?", "está completo?", "por quê?", e o que mais soar como pedido de situação), com contagem; os números que ele pede ou confere; e como ele pediu ou corrigiu um report (ordem, tamanho, o que sobrou, o que faltou). As perguntas dele, com as palavras dele.
 
 Regras: não invente; se um item é ambíguo, marque [?]. Conte ocorrências quando o mesmo ponto aparecer em várias sessões.
-Saída: Markdown com as 9 seções, itens curtos, no máximo ~80 linhas.
+Saída: Markdown com as 10 seções, itens curtos, no máximo ~80 linhas.
 ```
 
 ## Passo 3: consolidar (você, o orquestrador, em `modelo.julgamento`)
@@ -46,6 +47,7 @@ Junte os relatórios e aplique:
 - **Frequência pesa.** Reclamação que aparece em `memoria.promover_apos`+ sessões é prioridade máxima: vai para o topo do `MEMORY.md` do agente.
 - **Experimento não é regra.** Fica em `experimentos.md` com status.
 - **Conflito sem data clara → pergunta** na entrevista.
+- **O que o usuário quer saber vira o report.** Some as contagens do item 10 entre os digests e escreva um rascunho de relatório: uma seção por pergunta que se repete, na ordem de frequência, com os números que ele mais pede; a forma segue as correções de report que ele fez. Vai para a entrevista (8e) e, aprovado, vira o formato do relatório do projeto e as preferências do agente.
 - **Fora do foco** do agente mas é regra geral do projeto? Anote como sugestão para o `CLAUDE.md` do projeto e mencione ao usuário no final (não altere o `CLAUDE.md` sem permissão).
 
 Saída desta fase: lista de achados com evidência (sessão + data), já separados em: vigente / substituído / experimento / dúvida. Isso alimenta a hipótese (fase 3) e as perguntas (fase 4), e depois é a semente da memória do agente.

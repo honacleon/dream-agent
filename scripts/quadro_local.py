@@ -612,6 +612,11 @@ AUTORIZADO = ("(DONO AUTORIZA é a ordem do dono para o que está escrito: vale 
               "escreva no card o comando exato para ele rodar. Ao terminar, diga no card o que rodou e o resultado, e anote na sua memória "
               "o que foi autorizado, quando e o que você fez.)")
 GLOBAIS = "(globais)"
+DOCA = 4  # orbes de projeto que cabem na barra; passando disso, o último vira "+N" e abre a busca
+ICONES = {n: f'<svg viewBox="0 0 24 24" aria-hidden="true">{d}</svg>' for n, d in (
+    ("status", '<path d="M4 19V10M10 19V5M16 19v-7M21 19H3"/>'),
+    ("quadro", '<rect x="3.5" y="4" width="17" height="16" rx="2.5"/><path d="M9.5 4v16M15 4v9"/>'),
+    ("agentes", '<circle cx="9" cy="8" r="3.2"/><path d="M3 19c.6-3.2 3-5 6-5s5.4 1.8 6 5M16 5.2a3 3 0 010 5.6M18 14.3c1.7.7 2.7 2.3 3 4.7"/>'))}
 CORES = ("#e8c95a", "#e8836b", "#7fc8a0", "#6fa8e8", "#a58be8", "#e07ab0")  # uma por agente, na ordem do projeto; apagadas para conviver com o dourado
 MODELO_STATUS = """## O que foi feito
 
@@ -1016,7 +1021,7 @@ border-radius:11px;background:var(--gelo)}label.op:has(input){cursor:pointer}
 .elo{display:inline;background:transparent;color:var(--ac2);font-weight:500;padding:0;border-radius:4px;text-decoration:underline;text-underline-offset:2px}.elo:hover{background:transparent;color:var(--tx)}
 .esperam{max-width:980px;clear:both}.esperam ul{margin:0;padding-left:18px}.esperam small{display:block;color:var(--mut);font-weight:400}
 .pn{--bg:#05070b;--gelo:rgba(206,228,255,.05);--gelo2:rgba(206,228,255,.1);--lin:rgba(206,228,255,.12);--mut:rgba(214,228,248,.64);
-display:grid;grid-template-columns:244px minmax(0,1fr);min-height:100vh;font-variant-numeric:tabular-nums;caret-color:var(--ac2);
+display:grid;grid-template-columns:288px minmax(0,1fr);min-height:100vh;font-variant-numeric:tabular-nums;caret-color:var(--ac2);
 background:radial-gradient(1100px 620px at 8% -12%,rgba(86,150,255,.13),transparent 62%),radial-gradient(900px 520px at 104% 4%,rgba(110,214,255,.06),transparent 58%),var(--bg) fixed}
 .pn ::selection{background:rgba(98,163,255,.34);color:#fff}.pn *{scrollbar-width:thin;scrollbar-color:rgba(206,228,255,.2) transparent}
 .pn button:focus-visible,.pn summary:focus-visible,.pn textarea:focus-visible,.pn select:focus-visible,.pn input:focus-visible{outline:2px solid var(--ac2);outline-offset:2px}
@@ -1026,20 +1031,73 @@ backdrop-filter:blur(18px) saturate(1.25);-webkit-backdrop-filter:blur(18px) sat
 .pn .estado{margin:0;padding:0;border:0;background:none;font-size:12.5px}
 .rot{font-size:12px;font-weight:600;color:var(--mut);padding:0 10px;margin:0 0 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rot.seg{margin-top:26px;padding-top:20px;border-top:1px solid var(--lin);color:var(--tx);font-size:18px;font-weight:700;letter-spacing:-.01em}
-#lado>.rot:first-child{font-size:14.5px;color:var(--tx);opacity:.85}
 .it{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:transparent;color:var(--mut);font-weight:450;font-size:13.5px;padding:7px 10px;
 border:1px solid transparent;border-radius:9px;transition:background-color .16s cubic-bezier(.16,1,.3,1),color .16s cubic-bezier(.16,1,.3,1)}
 .it:hover{background:var(--gelo);color:var(--tx)}.it.sel{background:transparent;color:var(--gl);font-weight:600}
-/* From Uiverse.io by Smit-Prajapati - https://uiverse.io/Smit-Prajapati/quick-panther-98
+/* Barra lateral: doca de orbes e cartão do projeto aberto, na cor dele.
+   Anel de cor do cartão: ideia de
+   From Uiverse.io by Cksunandh - https://uiverse.io/Cksunandh/loud-crab-37
+   MIT License, Copyright (c) Cksunandh (Sunandh ck)
+   Deslizante dos agentes:
+   From Uiverse.io by Smit-Prajapati - https://uiverse.io/Smit-Prajapati/quick-panther-98
    MIT License, Copyright (c) Smit-Prajapati (Smit Prajapati)
-   Adaptado: o "glider" desliza até o item escolhido da barra lateral (um por grupo: projeto e tela), posicionado pelo JS. */
-#lado{position:relative;--gl:#f7e479;--gl-op:#f7e4791c}.it.sel{--gl:#f7e479}
-#lado .gtrilho{position:absolute;left:0;top:0;width:1px;background:linear-gradient(0deg,rgba(0,0,0,0) 0%,rgba(27,27,27,1) 50%,rgba(0,0,0,0) 100%);pointer-events:none}
-#lado .gl{position:absolute;left:0;top:0;width:1px;pointer-events:none;background:linear-gradient(0deg,rgba(0,0,0,0) 0%,var(--gl) 50%,rgba(0,0,0,0) 100%);
-transition:transform .5s cubic-bezier(.37,1.95,.66,.56),height .3s ease}
-#lado .gl::before{content:"";position:absolute;height:60%;width:300%;top:50%;transform:translateY(-50%);background:var(--gl);filter:blur(10px)}
-#lado .gl::after{content:"";position:absolute;left:0;height:100%;width:150px;background:linear-gradient(90deg,var(--gl-op) 0%,rgba(0,0,0,0) 100%)}
-#lado .it{transition:all .3s ease-in-out}
+   Adaptado: um só deslizante, que vai até o agente escolhido e pega a cor dele. */
+@property --p{syntax:'<color>';inherits:true;initial-value:#6fa8e8}
+@property --g{syntax:'<color>';inherits:true;initial-value:#6fa8e8}
+@property --giro{syntax:'<angle>';inherits:false;initial-value:0deg}
+.pn aside{--p:#6fa8e8;--g:#6fa8e8;--fraco:rgba(222,233,250,.36);overflow:hidden;transition:--p .7s ease,--g .5s ease}
+.pn aside::before{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(90% 34% at 0 0,color-mix(in srgb,var(--p) 14%,transparent),transparent 70%)}
+#lado{position:relative;padding:20px 14px;isolation:isolate}
+#lado .rot{display:flex;align-items:center;gap:10px;margin:0 2px 10px;padding:0;font-size:10.5px;font-weight:650;letter-spacing:.14em;text-transform:uppercase;color:var(--fraco);opacity:1}
+#lado .rot::after{content:"";flex:1;height:1px;background:var(--lin)}
+#lado b{flex:none;min-width:20px;text-align:center;font-weight:650;font-size:11.5px;color:#0b0d12;background:var(--voce);border-radius:99px;padding:1px 6px;box-shadow:0 0 10px rgba(255,107,94,.5)}
+.pjs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;margin-bottom:4px}
+.prj{position:relative;display:flex;flex-direction:column;align-items:center;gap:6px;padding:10px 2px 8px;background:none;border:0;border-radius:12px;color:var(--mut);font-size:11px;font-weight:500;text-align:center;transition:all .25s}
+.prj span{width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.prj b{position:absolute;top:4px;right:6px}
+.prj i,.ln i{flex:none;display:grid;place-items:center;width:42px;height:42px;border-radius:50%;font-style:normal;font-size:16px;font-weight:700;color:var(--c);
+background:color-mix(in srgb,var(--c) 16%,transparent);border:1px solid color-mix(in srgb,var(--c) 35%,transparent);transition:all .3s}
+.prj:hover{background:none;color:var(--tx);transform:translateY(-3px)}.prj:hover i{box-shadow:0 0 18px -4px var(--c)}
+.prj.sel{color:var(--c)}.prj.sel i{background:var(--c);color:#0b0d12;transform:scale(1.08);box-shadow:0 0 0 3px #05070b,0 0 0 4px var(--c),0 0 22px -2px var(--c)}
+.prj.mais i{border-style:dashed;border-color:var(--fraco);color:var(--mut);background:none;font-size:13px}.prj.mais.ab i{border-style:solid;border-color:var(--tx);color:var(--tx)}
+.gaveta{position:absolute;z-index:3;left:14px;right:14px;top:128px;padding:10px;border:1px solid rgba(214,232,255,.16);border-radius:16px;background:rgba(8,10,15,.97);box-shadow:0 24px 60px -10px #000}
+.gaveta input{width:100%;font:inherit;color:var(--tx);padding:8px 12px;margin-bottom:8px;border:1px solid var(--lin);border-radius:10px;background:rgba(0,0,0,.4)}
+.gaveta .rol{display:grid;gap:4px;max-height:min(330px,50vh);overflow-y:auto}
+.ln{display:flex;align-items:center;gap:10px;width:100%;padding:6px 8px;background:none;border:0;border-radius:9px;color:var(--mut);font-size:13.5px;font-weight:500;text-align:left}
+.ln:hover{background:var(--gelo2);color:var(--tx)}.ln span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ln i{width:22px;height:22px;font-size:11px}.ln.sel{color:var(--c);font-weight:650}
+.cartao{position:relative;--mx:-300px;--my:-300px;margin-top:16px;padding:18px 12px 10px;border-radius:20px;background:rgba(9,11,16,.85)}
+.cartao::after{content:"";position:absolute;inset:0;padding:1px;border-radius:inherit;pointer-events:none;
+background:radial-gradient(220px circle at var(--mx) var(--my),color-mix(in srgb,var(--p) 55%,transparent),transparent 70%),rgba(214,232,255,.1);
+-webkit-mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0)}
+/* o holofote segue o mouse, fraco: é luz de fundo, não pode competir com o texto */
+.fundo{position:absolute;inset:0;border-radius:inherit;pointer-events:none;
+background:radial-gradient(240px circle at var(--mx) var(--my),color-mix(in srgb,var(--p) 9%,transparent),transparent 70%),linear-gradient(180deg,color-mix(in srgb,var(--p) 10%,transparent),transparent 38%)}
+.pcab{position:relative;display:flex;align-items:center;gap:12px;padding:0 6px 16px}.pcab>div:last-child{min-width:0}
+#lado .rot.seg{display:block;margin:0;padding:0;border:0;font-size:17px;font-weight:750;letter-spacing:-.02em;line-height:1.15;text-transform:none;white-space:normal;overflow-wrap:anywhere;
+color:color-mix(in srgb,var(--p) 55%,#fff)}#lado .rot.seg::after{content:none}
+.pfic{display:flex;flex-wrap:wrap;gap:6px;margin-top:7px}.pfic i{font-style:normal;font-size:11px;color:var(--mut);padding:1px 8px;border:1px solid var(--lin);border-radius:99px;white-space:nowrap}
+.orbe{position:relative;flex:none;display:grid;place-items:center;width:48px;height:48px;border-radius:50%;font-size:20px;font-weight:800;color:color-mix(in srgb,var(--p) 60%,#fff);
+background:radial-gradient(circle at 30% 25%,color-mix(in srgb,var(--p) 34%,#0a0c11),#0a0c11 70%)}
+.orbe::before{content:"";position:absolute;inset:-3px;border-radius:50%;padding:2px;animation:gira 5s linear infinite;
+background:conic-gradient(from var(--giro),var(--p),transparent 35%,transparent 60%,color-mix(in srgb,var(--p) 60%,#fff));
+-webkit-mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0)}
+.orbe::after{content:"";position:absolute;inset:-8px;z-index:-1;border-radius:50%;background:var(--p);filter:blur(16px);opacity:.3}
+@keyframes gira{to{--giro:360deg}}
+.abas{position:relative;display:grid;grid-template-columns:repeat(3,1fr);padding:4px;margin-bottom:18px;border:1px solid var(--lin);border-radius:14px;background:rgba(0,0,0,.4)}
+.pil{position:absolute;top:4px;bottom:4px;left:4px;width:calc((100% - 8px)/3);border-radius:10px;background:color-mix(in srgb,var(--p) 88%,#fff);box-shadow:0 6px 20px -6px var(--p);
+transition:transform .45s cubic-bezier(.34,1.4,.64,1)}
+#lado .tab{position:relative;flex-direction:column;gap:4px;padding:9px 4px;border:0;border-radius:10px;font-size:12px;font-weight:600;text-align:center;color:var(--mut);background:none;transition:color .3s}
+#lado .tab span{flex:none}#lado .tab:hover{color:var(--tx)}#lado .tab.sel{color:#0b0d12;font-weight:700}#lado .tab b{position:absolute;top:3px;right:6px}
+#lado svg{flex:none;width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.lista{position:relative}.lista .nada{padding:6px 10px;color:var(--fraco);font-size:13px}
+.gl{position:absolute;left:-6px;right:0;top:0;border-radius:10px;pointer-events:none;background:linear-gradient(90deg,color-mix(in srgb,var(--g) 18%,transparent),transparent 80%);
+transition:transform .5s cubic-bezier(.37,1.95,.66,.56),height .3s,opacity .3s}
+.gl::before{content:"";position:absolute;left:0;top:18%;bottom:18%;width:2px;border-radius:2px;background:var(--g);box-shadow:0 0 14px 2px var(--g)}
+#lado .sub{position:relative;padding:6px 10px;border:0;border-radius:10px;font-size:13px;font-weight:450;background:none;transition:color .25s,transform .25s}
+#lado .sub:hover{color:var(--tx);transform:translateX(2px)}#lado .sub.sel{color:var(--tx);font-weight:600}
+#lado .sub i{display:grid;place-items:center;width:20px;height:20px;border:0;border-radius:6px;font-style:normal;font-size:10.5px;font-weight:700;background:color-mix(in srgb,var(--c) 16%,transparent);color:var(--c);transition:all .3s}
+#lado .sub.sel i{background:var(--c);color:#0b0d12;box-shadow:0 0 12px -2px var(--c)}
+.sub s{flex:none;width:6px;height:6px;border-radius:50%;background:var(--feito);box-shadow:0 0 8px var(--feito)}.sub s.n{background:transparent;box-shadow:none;border:1px solid var(--fraco)}
 .it i{flex:none;width:7px;height:7px;border-radius:50%;border:1.5px solid rgba(206,228,255,.38)}.it i.q{border-color:var(--voce);background:var(--voce)}
 .it span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .it b{flex:none;min-width:20px;text-align:center;font-weight:600;font-size:11.5px;color:#0b0d12;background:var(--voce);border-radius:99px;padding:1px 6px}
@@ -1123,7 +1181,7 @@ background:radial-gradient(circle at 0 0,hsl(27deg 93% 60%),transparent),radial-
 .pn .sec h3{font-size:16px;margin-bottom:14px}.pn .editar{border-radius:9px}
 .pn dialog{background:rgba(8,12,18,.86);backdrop-filter:blur(26px) saturate(1.3);-webkit-backdrop-filter:blur(26px) saturate(1.3);box-shadow:0 30px 80px -20px rgba(0,0,0,.85),inset 0 1px 0 rgba(255,255,255,.06)}
 .pn dialog[open]{animation:entra .22s cubic-bezier(.16,1,.3,1)}@keyframes entra{from{opacity:0;transform:translateY(8px) scale(.985)}}
-@media (prefers-reduced-motion:reduce){.pn dialog[open]{animation:none}.it,#lado .it,#lado .gl{transition:none}}
+@media (prefers-reduced-motion:reduce){.pn dialog[open]{animation:none}.it,.prj,.prj i,.pil,.gl,.pn aside{transition:none}.orbe::before{animation:none}}
 @media (max-width:720px){.pn{grid-template-columns:minmax(0,1fr)}.pn aside{position:static;height:auto}.pn main,.pn .antes{padding-left:16px;padding-right:16px}.pn .proj>.editar{float:none;margin:0 0 16px}}
 .chave{margin-top:10px;font:11px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:rgba(222,233,250,.55)}
 """
@@ -1295,23 +1353,53 @@ def _ordem(painel: "Painel") -> list[str]:
 
 
 def _lado(painel: "Painel", projeto: str, visao: str, agente: str) -> str:
-    """A barra lateral: em cima os projetos; embaixo as telas do projeto escolhido (status, agentes, quadro)."""
-    e = html.escape
+    """A barra lateral: em cima a doca de projetos; embaixo o cartão do projeto aberto, com as telas e os agentes dele."""
+    e, nomes = html.escape, _ordem(painel)
+    esp = {n: _esperam(painel, n) for n in nomes}
 
-    def item(texto: str, attrs: str, sel: bool, n: int = 0, classe: str = "", marca: str = "") -> str:
-        return (f'<button type="button" data-nav {attrs} class="it{classe}{" sel" if sel else ""}"{" aria-current=true" if sel else ""}>{marca}'
-                f'<span>{e(texto)}</span>{f"<b title=esperando-você>{n}</b>" if n else ""}</button>')  # fmt: skip
+    def cor(n: str) -> str:  # a paleta dos agentes, começando do azul para não repetir a ordem deles
+        return CORES[(nomes.index(n) + 3) % len(CORES)]
 
-    projetos = "".join(item(nome, f'data-np="{e(nome)}"', nome == projeto, _esperam(painel, nome), marca=f'<i{" class=q" if _esperam(painel, nome) else ""}></i>') for nome in _ordem(painel))
+    def bola(n: int) -> str:
+        return f"<b title=esperando-você>{n}</b>" if n else ""
+
+    def orbe(n: str, classe: str) -> str:
+        sel = n == projeto
+        return (f'<button type="button" data-nav data-np="{e(n)}" class="{classe}{" sel" if sel else ""}"{" aria-current=true" if sel else ""} style="--c:{cor(n)}">'
+                f'<i>{e(n.strip("(")[:1].upper())}</i><span>{e(n)}</span>{bola(esp[n])}</button>')  # fmt: skip
+
+    doca = nomes
+    if len(nomes) > DOCA:  # ficam os que mais esperam o dono, e o aberto sempre; na ordem da lista, para os orbes não pularem de lugar
+        doca = sorted(nomes, key=lambda n: (-esp[n], nomes.index(n)))[: DOCA - 1]
+        if projeto not in doca:
+            doca[-1] = projeto
+        doca.sort(key=nomes.index)
+    mais = gaveta = ""
+    if len(doca) < len(nomes):
+        mais = (f'<button type="button" class="prj mais" data-mais aria-expanded="false"><i>+{len(nomes) - len(doca)}</i><span>todos</span>'
+                f'{bola(sum(esp[n] for n in nomes if n not in doca))}</button>')  # fmt: skip
+        gaveta = ('<div class="gaveta" hidden><input type="search" aria-label="Buscar projeto" placeholder="Buscar projeto…">'
+                  f'<div class="rol">{"".join(orbe(n, "ln") for n in nomes)}</div></div>')  # fmt: skip
     p = painel.projetos[projeto]
-    agentes = "".join(item(a, f'data-nv="agentes" data-na="{e(a)}"', visao == "agentes" and a == agente, classe=" sub") for a in p["agentes"])
+    hoje = {a for dia, a, _ in p["quadro"].relatorios() if dia == date.today().isoformat()} if p["quadro"] else set()
+    telas = ("status", "quadro", "agentes")
+    abas = "".join(
+        f'<button type="button" data-nav data-nv="{t}" class="it tab{" sel" if t == visao else ""}"{" aria-current=true" if t == visao and not agente else ""}>'
+        f'{ICONES[t]}<span>{t.capitalize()}</span>{bola(esp[projeto]) if t == "quadro" else ""}</button>' for t in telas)  # fmt: skip
+    agentes = "".join(
+        f'<button type="button" data-nav data-nv="agentes" data-na="{e(a)}" class="it sub{" sel" if visao == "agentes" and a == agente else ""}"'
+        f'{" aria-current=true" if visao == "agentes" and a == agente else ""} style="--c:{CORES[i % len(CORES)]}"><i>{e(a[:1].upper())}</i><span>{e(a)}</span>'
+        + (f'<s{"" if a in hoje else " class=n"} title="{"relatou hoje" if a in hoje else "sem relatório hoje"}"></s>' if p["quadro"] else "") + "</button>"
+        for i, a in enumerate(p["agentes"]))  # fmt: skip
+    n, q = len(p["agentes"]), esp[projeto]
     return (
-        f'<h2 class="rot">Projetos</h2>{projetos}<h2 class="rot seg">{e(projeto)}</h2>'
-        + item("Status", 'data-nv="status"', visao == "status")
-        + item("Agentes", 'data-nv="agentes"', visao == "agentes" and not agente) + agentes
-        + item("Quadro", 'data-nv="quadro"', visao == "quadro", _esperam(painel, projeto))
+        f'<h2 class="rot">Projetos{f" · {len(nomes)}" if mais else ""}</h2><div class="pjs">{"".join(orbe(x, "prj") for x in doca)}{mais}</div>{gaveta}'
+        f'<div class="cartao" data-cor="{cor(projeto)}"><div class="fundo"></div><div class="pcab"><div class="orbe">{e(projeto.strip("(")[:1].upper())}</div>'
+        f'<div><h2 class="rot seg">{e(projeto)}</h2><div class="pfic"><i>{n} agente{"" if n == 1 else "s"}</i>'
+        f'<i>{f"{q} esperando você" if q else "nada esperando"}</i></div></div></div>'
+        f'<div class="abas" data-i="{telas.index(visao) if visao in telas else 0}"><div class="pil"></div>{abas}</div>'
+        f'<h2 class="rot">Agentes</h2><div class="lista">{agentes or "<div class=nada>Nenhum agente</div>"}</div></div>'
     )
-
 
 def _tela(painel: "Painel", f: dict[str, str]) -> dict:
     """O que a página do painel mostra para um endereço: a barra lateral, o miolo e o projeto que acabou valendo."""
@@ -1547,7 +1635,7 @@ document.addEventListener('click', ev => {  // toda navegação do painel: proje
   const b = ev.target.closest('button[data-nav]');
   if (!b) return;
   const d = b.dataset;
-  if ('np' in d) est.p = d.np;
+  if ('np' in d) { est.p = d.np; gav.ab = false; }
   if ('nv' in d) est.v = d.nv;
   est.a = d.na || '';
   scrollTo(0, 0); mostra();
@@ -1571,18 +1659,44 @@ function pintar(rolar) {  // o diálogo mostra o card aberto; a cada atualizaç�
   dc.innerHTML = dc._h = h;
   dc.scrollTop = rolar || fim ? dc.scrollHeight : topo;
 }
-const trilho = Object.assign(document.createElement('div'), {className: 'gtrilho'});
-const gliders = [0, 1].map(() => Object.assign(document.createElement('div'), {className: 'gl'}));
-function deslizar() {  // um glider por item escolhido (projeto e tela); os mesmos nós voltam à barra para a transição sair do lugar antigo
-  if (!lado) return;
-  const sels = [...lado.querySelectorAll('.it.sel')];
-  lado.append(trilho, ...gliders);
-  trilho.style.height = lado.scrollHeight + 'px';
-  void lado.offsetHeight;
-  gliders.forEach((g, i) => {
-    const s = sels[i];
-    g.hidden = !s;
-    if (s) { g.style.height = s.offsetHeight + 'px'; g.style.transform = `translateY(${s.offsetTop}px)`; }
+const gl = Object.assign(document.createElement('div'), {className: 'gl'});
+const gav = {ab: false, q: ''};  // a gaveta de projetos e a busca sobrevivem ao redesenho da barra
+let pilAnt = null;
+function gaveta() {
+  const g = lado.querySelector('.gaveta'), m = lado.querySelector('[data-mais]');
+  if (!g) return;
+  g.hidden = !gav.ab; m.classList.toggle('ab', gav.ab); m.setAttribute('aria-expanded', gav.ab);
+  const c = g.querySelector('input');
+  if (c.value !== gav.q) c.value = gav.q;
+  g.querySelectorAll('.ln').forEach(b => { b.hidden = !b.dataset.np.toLowerCase().includes(gav.q.toLowerCase()); });
+}
+function deslizar() {  // depois de redesenhar a barra: a cor do projeto, a pílula e o deslizante saem do lugar antigo e vão ao novo
+  const cartao = lado && lado.querySelector('.cartao');
+  if (!cartao) return;
+  lado.parentElement.style.setProperty('--p', cartao.dataset.cor);
+  const seg = cartao.querySelector('.abas'), pil = seg.querySelector('.pil'), i = +seg.dataset.i;
+  pil.style.transition = 'none'; pil.style.transform = `translateX(${(pilAnt ?? i) * 100}%)`; void pil.offsetWidth;
+  pil.style.transition = ''; pil.style.transform = `translateX(${i * 100}%)`; pilAnt = i;
+  const lista = cartao.querySelector('.lista'), s = lista.querySelector('.sub.sel');
+  lista.prepend(gl); void gl.offsetWidth;
+  gl.style.opacity = s ? 1 : 0;
+  if (s) {
+    gl.style.height = s.offsetHeight + 'px'; gl.style.transform = `translateY(${s.offsetTop}px)`;
+    lado.parentElement.style.setProperty('--g', s.style.getPropertyValue('--c'));
+  }
+  gaveta();
+}
+if (lado) {
+  lado.addEventListener('click', ev => {
+    if (!ev.target.closest('[data-mais]')) return;
+    gav.ab = !gav.ab; gav.q = ''; gaveta();
+    if (gav.ab) lado.querySelector('.gaveta input').focus();
+  });
+  lado.addEventListener('input', ev => { gav.q = ev.target.value; gaveta(); });
+  lado.addEventListener('keydown', ev => { if (ev.key === 'Escape' && gav.ab) { gav.ab = false; gaveta(); } });
+  lado.addEventListener('mousemove', ev => {
+    const c = lado.querySelector('.cartao'), r = c && c.getBoundingClientRect();
+    if (c) { c.style.setProperty('--mx', ev.clientX - r.left + 'px'); c.style.setProperty('--my', ev.clientY - r.top + 'px'); }
   });
 }
 addEventListener('resize', deslizar);
@@ -2128,9 +2242,14 @@ def _autoteste() -> int:
                 tela = lambda **q: json.loads(pede("GET", f"/tela?t={tk}&" + urllib.parse.urlencode(q))[1])  # noqa: E731
                 t2 = tela()
                 assert t2["p"] == "b" and 'data-np="p"' in t2["lado"] and 'class="rot seg">b<' in t2["lado"] and 'Sem relatório ainda' in t2["miolo"]  # já abre num projeto
-                assert "Esperando você" not in t2["miolo"] and "Nada esperando você" in t2["miolo"] and '<i class=q>' in tela(p="p")["lado"]
+                assert "Esperando você" not in t2["miolo"] and "Nada esperando você" in t2["miolo"] and '<b title=esperando-você>' in tela(p="p")["lado"] and 'class="prj sel"' in tela(p="p")["lado"]
                 assert 'class="quadro"' in tela(p="p", v="quadro")["miolo"] and "não usa o quadro local" in tela(p="so-agentes", v="quadro")["miolo"]
                 ta = tela(p="so-agentes", v="agentes", a="x")
+                # muitos projetos: a doca mostra DOCA - 1, o aberto sempre entra, e o resto fica na gaveta com busca
+                muitos = type("P", (), {"projetos": {f"p{i}": {"quadro": None, "agentes": [], "arquivos": {}} for i in range(7)}})()
+                lm = _lado(muitos, "p6", "status", "")
+                assert len(re.findall(r'class="prj[ "]', lm)) == DOCA and 'data-np="p6" class="prj sel"' in lm and "<i>+4</i>" in lm and lm.count('class="ln') == 7 and "Projetos · 7" in lm
+                assert 'data-mais' not in tela(p="p")["lado"]  # poucos projetos: todos na doca, sem gaveta
                 assert 'class="agente"' in ta["miolo"] and 'data-na="x" class="it sub sel"' in ta["lado"] and f'class="agc" style="--c:{CORES[0]}"' in tela(p="so-agentes", v="agentes")["miolo"]
                 assert tela(p="nao-existe")["p"] == "b" and pede("GET", "/tela")[0] == 403
                 fm = {"projeto": "b", "alvo": "f:formato do relatório"}

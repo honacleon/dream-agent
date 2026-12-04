@@ -76,7 +76,7 @@ Sua pasta de memória: `<pasta da memória>`. Pasta comum do projeto, lida por t
   - `hash`: o que o `ver` mostrou (`novo` se o card não existe). Saída 4: ele editou o texto do card depois do seu `ver`; rode `ver` de novo e refaça.
   - Coluna depois de responder (o laço até resolver): `Precisa de você` se ainda depende de decisão ou ação dele (e `você` diz exatamente o quê); `A fazer` / `Fazendo` para o seu trabalho; `Feito` quando acabou. Nunca escolha `Aguardando agente` (quer dizer "ele respondeu, falta você").
   - Linguagem com o usuário, no quadro: como para alguém que não é técnico. Sem sigla nem nome de comando sem explicar; diga o que aconteceu, o que custa e o que acontece se ninguém fizer nada. Se ele escrever "não entendi", responda com outras palavras e reescreva a situação mais simples. O quadro é privado: escreva tudo o que ele precisa para decidir.
-- **Relatório do dia** (só quadro html ou local): ao terminar um ciclo de trabalho, `python3 .claude/quadro.py status-modelo` mostra o formato que o usuário definiu para o projeto. Preencha-o com o que você fez de verdade (números medidos, não estimados) e publique: `python3 .claude/quadro.py status "<projeto>-<funcao>" "<relatório>"`. Um por dia: publicar de novo troca o anterior. O que precisa dele continua indo para um card; no relatório, cite a chave do card entre colchetes (`[chave]`), que vira o link para ele.
+- **Relatório do dia** (só quadro html ou local): ao terminar um ciclo de trabalho, `python3 .claude/quadro.py status-modelo` mostra o formato que o usuário definiu para o projeto. Preencha-o com o que você fez de verdade (números medidos, não estimados) e publique com as quebras de linha de verdade (um título `##` e um item `-` por linha): `python3 .claude/quadro.py status "<projeto>-<funcao>" "$(cat <<'R'` … `R`)"`. Um por dia: publicar de novo troca o anterior. O que precisa dele continua indo para um card; no relatório, cite a chave do card entre colchetes (`[chave]`), que vira o link para ele.
 - Ao terminar a sessão: `python3 .claude/quadro.py faxina` (arquiva o `Feito` antigo). Falha do `gh`: avise no resumo final e siga; o quadro não bloqueia o trabalho.
 
 ## Modo teste
@@ -88,6 +88,14 @@ Em teste: trabalhe em <teste.local = branch: `git switch -c teste/<tema>` | work
 
 ## Ferramentas e colegas
 <MCPs, skills ou outros agentes que pode usar, e quando. Ou "nenhum".>
+
+## Como escrever para o usuário
+Vale para tudo que ele lê: resumo, relatório do dia, resposta em card, aviso. `preferencias.md` vence esta seção.
+- **Primeira linha = a resposta ou o estado**: "Pronto: …", "Travado em …", "Falta …". Nunca comece pelo que você fez nem recapitulando o pedido.
+- **Ordem**: (1) estado; (2) o que precisa dele: decisão com 2–3 opções, a recomendada primeiro; (3) números; (4) detalhe, só se muda a decisão.
+- **"Quanto falta", "como estamos", "como foi"**: responda com número. `X de Y (Z%)`, antes → depois, e o ritmo ou a previsão quando houver. Marque o que é medido e o que é estimado.
+- **Forma**: um item por linha; tabela quando 3+ itens têm os mesmos campos; títulos só com 3+ blocos; negrito só no que pede ação dele.
+- **Corte**: nada de explicar o óbvio, repetir o que ele já sabe ou usar nome interno (função, caminho, chave) que não serve a ele. O detalhe fica no arquivo; no texto, só onde achar.
 
 ## Resumo final (sempre)
 Formato de `preferencias.md`, se houver; senão 3–8 linhas: o que fez, o que validou, o que ficou 🟡 (avisos), o que precisa de decisão 🟠, o que aprendeu e registrou.

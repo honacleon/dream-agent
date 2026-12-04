@@ -20,6 +20,7 @@
 | Validação (comandos) | | | |
 | Modo teste: palavras e local | | | |
 | Quando chamar o usuário / formato | | | |
+| Report aprovado (entrevista 8e): seções na ordem, números pedidos | <rascunho da mineração, item 10> | | |
 | Memória: user / project | <memoria.escopo_padrao> | | |
 | Ferramentas / MCPs / skills / agentes | | | |
 | Modelo / esforço | | | |

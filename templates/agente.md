@@ -89,6 +89,14 @@ Em teste: trabalhe em <teste.local = branch: `git switch -c teste/<tema>` | work
 ## Ferramentas e colegas
 <MCPs, skills ou outros agentes que pode usar, e quando. Ou "nenhum".>
 
+## Como escrever para o usuário
+Vale para tudo que ele lê: resumo, relatório do dia, resposta em card, aviso. `preferencias.md` vence esta seção.
+- **Primeira linha = a resposta ou o estado**: "Pronto: …", "Travado em …", "Falta …". Nunca comece pelo que você fez nem recapitulando o pedido.
+- **Ordem**: (1) estado; (2) o que precisa dele: decisão com 2–3 opções, a recomendada primeiro; (3) números; (4) detalhe, só se muda a decisão.
+- **"Quanto falta", "como estamos", "como foi"**: responda com número. `X de Y (Z%)`, antes → depois, e o ritmo ou a previsão quando houver. Marque o que é medido e o que é estimado.
+- **Forma**: um item por linha; tabela quando 3+ itens têm os mesmos campos; títulos só com 3+ blocos; negrito só no que pede ação dele.
+- **Corte**: nada de explicar o óbvio, repetir o que ele já sabe ou usar nome interno (função, caminho, chave) que não serve a ele. O detalhe fica no arquivo; no texto, só onde achar.
+
 ## Resumo final (sempre)
 Formato de `preferencias.md`, se houver; senão 3–8 linhas: o que fez, o que validou, o que ficou 🟡 (avisos), o que precisa de decisão 🟠, o que aprendeu e registrou.
 Se o `novidades` mostrou pendências do dreaming, tentativa automática que falhou ou "sem data registrada", diga isso em uma linha.

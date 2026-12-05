@@ -83,10 +83,19 @@ MARCA = re.compile(r"<!-- criar-agente[^\n]*-->")
 COMENTARIO_MOLDE = re.compile(r"# (?:remova o bloco[^\n]*|mínimo necessário|inherit \| sonnet \| opus \| haiku|medium \| high|user \| project)")
 
 
+def le_config(kit):
+    """Configuração do kit: se CONFIG.local.md existe na pasta do kit, é ele; senão, vale o CONFIG.md. Sem os dois: vazio."""
+    for nome in ("CONFIG.local.md", "CONFIG.md"):
+        arq = Path(kit) / nome
+        if arq.is_file():
+            return dict(re.findall(r"`([\w.]+)`:\s*\*\*(.*?)\*\*", arq.read_text(encoding="utf-8")))
+    return {}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("agente")
-    ap.add_argument("--kit", help="pasta do kit (para ler CONFIG.md)")
+    ap.add_argument("--kit", help="pasta do kit (para ler a configuração: CONFIG.local.md se existe, senão CONFIG.md)")
     ap.add_argument("--projeto", help="pasta do projeto (padrão: deduzida do caminho do agente, ou o diretório atual)")
     a = ap.parse_args()
 
@@ -107,9 +116,7 @@ def main():
     if usuario and not a.projeto:
         aviso("agente de usuário (~/.claude/agents): passe --projeto <pasta> para testar num projeto real; usando o diretório atual")
 
-    cfg = {}
-    if a.kit:
-        cfg = dict(re.findall(r"`([\w.]+)`:\s*\*\*(.*?)\*\*", (Path(a.kit) / "CONFIG.md").read_text(encoding="utf-8")))
+    cfg = le_config(a.kit) if a.kit else {}
 
     texto = arq.read_text(encoding="utf-8-sig", errors="replace").replace("\r\n", "\n")
     fm, corpo = frontmatter(texto)
@@ -414,6 +421,16 @@ def autoteste():
         assert "AVISO  comentário do molde sobrou" in saida and "AVISO  sem a seção '## Como escrever para o usuário'" in saida, saida
         rc, saida = valida(bom, "--kit", str(Path(tmp) / "nao-existe"))
         assert rc == 1 and "FALHA  --kit" in saida, saida
+        # configuração: sem CONFIG.local.md vale o CONFIG.md; com ele, vale ele; só o local não faz da pasta um kit
+        k = Path(tmp) / "kit"
+        k.mkdir()
+        (k / "CONFIG.local.md").write_text("- `agente.prompt_max_linhas`: **3**: x\n", encoding="utf-8")
+        rc, saida = valida(bom, "--kit", str(k))
+        assert rc == 1 and "FALHA  --kit" in saida, saida
+        (k / "CONFIG.md").write_text("- `agente.prompt_max_linhas`: **150**: x\n- `memoria.git`: **sim**: x\n", encoding="utf-8")
+        assert le_config(k) == {"agente.prompt_max_linhas": "3"}, le_config(k)
+        (k / "CONFIG.local.md").unlink()
+        assert le_config(k) == {"agente.prompt_max_linhas": "150", "memoria.git": "sim"}, le_config(k)
         # confiança: sem .claude.json diz que não deu para conferir; com ele e sem o aceite, que a pasta não é confiável
         assert "não deu para conferir" in valida(bom)[1] and "ainda não marcada" not in valida(bom)[1]
         (Path(tmp) / "cfg").mkdir()

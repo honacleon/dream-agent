@@ -4,6 +4,8 @@ Na sessão, cada agente grava memória de forma local e incremental. Com o tempo
 
 **É um dreaming por projeto, não por agente.** "Rode o dreaming do agente X" roda o do projeto do agente X.
 
+**Qual `<projeto>` e qual `<escopo>`** (quando o pedido não diz): `<projeto>` é o prefixo dos agentes do projeto, o mesmo de `<projeto>-comum/`; por padrão, o nome da pasta da checkout principal (1ª linha de `git worktree list`) em minúsculas, com `-` no lugar do que não é letra nem número. `<escopo>` é o `memory:` do frontmatter desses agentes (`.claude/agents/<projeto>-*.md`). Confira que `<projeto>-comum/` existe na pasta da memória desse escopo (guia 05). Agentes com escopos diferentes: um dreaming por escopo. Sem pasta comum (projeto sem agente do kit): não há o que consolidar; diga isso e pare. Com `configuracao.feita` = `nao`, não faça as perguntas de configuração: use o padrão de fábrica e avise em uma linha.
+
 Versão oficial via API: Dreams do Claude Managed Agents (https://platform.claude.com/docs/pt-BR/managed-agents/dreams). Aqui fazemos o equivalente local, com arquivos.
 
 ## Quando roda
@@ -31,7 +33,7 @@ Versão oficial via API: Dreams do Claude Managed Agents (https://platform.claud
 4. As sessões do projeto desde a última consolidação: `memoria.py minerar <projeto> <escopo>` (roda o `minerar_sessoes.py` com os valores do CONFIG, pega worktrees e clones, e põe os digests em `<pasta comum>/.rascunho/mineracao/`). Sem sessão nova com mensagens, o script avisa e sai: consolide com o resto.
 
 ## Passos
-1. **Snapshot** (ponto de restauração): `memoria.py snapshot <projeto> <escopo>` (commita cada agente e a pasta comum, um por um, e diz se algum falhou). Se algum falhou, resolva antes de mexer. Exceções: (a) `memoria.git` = `nao`: o snapshot é uma cópia das pastas na pasta de rascunho da sessão, e o passo 6 termina sem commit; (b) escopo `project` em HEAD destacado, ou em branch `teste/*` com `memoria.commit_em_branch_teste` = `nao`: o commit é recusado de propósito; peça ao usuário para voltar à branch de trabalho (no modo automático: registre em `dreaming.log` e pare).
+1. **Snapshot** (ponto de restauração): `memoria.py snapshot <projeto> <escopo>` (commita cada agente e a pasta comum, um por um, e diz se algum falhou). Se algum falhou, resolva antes de mexer. Exceções: (a) `memoria.git` = `nao`: o snapshot é uma cópia das pastas na pasta de rascunho da sessão, e o passo 6 termina sem commit; (b) escopo `project` em HEAD destacado, ou em branch de teste (`teste/*`, `test/*`, `sandbox/*`) com `memoria.commit_em_branch_teste` = `nao`: o commit é recusado de propósito; peça ao usuário para voltar à branch de trabalho (no modo automático: registre em `dreaming.log` e pare).
 2. **Minerar** as sessões novas (`memoria.py minerar …`) e ver o código (`memoria.py codigo …`).
 3. **Analisar** (abaixo de `mineracao.minimo_paralelo` sessões, leia você mesmo; senão, em paralelo): o `kit-analista` (`modelo.leitura`), um por digest, com o prompt do guia 02, acrescentando:
    > "Compare com a memória em <pastas dos agentes e pasta comum>. Arquivos alterados no período: <lista do git log --stat>. Aponte: (a) o que é novo, (b) o que contradiz a memória e qual é mais recente, (c) erros que se repetiram apesar de já estarem em erros-conhecidos.md, (d) itens da memória que nunca foram relevantes nessas sessões, (e) itens da memória que citam arquivo alterado no período e podem estar velhos, (f) para cada linha do mural, quais agentes ela afeta."
@@ -50,6 +52,7 @@ Versão oficial via API: Dreams do Claude Managed Agents (https://platform.claud
 ## Modo automático (sem ninguém na frente)
 É o mesmo roteiro, com estas diferenças:
 - **Não pergunte nada.** Aplique só o 🟢 do passo 5.
+- **Não sincronize o `kit-analista`** (SKILL.md, passo 2): a sessão automática não pode escrever em `agents/`. Use o que existir; se não existir, leia você mesmo os digests.
 - Cada item 🟠 vira uma linha em `<pasta comum>/pendencias.md`: `- [AAAA-MM-DD] <o que proponho> · por quê: <evidência> · afeta: <agentes>`. Não aplique. Se o projeto tem quadro (`.claude/quadro.py`), crie também um card em `Precisa de você` para o conjunto (um card por dreaming, com a lista).
 - O relatório do passo 7 é a sua resposta final: ela vai para o `dreaming.log`.
 - Falhou no meio? Não rode o `consolidado`; escreva a causa na resposta. O snapshot do passo 1 permite voltar (`git -C <repo da memória> log`).

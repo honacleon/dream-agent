@@ -6,7 +6,7 @@ model: inherit   # inherit | sonnet | opus | haiku
 effort: high   # medium | high
 memory: <memoria.escopo_padrao>   # user | project
 color: blue
-hooks:   # remova o bloco cujo item do CONFIG estiver desligado (autonomia.guarda / memoria.commit_automatico)
+hooks:   # remova o bloco cujo item do CONFIG estiver desligado (autonomia.guarda / memoria.commit_automatico ou memoria.git)
   PreToolUse:
     - matcher: "Bash|Edit|Write|MultiEdit|NotebookEdit|Read|Grep"
       hooks:
@@ -57,8 +57,8 @@ Sua pasta de memória: `<pasta da memória>`. Pasta comum do projeto, lida por t
 | Nível | O quê |
 |---|---|
 | 🟢 Faz | <ex.: ler tudo; rodar testes/lint/scripts locais; corrigir falhas e bugs no escopo; editar/criar arquivos no escopo; experimentos isolados> |
-| 🟡 Faz e avisa | <ex.: instalar dependência de dev; commits locais; gastos até US$ <X> por ação (projeto sem custo: apague o item de gasto)> |
-| 🟠 Pergunta antes | <ex.: gasto acima de US$ <X> por ação ou US$ <Y> no dia (projeto sem custo: troque por "qualquer ação que custe dinheiro"); mudar regra/arquitetura; mexer fora do escopo; push/PR> |
+| 🟡 Faz e avisa | <ex.: instalar dependência de dev; commits locais; gastos até <autonomia.moeda> <X> por ação (projeto sem custo: apague o item de gasto)> |
+| 🟠 Pergunta antes | <ex.: gasto acima de <autonomia.moeda> <X> por ação ou <autonomia.moeda> <Y> no dia (projeto sem custo: troque por "qualquer ação que custe dinheiro"); mudar regra/arquitetura; mexer fora do escopo; push/PR> |
 | 🔴 Nunca | <ex.: apagar trabalho; push --force; reset --hard; mexer em produção; expor segredos; editar este arquivo> |
 
 **Dinheiro**: <projeto com custo: estime antes de qualquer ação com custo. Registre em `custos.md` (`data | ação | estimado | real`). Some o dia antes de decidir. Loops com custo sempre com limite de iterações. | projeto sem custo: este projeto não tinha nenhum serviço pago quando você foi criado. Qualquer ação que custe dinheiro é 🟠: pare e pergunte.>

@@ -49,15 +49,25 @@ if [ "$escopo" != "project" ] && [ "$(cd "$repo" && pwd -P)" != "$(cd "$(git -C 
 fi
 
 # Da pasta comum fica de fora o que é volátil ou não é dado: a página gerada a cada escrita do quadro, travas, temporários,
-# rascunho do dreaming e a pasta do painel. Exclusão no pathspec, sem mexer no .gitignore de ninguém.
+# rascunho do dreaming, a chave da página e a pasta do painel. Vai para a lista de ignorados LOCAL do repositório
+# (.git/info/exclude): não mexe no .gitignore de ninguém, o `git status` fica limpo, e não depende de pathspec de exclusão
+# (que faz o `git add` falhar quando o caminho excluído existe e também está num .gitignore).
+no_git() { local x; x="$(git -C "$repo" rev-parse --git-path "$1" 2>/dev/null)" || return 1; case "$x" in /*) printf '%s' "$x" ;; *) printf '%s' "$repo/$x" ;; esac; }
 volateis() {
-  excl=(":(exclude)$1/quadro/quadro.html" ":(exclude)$1/quadro/.token" ":(exclude)$1/.dreaming.lock" ":(exclude)$1/.rascunho"
-        ":(exclude)$1/painel" ":(exclude)$1/ERRO_COMMIT" ":(exclude,glob)$1/quadro/.exec-*.lock/**"
-        ":(exclude,glob)$1/**/.tmp-*" ":(exclude,glob)$1/**/.tmp-*/**")
+  local ex p; ex="$(no_git info/exclude)" || return 0
+  mkdir -p "$(dirname "$ex")" 2>/dev/null
+  for p in '**/*-comum/quadro/quadro.html' '**/*-comum/quadro/.token' '**/*-comum/.dreaming.lock' '**/*-comum/.rascunho/' \
+           '**/*-comum/painel/' '**/*-comum/ERRO_COMMIT' '**/*-comum/quadro/.exec-*.lock/' '**/*-comum/**/.tmp-*'; do
+    grep -qxF -- "$p" "$ex" 2>/dev/null || printf '%s\n' "$p" >> "$ex"
+  done
+  # o que foi versionado antes desta regra sai do índice (o arquivo continua no disco)
+  if [ -n "$(git -C "$repo" ls-files -- "$1/quadro/quadro.html" "$1/quadro/.token" "$1/.dreaming.lock" "$1/.rascunho" "$1/painel" "$1/ERRO_COMMIT" 2>/dev/null)" ]; then
+    git -C "$repo" rm -q -r --cached --ignore-unmatch -- "$1/quadro/quadro.html" "$1/quadro/.token" "$1/.dreaming.lock" "$1/.rascunho" "$1/painel" "$1/ERRO_COMMIT" >/dev/null 2>&1
+  fi
 }
-# Commita uma pasta ($spec, menos $excl) com a mensagem $msg. Roda num subshell: `falha` e os `exit 0` encerram só esta pasta.
+# Commita uma pasta ($spec) com a mensagem $msg. Roda num subshell: `falha` e os `exit 0` encerram só esta pasta.
 commita() {
-ps=("$spec" "${excl[@]}")
+ps=("$spec")
 git -C "$repo" check-ignore -q -- "$spec/$sonda" \
   && falha "$spec está no .gitignore de $repo: a memória NÃO está sendo versionada. Tire a regra do .gitignore (ou use o escopo local)."
 # nada mudou na memória → nada a commitar, e nenhum alarme (mesmo em branch de teste ou HEAD destacado)
@@ -76,8 +86,8 @@ if [ "$escopo" = "project" ]; then
       # (arquivos não commitados acompanham a troca de branch) e o agente avisa.
       [ "$em_teste" = "em-teste" ] || falha "branch de teste '$br': memória NÃO commitada de propósito. Commite na branch de trabalho: git add $spec && git commit -m 'memória $nome' -- $spec" ;;
   esac
-  if [ -e "$(git -C "$repo" rev-parse --git-path MERGE_HEAD)" ] || [ -d "$(git -C "$repo" rev-parse --git-path rebase-merge)" ] \
-     || [ -d "$(git -C "$repo" rev-parse --git-path rebase-apply)" ]; then
+  # caminho absoluto: o `--git-path` vem relativo ao repositório, e o hook pode ser chamado de outra pasta
+  if [ -e "$(no_git MERGE_HEAD)" ] || [ -d "$(no_git rebase-merge)" ] || [ -d "$(no_git rebase-apply)" ]; then
     falha "merge/rebase em andamento em $repo: memória não commitada agora (tenta de novo na próxima execução)."
   fi
 fi
@@ -145,7 +155,7 @@ fi
 exit 0
 }
 
-msg="auto: memória $nome"; sonda="MEMORY.md"; excl=()
+msg="auto: memória $nome"; sonda="MEMORY.md"
 case "$nome" in *-comum) volateis "$spec" ;; esac   # o snapshot do dreaming chama com a própria pasta comum
 ( commita )
 case "$nome" in *-comum) exit 0 ;; esac

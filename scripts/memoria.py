@@ -334,6 +334,28 @@ def arquivar_diarios(projeto, escopo):
     print(f"{n} diário(s) movido(s) para arquivo/diario/")
 
 
+VOLATEIS = ("quadro/quadro.html", "quadro/.token", ".dreaming.lock", ".rascunho", "painel", "ERRO_COMMIT")
+
+
+def ignora_volateis(repo, c):
+    """A pasta comum sem o que é volátil ou não é dado, pela lista de ignorados LOCAL do repositório (.git/info/exclude):
+    a mesma lista e o mesmo jeito do commit_memoria.sh. O que já estava versionado sai do índice; o arquivo fica."""
+    rc, ex = git(["rev-parse", "--git-path", "info/exclude"], repo)
+    if rc:
+        return
+    ex = Path(repo) / ex.strip() if not os.path.isabs(ex.strip()) else Path(ex.strip())
+    ex.parent.mkdir(parents=True, exist_ok=True)
+    tem = ex.read_text(encoding="utf-8", errors="replace").splitlines() if ex.is_file() else []
+    faltam = [p for p in ("**/*-comum/quadro/quadro.html", "**/*-comum/quadro/.token", "**/*-comum/.dreaming.lock", "**/*-comum/.rascunho/",
+                          "**/*-comum/painel/", "**/*-comum/ERRO_COMMIT", "**/*-comum/quadro/.exec-*.lock/", "**/*-comum/**/.tmp-*") if p not in tem]
+    if faltam:
+        with ex.open("a", encoding="utf-8") as fh:
+            fh.write("\n".join(faltam) + "\n")
+    velhos = [f"{c}/{v}" for v in VOLATEIS]
+    if git(["ls-files", "--"] + velhos, repo)[1].strip():
+        git(["rm", "-q", "-r", "--cached", "--ignore-unmatch", "--"] + velhos, repo)
+
+
 def consolidado(projeto, escopo, resumo):
     comum = pasta_comum(projeto, escopo)
     if not comum.is_dir():
@@ -348,11 +370,7 @@ def consolidado(projeto, escopo, resumo):
     if escopo != "project" and Path(repo).resolve() != base(escopo).resolve():   # ex.: ~ é um repositório de dotfiles
         print(f"consolidado: data gravada, commit não feito: {base(escopo)} está dentro de outro repositório ({repo}). Rode: git -C \"{base(escopo)}\" init"); return 0
     ps = [str(p) for p in pastas(projeto, escopo) if any(f.is_file() for f in p.rglob('*'))]   # pasta vazia quebraria o commit
-    c = os.path.relpath(comum, repo).replace(os.sep, "/")
-    # da pasta comum fica de fora o mesmo que o commit_memoria.sh deixa: página gerada, travas, temporários, chave da página
-    ps += [f":(exclude){c}/quadro/quadro.html", f":(exclude){c}/quadro/.token", f":(exclude){c}/.dreaming.lock", f":(exclude){c}/.rascunho",
-           f":(exclude){c}/painel", f":(exclude){c}/ERRO_COMMIT", f":(exclude,glob){c}/quadro/.exec-*.lock/**",
-           f":(exclude,glob){c}/**/.tmp-*", f":(exclude,glob){c}/**/.tmp-*/**"]
+    ignora_volateis(repo, os.path.relpath(comum, repo).replace(os.sep, "/"))
     git(["add", "-A", "--"] + ps, repo)
     r = subprocess.run(["git", "-C", repo, "commit", "-q", "-m", f"dreaming {slug(projeto)} {dt.date.today()}: {resumo}", "--"] + ps, capture_output=True, text=True)
     print(f"consolidado em {dt.date.today()}: " + ("commit feito" if r.returncode == 0 else "data gravada, commit não feito: " + (r.stdout + r.stderr).strip()[:300]))
@@ -592,6 +610,16 @@ def autoteste():
                 consolidado("p", "user", "+0 ~0 -0")
             n0 = len(log(rm)); roda("p-dev")
             confere("pasta comum: depois do commit do dreaming o hook não acha nada para commitar", len(log(rm)) == n0 and not le_erro(dev))
+            # o que fica de fora também pode estar no .gitignore do dono, e existir (trava e rascunho, durante o dreaming): o commit sai igual
+            (rm / ".gitignore").write_text(".rascunho/\n.dreaming.lock/\n.token\nquadro.html\n", encoding="utf-8")
+            (comum / ".dreaming.lock").mkdir(exist_ok=True); (comum / ".rascunho").mkdir(exist_ok=True); (comum / ".rascunho" / "d.md").write_text("x", encoding="utf-8")
+            (quadro / ".token").write_text("chave", encoding="utf-8")
+            mexe("quatro"); n0 = len(log(rm)); roda("p-dev")
+            confere("pasta comum: com trava, rascunho e chave existindo e no .gitignore, o commit sai sem erro",
+                    log(rm)[0] == "auto: pasta comum p" and len(log(rm)) == n0 + 2 and not le_erro(dev) and no_commit(rm) == ["p-comum/mural.md"])
+            sujo = [l for l in git(["status", "--porcelain", "--untracked-files=all", "--", "p-comum"], rm)[1].splitlines()]
+            confere("pasta comum: depois do commit o git status dela fica limpo", sujo == [])
+            shutil.rmtree(comum / ".dreaming.lock"); shutil.rmtree(comum / ".rascunho"); (rm / ".gitignore").unlink()
             # escopo project: mesma coisa no git do projeto, e a trava da branch de teste vale para a pasta comum
             pm = proj / ".claude/agent-memory"
             (pm / "p-dev").mkdir(parents=True); (pm / "p-comum/quadro").mkdir(parents=True)

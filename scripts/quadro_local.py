@@ -74,6 +74,7 @@ from pathlib import Path
 COLUNAS = ("Precisa de você", "Aguardando agente", "A fazer", "Fazendo", "Feito")
 AGUARDANDO = "Aguardando agente"
 CHAVE = re.compile(r"[a-z0-9-]{1,60}")
+ARQ_MEMORIA = re.compile(r"[\w.-]+\.md")  # nome de arquivo de memória que o painel aceita editar
 AGENTE = re.compile(r"[A-Za-z0-9_.-]{1,40}")
 HASH = re.compile(r"[0-9a-f]{12}|novo")
 MODELO = re.compile(r"[A-Za-z0-9_.\[\]-]{0,60}")
@@ -1754,7 +1755,7 @@ def _visao_agente(painel: "Painel", projeto: str, agente: str) -> str:
             paineis.append((titulo, (editar(alvo) if i else "") + f'<div class="balao">{_md(texto)}</div>'))
     mem = _memoria_de(arq, cab.get("name") or agente)
     if mem:
-        arquivos = "".join(f'<details><summary>{e(f.name)}</summary>{editar(f"m:{f.name}") if re.fullmatch(r"[\w.-]+\.md", f.name) else ""}<div class="balao">{_md(_ler_texto(f))}</div></details>' for f in sorted(mem.glob("*.md")) if not f.is_symlink())
+        arquivos = "".join(f'<details><summary>{e(f.name)}</summary>{editar(f"m:{f.name}") if ARQ_MEMORIA.fullmatch(f.name) else ""}<div class="balao">{_md(_ler_texto(f))}</div></details>' for f in sorted(mem.glob("*.md")) if not f.is_symlink())
         paineis.append(("Arquivos de memória", f'<p class="onde">{e(str(mem))}</p>' + (arquivos or '<div class="vazio">Pasta de memória vazia</div>')))
         diario = sorted((mem / "diario").glob("*.md"), reverse=True)[:10]
         paineis.append(("Últimas atividades", "".join(

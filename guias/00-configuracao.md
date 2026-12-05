@@ -72,7 +72,11 @@ Valores usados quando o usuário escolhe "Usar o padrão". Esta tabela não muda
 | `autonomia.moeda` | USD |
 | `autonomia.teto_por_acao` | 10 |
 | `autonomia.teto_por_dia` | 30 |
+| `quadro.usar` | perguntar |
+| `quadro.nome` | projeto |
+| `quadro.vigia` | perguntar |
 | `quadro.teto_pedido` | 5 |
+| `quadro.arquivar_dias` | 14 |
 | `autonomia.tentativas_erro` | 3 |
 | `autonomia.guarda` | sim |
 | `autonomia.guarda_sessao` | perguntar |

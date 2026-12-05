@@ -134,9 +134,13 @@ def textos(content):
 
 # Segredo colado numa sessão não pode chegar ao digest (daí iria para a memória e para o git).
 SEGREDO = re.compile(
-    r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)"
+    r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----.*?(?:-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|$)"
     r"|\bAKIA[0-9A-Z]{16}\b|\bsk-[\w-]{20,}|\bgh[pousr]_\w{20,}|\bgithub_pat_\w{20,}|\bxox[abprs]-[\w-]{10,}"
     r"|\bAIza[\w-]{30,}|\beyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{5,}"
+    # os mesmos formatos que o commit da memória barra: Google OAuth, Stripe, SendGrid, npm, GitLab, Basic e "Token <hex>"
+    r"|\bya29\.[\w-]{20,}|\b[sr]k_live_[A-Za-z0-9]{10,}|\bSG\.[\w-]{16,}\.[\w-]{16,}|\bnpm_[A-Za-z0-9]{36}|\bglpat-[\w-]{20,}"
+    r"|(?i:authorization\W{1,6}basic\s+)[A-Za-z0-9+/=]{16,}|(?i:\btoken\s+)[0-9a-fA-F]{40}"
+    r"|(?i:\b(?:db_)?(?:pwd|pass)\s*[=:]\s*[\"']?)(?=[^\s\"',;]*[0-9])(?=[^\s\"',;]*[A-Za-z])[^\s\"',;$/]{6,}"
     r"|(?i:\b[\w.-]*(?:senha|password|passwd|token|secret|segredo|api[_-]?key|access[_-]?key)[\w.-]*[\"']?\s*[=:]\s*[\"']?(?:bearer\s+)?)[^\s\"',;]{4,}"
     r"|(?i:\bbearer\s+)[\w.~+/-]{16,}=*"
     r"|(?<=://)[^\s/:@]+:[^\s/@]+(?=@)", re.S)
@@ -459,7 +463,10 @@ def main():
 
     nome = "todos-projetos" if a.todos else (re.sub(r"[^a-z0-9]+", "-", repo.name.lower()).strip("-") or "projeto")
     out = Path(a.saida) if a.saida else Path(tempfile.mkdtemp(prefix=f"criar-agente-{nome}-"))
-    out.mkdir(parents=True, exist_ok=True)
+    try:
+        out.mkdir(parents=True, exist_ok=True)
+    except OSError as e:                                        # /dev/null, arquivo no lugar da pasta, pasta sem permissão
+        sys.exit(f"--saida: não deu para usar {out} como pasta de saída ({e.strerror or e}).")
     for padrao in ("digest-*.md", "resumo.md") + ((f"agente-{re.sub(r'[^a-zA-Z0-9_-]+', '-', a.agente)}.md",) if a.agente else ()):   # sobras de uma execução anterior na mesma pasta
         for old in out.glob(padrao):
             old.unlink()
@@ -516,6 +523,10 @@ def autoteste():
               "ghp_abcdefghijklmnopqrstuvwxyz0123", "Authorization: Bearer abcdefghijklmnop1234", "postgres://u:s3nh4@host/db",
               '"api_key": "zzzz9999"', "-----BEGIN RSA PRIVATE KEY----- MIIE -----END RSA PRIVATE KEY-----"):
         assert "[segredo removido]" in corta(s, 700), s
+    for s in ("sk_live_abcdef1234567890", "glpat-abcdefghij0123456789", "db_pass=Hunter2xx", "Authorization: Basic dXNlcjpzZW5oYTEyMzQ1Ng=="):
+        assert "[segredo removido]" in corta(s, 700), s
+    for s in ("cd $(pwd) && ls", "bypass=Hunter2xx", "npm_config_cache=/tmp/x", "pwd=/home/u/proj"):
+        assert corta(s, 700) == s, s
     for s in ("o token expirou ontem", "veja a senha do cofre", "arquivo: quadro_local.py linha 20", "https://github.com/a/b"):
         assert corta(s, 700) == s, s
     sinais = lambda t: {k for k, rx in SINAIS_RE.items() if rx.search(t)}
@@ -537,6 +548,8 @@ def autoteste():
         r = eu("--desde", "2999-01-01")
         assert r.returncode == 3 and "--desde" in r.stderr, r   # nada novo desde a data: avisa o motivo, não é erro
         assert eu("--desde", "nunca").returncode == 0
+        r = eu("--saida", tmp + "/projects/x/s.jsonl")          # arquivo no lugar da pasta: mensagem curta, sem traceback
+        assert r.returncode == 1 and "--saida" in r.stderr and "Traceback" not in r.stderr, r
         r = subprocess.run([sys.executable, os.path.abspath(__file__), "--repo", tmp, "--sem-clones", "--saida", tmp + "/out2"],
                            capture_output=True, text=True, env=dict(os.environ, CLAUDE_CONFIG_DIR="", HOME=tmp + "/casa", USERPROFILE=tmp + "/casa"))
         assert os.path.join(tmp, "casa", ".claude", "projects") in r.stderr, r   # CLAUDE_CONFIG_DIR vazio vale como não definido: procura em ~/.claude

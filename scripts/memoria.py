@@ -304,7 +304,7 @@ def snapshot(projeto, escopo):
             continue
         subprocess.run(["bash", str(sh), p.name, escopo], stdin=subprocess.DEVNULL, timeout=120)
         erro = p / "ERRO_COMMIT"
-        print(f"snapshot {p.name}: " + ("FALHOU: " + erro.read_text(encoding="utf-8", errors="replace")[:300].strip() if erro.exists() else "ok"))
+        print(f"snapshot {p.name}: " + ("FALHOU: " + " ".join(erro.read_text(encoding="utf-8", errors="replace").split())[:300] if erro.exists() else "ok"))
         ruim += erro.exists()
     return 1 if ruim else 0
 
@@ -346,6 +346,41 @@ def arquivar_diarios(projeto, escopo):
     print(f"{n} diário(s) movido(s) para arquivo/diario/")
 
 
+VOLATEIS = ("quadro/quadro.html", "quadro/.token", ".dreaming.lock", ".rascunho", "painel", "ERRO_COMMIT")
+
+
+def ignora_volateis(repo, c):
+    """A pasta comum sem o que é volátil ou não é dado, pela lista de ignorados LOCAL do repositório (.git/info/exclude):
+    a mesma lista e o mesmo jeito do commit_memoria.sh. O que já estava versionado sai do git; o arquivo fica."""
+    rc, ex = git(["rev-parse", "--git-path", "info/exclude"], repo)
+    if rc:
+        return
+    ex = Path(repo) / ex.strip() if not os.path.isabs(ex.strip()) else Path(ex.strip())
+    ex.parent.mkdir(parents=True, exist_ok=True)
+    tem = ex.read_text(encoding="utf-8", errors="replace").splitlines() if ex.is_file() else []
+    faltam = [p for p in ("**/*-comum/quadro/quadro.html", "**/*-comum/quadro/.token", "**/*-comum/.dreaming.lock", "**/*-comum/.rascunho/",
+                          "**/*-comum/painel/", "**/*-comum/ERRO_COMMIT", "**/*-comum/quadro/.exec-*.lock/", "**/*-comum/**/.tmp-*") if p not in tem]
+    if faltam:
+        with ex.open("a", encoding="utf-8") as fh:
+            fh.write("\n".join(faltam) + "\n")
+    # tirar só do índice não basta: o `git commit -- <pasta>` relê o disco e põe o arquivo de volta (medido).
+    # A remoção vira um commit próprio, montado num índice temporário (o que o dono preparou para commit não entra junto).
+    velhos = [f"{c}/{v}" for v in VOLATEIS]
+    if not git(["ls-tree", "-r", "--name-only", "HEAD", "--"] + velhos, repo)[1].strip():
+        return
+    idx = ex.parent.parent / "index.volateis"
+    tmp = dict(os.environ, GIT_INDEX_FILE=str(idx))
+    def g(args, env=None):
+        r = subprocess.run(["git", "-C", str(repo)] + args, capture_output=True, text=True, env=env)
+        return r.returncode == 0, r.stdout.strip()
+    ok = g(["read-tree", "HEAD"], tmp)[0] and g(["rm", "-q", "-r", "--cached", "--ignore-unmatch", "--"] + velhos, tmp)[0]
+    ok, arv = g(["write-tree"], tmp) if ok else (False, "")
+    ok, novo = g(["commit-tree", arv, "-p", "HEAD", "-m", f"auto: tira do git os arquivos voláteis de {c}"]) if ok else (False, "")
+    if ok and g(["update-ref", "HEAD", novo])[0]:
+        git(["rm", "-q", "-r", "-f", "--cached", "--ignore-unmatch", "--"] + velhos, repo)   # -f: o arquivo mudou no disco desde o commit antigo
+    idx.unlink(missing_ok=True)
+
+
 def consolidado(projeto, escopo, resumo):
     comum = pasta_comum(projeto, escopo)
     if not comum.is_dir():
@@ -360,6 +395,7 @@ def consolidado(projeto, escopo, resumo):
     if escopo != "project" and Path(repo).resolve() != base(escopo).resolve():   # ex.: ~ é um repositório de dotfiles
         print(f"consolidado: data gravada, commit não feito: {base(escopo)} está dentro de outro repositório ({repo}). Rode: git -C \"{base(escopo)}\" init"); return 0
     ps = [str(p) for p in pastas(projeto, escopo) if any(f.is_file() for f in p.rglob('*'))]   # pasta vazia quebraria o commit
+    ignora_volateis(repo, os.path.relpath(comum, repo).replace(os.sep, "/"))
     git(["add", "-A", "--"] + ps, repo)
     r = subprocess.run(["git", "-C", repo, "commit", "-q", "-m", f"dreaming {slug(projeto)} {dt.date.today()}: {resumo}", "--"] + ps, capture_output=True, text=True)
     print(f"consolidado em {dt.date.today()}: " + ("commit feito" if r.returncode == 0 else "data gravada, commit não feito: " + (r.stdout + r.stderr).strip()[:300]))
@@ -461,17 +497,38 @@ def autoteste():
         # passos mecânicos
         git(["init", "-q"], cfg / "agent-memory"); git(["config", "user.email", "t@t"], cfg / "agent-memory"); git(["config", "user.name", "t"], cfg / "agent-memory")
         diarios(2); (comum / ".rascunho").mkdir()
+        (comum / "quadro").mkdir(exist_ok=True); (comum / "quadro" / "quadro.html").write_text("<html>", encoding="utf-8")
+        (comum / "quadro" / ".token").write_text("chave", encoding="utf-8"); (comum / "quadro" / "c1.json").write_text("{}", encoding="utf-8")
         with contextlib.redirect_stdout(io.StringIO()):
             arquivar_diarios("p", "user"); consolidado("p", "user", "+1 ~2 -3")
         confere("arquivar-diarios: diário sai de diario/ e fica em arquivo/diario/", not list((mem / "diario").glob("*.md")) and len(list((mem / "arquivo/diario").glob("*.md"))) == 2)
         confere("consolidado: grava a data de hoje e apaga o rascunho", ultima("p", "user") == str(dt.date.today()) and not (comum / ".rascunho").exists())
         confere("consolidado: um commit com a mensagem do dreaming", "dreaming p" in git(["log", "-1", "--pretty=%s"], cfg / "agent-memory")[1])
+        rastreados = git(["ls-files", "--", "p-comum"], cfg / "agent-memory")[1]
+        confere("consolidado: card entra, página gerada e chave da página ficam de fora", "quadro/c1.json" in rastreados and "quadro.html" not in rastreados and ".token" not in rastreados)
+        # volátil versionado antes da regra (e mudado depois): sai do git, não volta no commit seguinte, e o arquivo fica no disco
+        qh, rm_ = comum / "quadro" / "quadro.html", cfg / "agent-memory"
+        git(["add", "-f", "--", str(qh)], rm_); git(["commit", "-q", "-m", "antigo", "--", str(qh)], rm_)
+        qh.write_text("<html>2", encoding="utf-8"); (comum / "dreaming.log").write_text("x", encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()):
+            consolidado("p", "user", "+0 ~0 -0")
+        confere("consolidado: volátil já versionado sai do git e o arquivo fica",
+                "quadro.html" not in git(["ls-files", "--", "p-comum"], rm_)[1] and qh.read_text(encoding="utf-8") == "<html>2")
         # commit da memória: segredo (pelo nome do arquivo ou pelo conteúdo) trava o commit inteiro e o ERRO_COMMIT diz qual
         sh = Path(os.path.abspath(__file__)).parent / "commit_memoria.sh"
         if sh.exists() and shutil.which("bash"):
             def commita(env=None):
                 subprocess.run(["bash", str(sh), mem.name, "user"], stdin=subprocess.DEVNULL, timeout=120, env=env)
                 return git(["rev-list", "--count", "HEAD"], cfg / "agent-memory")[1].strip(), (mem / "ERRO_COMMIT").read_text(encoding="utf-8") if (mem / "ERRO_COMMIT").exists() else ""
+            tk_ = comum / "quadro" / ".token"
+            git(["add", "-f", "--", str(qh), str(tk_)], rm_); git(["commit", "-q", "-m", "antigo 2", "--", str(qh), str(tk_)], rm_)
+            qh.write_text("<html>3", encoding="utf-8"); (comum / "dreaming.log").write_text("y", encoding="utf-8")
+            commita()
+            confere("commit da memória: volátil já versionado sai do git e o arquivo fica",
+                    "quadro.html" not in git(["ls-files", "--", "p-comum"], rm_)[1] and qh.read_text(encoding="utf-8") == "<html>3")
+            confere("commit da memória: chave da página já versionada sai do git sem travar a pasta comum",
+                    ".token" not in git(["ls-files", "--", "p-comum"], rm_)[1] and tk_.exists() and not (comum / "ERRO_COMMIT").exists()
+                    and "dreaming.log" in git(["ls-files", "--", "p-comum"], rm_)[1])
             for arq, texto in ((".env", "API=1"), ("nota.md", "token sk-ant-api03-" + "a" * 30),
                                ("nota.md", "Authorization: Bearer " + "abcd1234" * 3), ("nota.md", "jwt eyJ" + "a" * 12 + "." + "b" * 12 + "." + "c" * 8),
                                ("nota.md", "banco: postgres://app:" + "s3nh4forte@db:5432/x"), ("nota.md", "senha=" + "hunter2abc")):
@@ -499,28 +556,125 @@ def autoteste():
                                       ("nota.md", "api_key: " + "sk_live_abcdef123456", True), ("nota.md", "- **Senha**: `" + "Abc12345xyz`", True),
                                       ("nota.md", "senha: guardada no 1Password", False), ("nota.md", "senha: veja o cofre", False),
                                       ("nota.md", "def f(password: str, token: int = 0):", False), ("nota.md", "token: obrigatório", False),
-                                      ("nota.md", "password = input()  # token = get_token()", False)):
+                                      ("nota.md", "password = input()  # token = get_token()", False),
+                                      # URL de exemplo e referência a cofre não são segredo; senha de verdade na URL é
+                                      ("nota.md", "postgres://user:senha@host/db e https://usuario:senha@exemplo.com/x", False),
+                                      ("nota.md", "mysql://root:password@localhost/db\nredis://:secret@host\npostgres://u:changeme@h/x", False),
+                                      ("nota.md", "postgres://u:<senha>@h/x postgres://u:${DB_PASS}@h/x postgres://u:***@h/x", False),
+                                      ("nota.md", "postgres://app:" + "Xk9v2LmQ7@db.interno/x", True), ("nota.md", "redis://:" + "Xk9v2LmQ7@host", True),
+                                      ("nota.md", "exemplo postgres://user:senha@host/db; real postgres://app:" + "Xk9v2LmQ7@db/x", True),
+                                      ("nota.md", "secret_ref: vault/kv/app1", False), ("nota.md", "token: " + "aB3/xY9/Qq7zz", True),
+                                      ("nota.md", "AWS_SECRET_ACCESS_KEY=" + "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", True),
+                                      # senha sem a palavra-chave colada no sinal, e os vizinhos que só falam de senha
+                                      ("nota.md", "pwd=" + "Hunter2xx", True), ("nota.md", "db_pass=" + "Hunter2xx", True),
+                                      ("nota.md", "senha do banco: " + "Hunter2xx", True), ("nota.md", "the password is " + "Hunter2xx", True),
+                                      ("nota.md", "usuario admin senha " + "Hunter2xx", True),
+                                      ("nota.md", "a senha do banco fica no cofre\nthe password is in 1Password\nusuario admin, senha no cofre", False),
+                                      ("nota.md", "pwd\ndir=$(pwd)\ncd \"$(pwd)\"\ndb_pass = os.environ[\"DB_PASS\"]\nbypass=abc123def", False),
+                                      # tokens de formato conhecido, e os vizinhos parecidos
+                                      ("nota.md", "ya29." + "a0AfH6SMBx3kQ9vLm2Zt7Rw1Yp4", True), ("nota.md", "sk_live_" + "51H8xYz2eZvKYlo2C0aBcDeF", True),
+                                      ("nota.md", "rk_live_" + "51H8xYz2eZvKYlo2C0aBcDeF", True), ("nota.md", "SG." + "aBcDeFgHiJkLmNoPqRsTuV." + "w" * 43, True),
+                                      ("nota.md", "npm_" + "aB3dE6gH9jK2" * 3, True), ("nota.md", "glpat-" + "aB3dE6gH9jK2mN5pQ8sT", True),
+                                      ("nota.md", "Authorization: Basic " + "dXNlcjpzZW5oYTEyMzQ1Ng==", True), ("nota.md", "Authorization: Token " + "9a4b" * 10, True),
+                                      ("nota.md", "-----BEGIN PGP PRIVATE " + "KEY BLOCK-----", True),
+                                      ("nota.md", "Authorization: Basic <credenciais>\ncommit " + "3f2a" * 10 + "\nnpm_config_cache=/tmp/x\n-----BEGIN PGP PUBLIC KEY BLOCK-----", False)):
                 n0 = commita()[0]
                 (mem / arq).write_text(texto + "\n", encoding="utf-8")
                 n1, erro = commita()
-                confere(f"commit da memória: {arq} ({texto[:12]}…) {'é barrado' if barra else 'é commitado'}",
+                confere(f"commit da memória: {arq} ({texto[:22].splitlines()[0]}…) {'é barrado' if barra else 'é commitado'}",
                         (n1 == n0 and arq in erro and "segredo" in erro) if barra else (int(n1) == int(n0) + 1 and not erro))
                 (mem / arq).unlink()
             commita()   # commita a remoção do último arquivo de teste
-            # identidade: sem user.name/email no git config, vale a do ambiente (GIT_AUTHOR_* e GIT_COMMITTER_*); sem nenhuma, acusa
+            # identidade: vale o que o git commit aceitaria. user.useConfigOnly tira do teste a identidade que o git deduz da máquina
             git(["config", "--unset", "user.name"], cfg / "agent-memory"); git(["config", "--unset", "user.email"], cfg / "agent-memory")
+            git(["config", "user.useConfigOnly", "true"], cfg / "agent-memory")
             limpo = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_AUTHOR_", "GIT_COMMITTER_"))}
             limpo.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
             (mem / "nota.md").write_text("- nota sem identidade\n", encoding="utf-8")
             n5, erro = commita(limpo)
             confere("commit da memória: sem identidade nenhuma, acusa e não commita", "git sem identidade" in erro)
             ident = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+            so_autor = {**limpo, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t"}
+            n5, erro = commita(so_autor)
+            confere("commit da memória: só GIT_AUTHOR_*, sem identidade para o committer, acusa", "git sem identidade" in erro)
             n6, erro = commita({**limpo, **ident})
             confere("commit da memória: identidade só pelo ambiente (GIT_AUTHOR_*/GIT_COMMITTER_*) commita", int(n6) == int(n5) + 1 and not erro)
+            # sem o useConfigOnly o resultado depende da máquina (o git pode deduzir o committer): o script tem de dar o mesmo que o git
+            git(["config", "--unset", "user.useConfigOnly"], cfg / "agent-memory")
+            (tmp / "id").mkdir(); subprocess.run(["git", "-C", str(tmp / "id"), "init", "-q"], env=limpo, capture_output=True)
+            git_aceita = subprocess.run(["git", "-C", str(tmp / "id"), "commit", "-q", "--allow-empty", "-m", "x"], env=so_autor, capture_output=True).returncode == 0
+            (mem / "nota.md").write_text("- nota só com autor\n", encoding="utf-8")
+            n7, erro = commita(so_autor)
+            confere("commit da memória: só GIT_AUTHOR_* dá o mesmo que o git commit de verdade nesta máquina",
+                    (int(n7) == int(n6) + 1 and not erro) if git_aceita else (n7 == n6 and "git sem identidade" in erro))
             git(["config", "user.email", "t@t"], cfg / "agent-memory"); git(["config", "user.name", "t"], cfg / "agent-memory")
             for args, trecho in (([], "uso:"), (["--help"], "uso:"), ([mem.name, "errado"], "escopo inválido")):
                 r = subprocess.run(["bash", str(sh)] + args, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
                 confere(f"commit da memória: chamado com {args or 'nada'} explica o erro e sai com 0", r.returncode == 0 and trecho in r.stderr)
+            # pasta comum do projeto: o hook do agente commita também ela, num commit próprio; o que é volátil fica de fora
+            rm = cfg / "agent-memory"
+            def roda(agente, escopo="user"):
+                subprocess.run(["bash", str(sh), agente, escopo], stdin=subprocess.DEVNULL, timeout=120)
+            log = lambda raiz: git(["log", "--pretty=%s"], raiz)[1].splitlines()
+            no_commit = lambda raiz: sorted(git(["show", "--pretty=", "--name-only", "HEAD"], raiz)[1].split())
+            le_erro = lambda pasta: (pasta / "ERRO_COMMIT").read_text(encoding="utf-8") if (pasta / "ERRO_COMMIT").exists() else ""
+            dev, quadro = rm / "p-dev", comum / "quadro"
+            dev.mkdir(); (quadro / ".exec-p-dev.lock").mkdir(parents=True)
+            def mexe(texto):
+                (dev / "MEMORY.md").write_text(texto + "\n", encoding="utf-8")
+                with open(comum / "mural.md", "a", encoding="utf-8") as fh:
+                    fh.write(f"- [2026-01-01 10:00 | p-dev | x] {texto}\n")
+            mexe("um"); (quadro / "x.json").write_text("{}", encoding="utf-8")
+            (quadro / "quadro.html").write_text("<html>", encoding="utf-8"); (quadro / ".exec-p-dev.lock" / "pid").write_text("1", encoding="utf-8")
+            roda("p-dev")
+            confere("pasta comum: mural e card novo viram um commit próprio, separado do da memória",
+                    log(rm)[:2] == ["auto: pasta comum p", "auto: memória p-dev"] and not le_erro(dev))
+            confere("pasta comum: quadro.html e a trava .exec-*.lock não entram no commit", no_commit(rm) == ["p-comum/mural.md", "p-comum/quadro/x.json"])
+            n0 = len(log(rm)); (quadro / "quadro.html").write_text("<html>2", encoding="utf-8"); roda("p-dev")
+            confere("pasta comum: sem mudança (só a página gerada mudou) nada acontece", len(log(rm)) == n0 and not le_erro(dev))
+            mexe("dois"); (quadro / "y.json").write_text('{"nota": "senha=' + 'Abc12345xyz"}', encoding="utf-8")
+            roda("p-dev")
+            confere("pasta comum: segredo num card barra só ela; a memória do agente é commitada e o ERRO_COMMIT dele diz o arquivo",
+                    len(log(rm)) == n0 + 1 and log(rm)[0] == "auto: memória p-dev" and "pasta comum" in le_erro(dev)
+                    and "y.json" in le_erro(dev) and "segredo" in le_erro(dev))
+            (quadro / "y.json").unlink(); roda("p-dev")
+            confere("pasta comum: tirado o segredo, volta a commitar e o erro some", log(rm)[0] == "auto: pasta comum p" and not le_erro(dev))
+            for pasta in ("minha-loja-dev", "minha-loja-comum", "minha-comum", "so-dev"):
+                (rm / pasta).mkdir(); (rm / pasta / ("mural.md" if pasta.endswith("comum") else "MEMORY.md")).write_text("x\n", encoding="utf-8")
+            roda("minha-loja-dev")
+            confere("pasta comum: projeto com hífen no nome fica com a de prefixo mais longo",
+                    log(rm)[:2] == ["auto: pasta comum minha-loja", "auto: memória minha-loja-dev"] and no_commit(rm) == ["minha-loja-comum/mural.md"]
+                    and "minha-comum" in git(["status", "--porcelain"], rm)[1])
+            n0 = len(log(rm)); roda("so-dev")
+            confere("pasta comum: agente sem pasta comum só commita a memória dele", len(log(rm)) == n0 + 1 and log(rm)[0] == "auto: memória so-dev" and not le_erro(rm / "so-dev"))
+            mexe("três")
+            with contextlib.redirect_stdout(io.StringIO()):
+                consolidado("p", "user", "+0 ~0 -0")
+            n0 = len(log(rm)); roda("p-dev")
+            confere("pasta comum: depois do commit do dreaming o hook não acha nada para commitar", len(log(rm)) == n0 and not le_erro(dev))
+            # o que fica de fora também pode estar no .gitignore do dono, e existir (trava e rascunho, durante o dreaming): o commit sai igual
+            (rm / ".gitignore").write_text(".rascunho/\n.dreaming.lock/\n.token\nquadro.html\n", encoding="utf-8")
+            (comum / ".dreaming.lock").mkdir(exist_ok=True); (comum / ".rascunho").mkdir(exist_ok=True); (comum / ".rascunho" / "d.md").write_text("x", encoding="utf-8")
+            (quadro / ".token").write_text("chave", encoding="utf-8")
+            mexe("quatro"); n0 = len(log(rm)); roda("p-dev")
+            confere("pasta comum: com trava, rascunho e chave existindo e no .gitignore, o commit sai sem erro",
+                    log(rm)[0] == "auto: pasta comum p" and len(log(rm)) == n0 + 2 and not le_erro(dev) and no_commit(rm) == ["p-comum/mural.md"])
+            sujo = [l for l in git(["status", "--porcelain", "--untracked-files=all", "--", "p-comum"], rm)[1].splitlines()]
+            confere("pasta comum: depois do commit o git status dela fica limpo", sujo == [])
+            shutil.rmtree(comum / ".dreaming.lock"); shutil.rmtree(comum / ".rascunho"); (rm / ".gitignore").unlink()
+            # escopo project: mesma coisa no git do projeto, e a trava da branch de teste vale para a pasta comum
+            pm = proj / ".claude/agent-memory"
+            (pm / "p-dev").mkdir(parents=True); (pm / "p-comum/quadro").mkdir(parents=True)
+            (pm / "p-dev/MEMORY.md").write_text("x\n", encoding="utf-8"); (pm / "p-comum/mural.md").write_text("x\n", encoding="utf-8")
+            (pm / "p-comum/quadro/quadro.html").write_text("<html>", encoding="utf-8")
+            roda("p-dev", "project")
+            confere("pasta comum no escopo project: commit próprio no git do projeto, sem a página gerada",
+                    log(proj)[:2] == ["auto: pasta comum p", "auto: memória p-dev"] and no_commit(proj) == [".claude/agent-memory/p-comum/mural.md"])
+            git(["checkout", "-q", "-b", "teste/x"], proj); n0 = len(log(proj))
+            (pm / "p-comum/mural.md").write_text("y\n", encoding="utf-8"); roda("p-dev", "project")
+            confere("pasta comum no escopo project: em branch de teste não commita e avisa no ERRO_COMMIT do agente",
+                    len(log(proj)) == n0 and "pasta comum" in le_erro(pm / "p-dev") and "branch de teste" in le_erro(pm / "p-dev"))
+            git(["checkout", "-q", "-"], proj)
         # erros de uso: frase em português, sem "ok" enganoso nem traceback
         eu = lambda *args: subprocess.run([sys.executable, os.path.abspath(__file__), *args], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
         r = eu("--help")
@@ -533,9 +687,19 @@ def autoteste():
         r = eu("consolidado", "p", "user")
         confere("consolidado sem a contagem: mostra o uso e não grava nada (1)",
                 r.returncode == 1 and "consolidado <projeto>" in r.stderr and (comum / "dreaming.json").read_text(encoding="utf-8") == antes)
+        for ruim in (["abc"], ["+1 ~0"], ["+9999999 ~0 -0"], ["+1 ~0 -0", "extra"]):
+            r = eu("consolidado", "p", "user", *ruim)
+            confere(f"consolidado com contagem {ruim}: recusa e não grava nada (1)",
+                    r.returncode == 1 and "+N ~M -K" in r.stderr and (comum / "dreaming.json").read_text(encoding="utf-8") == antes)
+        for ruim in ("", "../x", "a/b", "..", "a" * 41):
+            r = eu("novidades", ruim, "p", "user")
+            confere(f"novidades com nome de agente '{ruim[:6]}': recusa (1)", r.returncode == 1 and "inválido" in r.stderr and not r.stdout)
+        confere("novidades com nome de agente comum continua rodando (0)", eu("novidades", "p-a.2_x", "p", "user").returncode == 0)
         antes = (comum / "mural.md").read_text(encoding="utf-8")
         r = eu("mural", "p-b", "p", "user", "src/api.py", "  ")
         confere("mural com texto vazio: recusa e não grava linha (1)", r.returncode == 1 and "vazio" in r.stderr and (comum / "mural.md").read_text(encoding="utf-8") == antes)
+        r = eu("mural", "p-b", "p", "user", "src/api.py", "mudei", "o contrato")
+        confere("mural com argumento a mais: recusa e não grava linha (1)", r.returncode == 1 and "a mais" in r.stderr and (comum / "mural.md").read_text(encoding="utf-8") == antes)
         r = eu("mural", "p-b", "p", "user", " ", "mudei o contrato")
         confere("mural com área vazia: recusa e não grava linha (1)", r.returncode == 1 and "vazia" in r.stderr and (comum / "mural.md").read_text(encoding="utf-8") == antes)
         buf = io.StringIO()
@@ -543,6 +707,14 @@ def autoteste():
             rc_s, rc_c = snapshot("naoexiste", "user"), consolidado("naoexiste", "user", "+0 ~0 -0")
         confere("snapshot de projeto que não existe: falha, sem 'ok'", rc_s == 1 and ": ok" not in buf.getvalue() and "FALHOU" in buf.getvalue())   # ": ok", não "ok": o caminho temporário do teste pode ter essas letras
         confere("consolidado de projeto que não existe: falha sem criar a pasta", rc_c == 1 and not (cfg / "agent-memory/naoexiste-comum").exists())
+        os.environ["CLAUDE_CONFIG_DIR"] = str(tmp / "semgit"); (tmp / "semgit/agent-memory/q-comum").mkdir(parents=True)
+        (tmp / "semgit/agent-memory/q-comum/mural.md").write_text("x\n", encoding="utf-8")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc_s = snapshot("q", "user")
+        os.environ["CLAUDE_CONFIG_DIR"] = str(cfg)
+        if sh.exists() and shutil.which("bash"):
+            confere("snapshot em memória que não é repositório git: falha numa linha só", rc_s == 1 and buf.getvalue().count("\n") == 1 and "não é um repositório git" in buf.getvalue())
         # minerar: sem sessão nova não é falha nem anuncia digests que não existem
         kit = tmp / "kit"; (kit / "scripts").mkdir(parents=True)
         grava_json(comum / "dreaming.json", dict(le_json(comum / "dreaming.json"), kit=str(kit)))
@@ -579,8 +751,15 @@ def main():
         if escopo not in ("user", "project", "local"):   # "local" passa: o commit_memoria.sh repassa o que o agente declarou
             print(f"memoria.py: escopo inválido: '{escopo}' (use user ou project)", file=sys.stderr)
             return 0 if cmd in ("parar", "gatilho") else 1
-        if cmd == "novidades": novidades(a[1], a[2], a[3])
+        if cmd == "novidades":
+            if not re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", a[1]) or not a[1].strip("."):
+                print("memoria.py novidades: nome de agente inválido (letras, números, ponto, hífen e sublinhado; até 40).", file=sys.stderr)
+                return 1
+            novidades(a[1], a[2], a[3])
         elif cmd == "mural":
+            if len(a) > 6:
+                print("memoria.py mural: argumento a mais (ponha a área e o texto entre aspas, um argumento cada). Nada gravado.", file=sys.stderr)
+                return 1
             if not a[5].strip():
                 print("memoria.py mural: o texto (o que mudou; por quê) veio vazio. Nada gravado.", file=sys.stderr)
                 return 1
@@ -599,7 +778,10 @@ def main():
         elif cmd == "consolidado":
             if not a[3].strip():                   # sem a contagem "+N ~M -K" (ou vazia) → uso, nada gravado
                 raise IndexError
-            return consolidado(a[1], a[2], a[3])
+            if len(a) > 4 or not re.fullmatch(r"\+\d{1,6} +~\d{1,6} +-\d{1,6}", a[3].strip()):
+                print('memoria.py consolidado: a contagem tem o formato "+N ~M -K" (um argumento só, entre aspas). Nada gravado.', file=sys.stderr)
+                return 1
+            return consolidado(a[1], a[2], a[3].strip())
         else: raise IndexError
     except IndexError:
         print(__doc__.strip(), file=sys.stderr)

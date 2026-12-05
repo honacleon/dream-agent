@@ -62,9 +62,8 @@ git -C "$repo" check-ignore -q -- "$spec/$sonda" \
   && falha "$spec está no .gitignore de $repo: a memória NÃO está sendo versionada. Tire a regra do .gitignore (ou use o escopo local)."
 # nada mudou na memória → nada a commitar, e nenhum alarme (mesmo em branch de teste ou HEAD destacado)
 [ -z "$(git -C "$repo" status --porcelain --untracked-files=all -- "${ps[@]}" 2>/dev/null)" ] && exit 0
-# identidade: a do git config ou, na falta dela, a do ambiente (GIT_AUTHOR_* e GIT_COMMITTER_*), que o git commit também aceita
-tem_id() { [ -n "$(git -C "$repo" config "user.$1")" ] || { [ -n "$2" ] && [ -n "$3" ]; }; }
-if ! tem_id name "$GIT_AUTHOR_NAME" "$GIT_COMMITTER_NAME" || ! tem_id email "$GIT_AUTHOR_EMAIL" "$GIT_COMMITTER_EMAIL"; then
+# identidade: pergunta ao próprio git (config, GIT_AUTHOR_*/GIT_COMMITTER_*, ou a que ele deduz da máquina); só acusa se o commit falharia
+if ! git -C "$repo" var GIT_AUTHOR_IDENT >/dev/null 2>&1 || ! git -C "$repo" var GIT_COMMITTER_IDENT >/dev/null 2>&1; then
   falha "git sem identidade em $repo. Rode: git -C \"$repo\" config user.name \"Seu Nome\" && git -C \"$repo\" config user.email \"voce@exemplo.com\""
 fi
 if [ "$escopo" = "project" ]; then

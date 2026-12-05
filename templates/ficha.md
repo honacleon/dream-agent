@@ -5,6 +5,9 @@
 | Campo | Valor | Status | Evidência |
 |---|---|---|---|
 | Nome | `<projeto>-<funcao>` | | |
+| Nome legível e papel em 1 frase | | | |
+| Descrição (`description`): quando acionar, em 1 a 2 frases | | | |
+| Cor (`color`) | blue | | |
 | Objetivo | | | |
 | Gatilho (proativo / sob demanda) | | | |
 | Entregável / pronto quando | | | |
@@ -20,6 +23,9 @@
 | Validação (comandos) | | | |
 | Modo teste: palavras e local | | | |
 | Quando chamar o usuário / formato | | | |
+| Estilo de resposta (entrevista 16) | | | |
+| Tarefas recorrentes, sem ser pedido (entrevista 18) | | | |
+| O que já deu errado com agentes e não pode repetir (entrevista 19) | | | |
 | Report aprovado (entrevista 8e): seções na ordem, números pedidos | <rascunho da mineração, item 10> | | |
 | Memória: user / project | <memoria.escopo_padrao> | | |
 | Ferramentas / MCPs / skills / agentes | | | |

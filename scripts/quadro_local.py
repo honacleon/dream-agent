@@ -150,7 +150,20 @@ def _pedidos(card: dict) -> list[dict]:
         return pedidos
     for e in card.get("eventos", []):
         pedidos = [] if e["quem"] == "agente" else [*pedidos, e]
-    return pedidos
+    return [e for e in pedidos if not e.get("terminal")]  # "abri no terminal" é aviso, não pedido: não devolve o card ao agente nem dispara execução
+
+
+def _no_terminal(card: dict) -> bool:
+    """O dono abriu este card no terminal e ainda não registrou o resultado."""
+    aberto = False
+    for e in card.get("eventos", []):
+        aberto = True if e.get("terminal") else False if e.get("resolvido") else aberto
+    return aberto
+
+
+def _fala(p: dict) -> str:
+    """Um comentário do dono como o agente lê."""
+    return ("DONO AUTORIZA: " if p.get("autoriza") else "DONO RESOLVEU NO TERMINAL: " if p.get("resolvido") else "DONO PEDE: ") + p["texto"].strip()
 
 
 def _git(cwd: Path, *args: str) -> tuple[int, str]:
@@ -313,7 +326,7 @@ class Quadro:
             raise Recusa(2, "quadro: dúvida se responde com `responder <chave> <n|0> [comentário]` (ou pela lista na página)")
         agora = datetime.now().strftime("%Y-%m-%d %H:%M")
         card["eventos"].append({"quem": "dono", "nome": "dono", "quando": agora, "texto": texto.strip(), "lido": False,
-                                **({"autoriza": True} if autoriza else {})})  # fmt: skip
+                                **({"autoriza": True} if autoriza else {"resolvido": True} if _no_terminal(card) else {})})  # fmt: skip
         card.update(coluna=AGUARDANDO, atualizado=agora)
         self._salvar(card)
         calado or print(f"comentário registrado em [{chave}]; o card foi para `{AGUARDANDO}`")
@@ -511,9 +524,10 @@ class Quadro:
         duvida = f'{sys.executable} {os.path.abspath(__file__)} pergunta {chave} "<pergunta>" --opcao "<título>|<explicação>" --opcao "…" --recomendo <n>'
         trava, texto, erro, dados = self.pasta / f".exec-{c['agente']}.lock", "", "", {}
         try:
-            falado = "\n\n".join(("DONO AUTORIZA: " if p.get("autoriza") else "") + p["texto"] for p in pend)
-            if any(p.get("autoriza") for p in pend):
-                falado += "\n\n" + AUTORIZADO
+            falado = "\n\n".join(_fala(p) if p.get("autoriza") or p.get("resolvido") else p["texto"] for p in pend)
+            for marca, regra in (("autoriza", AUTORIZADO), ("resolvido", RESOLVIDO)):
+                if any(p.get(marca) for p in pend):
+                    falado += "\n\n" + regra
             if ex.get("sessao"):
                 prompt = f"O dono respondeu no card [{chave}]:\n\n{falado}\n\nContinue o trabalho a partir daí." + (
                     "\nLembrete: o código só começa depois que o dono aprovar o plano. Se ele ainda não aprovou acima, ajuste o plano "
@@ -623,7 +637,7 @@ class Quadro:
 
     def pedidos(self) -> None:
         for c in self.cards():
-            if _pedidos(c) and c["coluna"] != AGUARDANDO:
+            if _pedidos(c) and c["coluna"] != AGUARDANDO and not _no_terminal(c):  # com o dono no terminal, o card fica onde ele pôs
                 antes, c["coluna"] = c["coluna"], AGUARDANDO
                 self._salvar(c)
                 print(f"aguardando agente: [{c['chave']}] {c['titulo']} (estava em {antes})")
@@ -651,13 +665,20 @@ class Quadro:
             if robos:
                 print("última resposta: " + " ".join(robos[-1]["texto"].split())[:300])
             for p in pedidos:
-                print(("DONO AUTORIZA: " if p.get("autoriza") else "DONO PEDE: ") + p["texto"].strip())
-            if any(p.get("autoriza") for p in pedidos):
-                print(AUTORIZADO)
+                print(_fala(p))
+            for marca, regra in (("autoriza", AUTORIZADO), ("resolvido", RESOLVIDO)):
+                if any(p.get(marca) for p in pedidos):
+                    print(regra)
+            if _no_terminal(c):
+                print(ESPERE)
             print("---")
 
 
 # vai junto de toda autorização: agente criado antes deste texto existir no template também recebe a regra
+RESOLVIDO = ("(DONO RESOLVEU NO TERMINAL é um registro, não um pedido: o dono já fez isso numa sessão dele. Não refaça. Confira o que ele "
+             "descreve, diga no card o que ficou de pé ou o que ainda falta, feche o card se nada faltar, e anote na sua memória o que o dono fez e por quê.)")
+ESPERE = ("DONO NO TERMINAL: o dono abriu este card numa sessão dele e está resolvendo por lá. Não mexa neste assunto nem responda no card "
+          "até aparecer o registro dele (DONO RESOLVEU NO TERMINAL).")
 AUTORIZADO = ("(DONO AUTORIZA é a ordem do dono para o que está escrito: vale só neste card e só para isso, e libera o que o seu texto "
               "manda parar e pedir a ele. Não estenda a outra ação nem a outro card. A guarda continua valendo: se ela barrar, não contorne; "
               "escreva no card o comando exato para ele rodar. Ao terminar, diga no card o que rodou e o resultado, e anote na sua memória "
@@ -1712,9 +1733,9 @@ def _colunas(cards: list[dict], interativo: bool = False) -> str:
             sigla = e((agente.split("-", 1)[-1] or agente)[:2].upper())
             matiz = int(hashlib.sha256(agente.encode()).hexdigest()[:4], 16) % 360
             conversa = "".join(
-                f'<div class="msg {"dono" if ev["quem"] == "dono" else "agente"}{" aut" if ev.get("autoriza") or ev.get("terminal") else ""}"><div class="quem">'
+                f'<div class="msg {"dono" if ev["quem"] == "dono" else "agente"}{" aut" if ev.get("autoriza") or ev.get("terminal") or ev.get("resolvido") else ""}"><div class="quem">'
                 f'{"você" if ev["quem"] == "dono" else e(ev.get("nome", ""))} · <span title="{e(ev.get("quando", ""))}">{e(_quando(ev.get("quando", "")))}</span>'
-                f'{" · lido" if ev["quem"] == "dono" and ev.get("lido") else ""}{" · <b>autorização</b>" if ev.get("autoriza") else " · <b>no terminal</b>" if ev.get("terminal") else ""}</div><div class="balao">{_md(ev.get("texto", ""))}</div></div>'
+                f'{" · lido" if ev["quem"] == "dono" and ev.get("lido") else ""}{" · <b>autorização</b>" if ev.get("autoriza") else " · <b>no terminal</b>" if ev.get("terminal") else " · <b>resolvido no terminal</b>" if ev.get("resolvido") else ""}</div><div class="balao">{_md(ev.get("texto", ""))}</div></div>'
                 for ev in c.get("eventos", [])[-20:]
             )
             aberto, n = " open" if nome in COLUNAS[:2] else "", len(c.get("eventos", []))
@@ -2202,6 +2223,21 @@ def _autoteste() -> int:
             assert ct["coluna"] == "Fazendo" and ct["eventos"][-1]["texto"] == NO_TERMINAL and "<b>no terminal</b>" in pede(f"/cards?t={tk}")[1]
             pede("/terminal", ok, b'{"chave": "api"}')  # clicar de novo não repete o aviso
             assert sum(1 for ev in q._ler("api")["eventos"] if ev.get("terminal")) == 1
+            # o aviso não é pedido: `pedidos` (que o agente roda ao acordar) não tira o card de Fazendo; o agente lê que deve esperar
+            pend_antes = len(_pedidos(q._ler("api")))
+            with contextlib.redirect_stdout(io.StringIO()) as visto:
+                q.pedidos()
+                q.ver()
+            assert q._ler("api")["coluna"] == "Fazendo" and ESPERE in visto.getvalue() and NO_TERMINAL not in visto.getvalue()
+            # o registro do dono chega como registro, com a regra junto, e devolve o card ao agente
+            q.comentar("api", "Resolvido no terminal: refiz as 4 buscas", calado=True)
+            ct = q._ler("api")
+            assert ct["eventos"][-1].get("resolvido") and ct["coluna"] == AGUARDANDO and len(_pedidos(ct)) == pend_antes + 1 and not _no_terminal(ct)
+            with contextlib.redirect_stdout(io.StringIO()) as visto:
+                q.ver()
+            assert "DONO RESOLVEU NO TERMINAL: Resolvido no terminal: refiz as 4 buscas" in visto.getvalue() and RESOLVIDO in visto.getvalue() and ESPERE not in visto.getvalue()
+            q.comentar("api", "comentário comum depois", calado=True)
+            assert "resolvido" not in q._ler("api")["eventos"][-1] and "<b>resolvido no terminal</b>" in pede(f"/cards?t={tk}")[1]
             assert st == 200 and cmd.startswith(f"cd {shlex.quote(str(q.origem))} && claude ") and "api.json" in cmd and shlex.split(cmd)[3] == "claude"
             assert pede("/terminal", ok, b'{"chave": "nao-existe"}')[0] == 400 and pede("/terminal", {"X-Quadro-Token": "x"}, b'{"chave": "api"}')[0] == 403
             srv.shutdown()

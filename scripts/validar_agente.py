@@ -95,6 +95,8 @@ def main():
         falha(f"arquivo do agente não encontrado: {arq} (passe o caminho do .md, ex.: <projeto>/.claude/agents/<nome>.md)"); return fim()
     if a.kit and not (Path(a.kit) / "CONFIG.md").exists():
         falha(f"--kit: {a.kit} não é a pasta do kit (sem CONFIG.md)"); return fim()
+    if a.projeto is not None and not Path(a.projeto).is_dir():
+        falha(f"--projeto: a pasta não existe: {a.projeto or '(vazio)'}"); return fim()
     cfgdir = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude").resolve()
     if a.projeto:
         proj = Path(a.projeto).resolve()
@@ -414,6 +416,8 @@ def autoteste():
         assert "AVISO  comentário do molde sobrou" in saida and "AVISO  sem a seção '## Como escrever para o usuário'" in saida, saida
         rc, saida = valida(bom, "--kit", str(Path(tmp) / "nao-existe"))
         assert rc == 1 and "FALHA  --kit" in saida, saida
+        rc, saida = valida(bom, "--projeto", str(Path(tmp) / "nao-existe"))
+        assert rc == 1 and "FALHA  --projeto: a pasta não existe" in saida, saida
         # confiança: sem .claude.json diz que não deu para conferir; com ele e sem o aceite, que a pasta não é confiável
         assert "não deu para conferir" in valida(bom)[1] and "ainda não marcada" not in valida(bom)[1]
         (Path(tmp) / "cfg").mkdir()

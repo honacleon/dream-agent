@@ -63,6 +63,23 @@ if [ "$escopo" = "project" ]; then
   fi
 fi
 
+# Segredo na memória não vai para o git (guia 05): com arquivo de segredo ou token colado numa nota, NADA é commitado e o
+# ERRO_COMMIT diz qual arquivo. Só olha o que mudou ou é novo; some o segredo, a memória volta a ser commitada sozinha.
+suspeitos=""
+while IFS= read -r -d '' f; do
+  [ -f "$repo/$f" ] || continue
+  case "$(basename "$f")" in
+    .env.example|.env.sample|.env.template|.env.dist) ;;
+    .env|.env.*|*.env|id_rsa|id_ed25519|id_ecdsa|*.pem|*.key|.netrc|.pgpass|credentials.json|.credentials.json|.git-credentials|.token|secrets.json|secrets.yml|secrets.yaml|secrets.toml)
+      suspeitos="$suspeitos"$'\n'"  $f (nome de arquivo de segredo)"; continue ;;
+  esac
+  if grep -Eq -e '-----BEGIN [A-Z ]*PRIVATE KEY-----' -e 'sk-ant-[A-Za-z0-9_-]{20,}' -e 'sk-[A-Za-z0-9]{32,}' -e 'gh[pousr]_[A-Za-z0-9]{30,}' \
+       -e 'github_pat_[A-Za-z0-9_]{30,}' -e 'AKIA[0-9A-Z]{16}' -e 'xox[baprs]-[A-Za-z0-9-]{10,}' -e 'AIza[0-9A-Za-z_-]{35}' -- "$repo/$f" 2>/dev/null; then
+    suspeitos="$suspeitos"$'\n'"  $f (parece conter um token ou chave)"
+  fi
+done < <(git -C "$repo" ls-files -z --others --modified --exclude-standard -- "$spec" 2>/dev/null)
+[ -n "$suspeitos" ] && falha "segredo na memória: NADA foi commitado. Tire o arquivo da pasta ou apague o trecho (na memória anota-se ONDE o segredo fica, nunca o valor) e avise o usuário:$suspeitos"
+
 saida="$(git -C "$repo" add -A -- "$spec" 2>&1)" || { git -C "$repo" reset -q -- "$spec" 2>/dev/null; falha "git add falhou: $saida"; }
 if git -C "$repo" diff --cached --quiet -- "$spec"; then rm -f "$erro"; exit 0; fi
 for tentativa in 1 2 3; do   # outra sessão commitando ao mesmo tempo (index.lock) → espera e tenta de novo

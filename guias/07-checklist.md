@@ -108,7 +108,7 @@ Resumo curto ao usuário:
 - Arquivos criados (caminhos).
 - Como invocar: "use o agente <nome> para…", `@<nome>`, ou `claude --agent <nome>` para usá-lo como sessão principal.
 - O que ele faz sozinho / o que ele pergunta / o que ele nunca faz (3 linhas).
-- Agente "só leitura": diga sem rodeio que isso está só no texto dele. O Claude Code libera `Edit`/`Write` por causa da memória e o `Bash` também grava; o kit não tem trava por agente. A alternativa real: se nenhum agente deve escrever num caminho, pôr o caminho em `proteger_escrita` do projeto (passo 4).
+- Agente "só leitura": diga sem rodeio que isso está só no texto dele. O Claude Code libera `Edit`/`Write` por causa da memória e o `Bash` também grava; o kit não tem trava por agente. A alternativa real vai **na mesma frase** do resumo, com o nome da chave: "se nenhum agente deve escrever em `<caminho>`, eu ponho esse caminho em `proteger_escrita` do projeto e aí a guarda trava" (passo 4).
 - Quantos itens de memória foram semeados e os 3 mais importantes.
 - Como a memória se mantém: ele anota ao trabalhar, avisa os outros agentes pelo mural, e o dreaming do projeto roda sozinho quando vence (diga os números de `dreaming.*` em uma frase e onde ver o que ficou esperando decisão: `pendencias.md` ou o quadro).
 - Resultado do validador e avisos ⚠️.

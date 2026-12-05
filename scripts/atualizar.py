@@ -35,13 +35,15 @@ def _igual(a: Path, b: Path) -> bool:
 
 
 def pastas(candidatas: list[Path]) -> list[Path]:
-    """Cada pasta (checkout ou worktree) com agente do kit, sem repetir: link para a mesma pasta conta uma vez."""
+    """Cada pasta (checkout ou worktree) com agente do kit, sem repetir: link para a mesma pasta conta uma vez.
+    As cópias de trabalho das tarefas do quadro (<projeto>/.claude/worktrees/<tarefa>) ficam de fora: guardam uma cópia
+    antiga dos agentes, somem com a tarefa e não são instalação a atualizar."""
     vistas, saida = set(), []
     for c in candidatas:
         raiz = ql._raiz_de(c, Path.home()) if c.is_dir() else None
         for p in ql._checkouts(raiz) if raiz else []:
             p = p.resolve()
-            if p in vistas or not p.is_dir():
+            if p in vistas or not p.is_dir() or (p.parent.name == "worktrees" and p.parent.parent.name == ".claude"):
                 continue
             vistas.add(p)
             if any(MARCA in f.read_text(encoding="utf-8", errors="replace") for f in (p / ".claude" / "agents").glob("*.md")):
@@ -155,6 +157,10 @@ def autoteste() -> int:
         (tmp / "link").symlink_to(proj)
         achadas = pastas([proj, tmp / "link", tmp / "nao-existe"])
         assert achadas == [proj], achadas
+        tarefa = proj / ".claude" / "worktrees" / "t1"          # cópia de trabalho de uma tarefa do quadro: fica fora da lista
+        assert ql._git(proj, "worktree", "add", "-q", "-b", "t1", str(tarefa))[0] == 0 and (tarefa / ".claude" / "agents" / "p-dev.md").is_file()
+        assert pastas([proj]) == [proj], pastas([proj])
+        assert ql._git(proj, "worktree", "remove", "--force", str(tarefa))[0] == 0 and ql._git(proj, "branch", "-D", "t1")[0] == 0
         s = situacao(proj)
         assert s["agentes"] == ["p-dev"] and s["velhos"] == [".claude/hooks/guarda.py", ".claude/hooks/memoria.py"], s
         assert s["texto"] == {"p-dev": [PARTES["## Como escrever para o usuário"]]}, s["texto"]
@@ -191,7 +197,6 @@ def autoteste() -> int:
         assert _igual(q, KIT / "scripts" / "quadro.py") and not _igual(q, KIT / "scripts" / "quadro_local.py")
         q.write_text("echo velho\n", encoding="utf-8")  # não se parece com nenhum dos dois: vale o do molde (local)
         assert _fonte(proj, "quadro_local.py", ".claude/quadro.py").name == "quadro_local.py"
-    print("autoteste do atualizar: tudo OK")
     return 0
 
 
@@ -200,8 +205,15 @@ def main() -> int:
     ap.add_argument("--aplicar", metavar="PASTA", help="recopia os scripts do kit nessa pasta, testa e commita")
     ap.add_argument("--autoteste", action="store_true")
     a = ap.parse_args()
+    if a.aplicar is not None and not a.aplicar.strip():
+        ap.error("--aplicar precisa da pasta (ex.: --aplicar /caminho/do/projeto)")
+    if a.aplicar and a.autoteste:
+        ap.error("--aplicar e --autoteste não combinam: use um de cada vez")
     if a.autoteste:
-        return autoteste()
+        with contextlib.redirect_stdout(io.StringIO()):         # as mensagens do aplicar de dentro do teste não são para o dono
+            autoteste()
+        print("autoteste do atualizar: tudo OK")
+        return 0
     if a.aplicar:
         return aplicar(Path(a.aplicar).resolve())
     print(relatorio([situacao(p) for p in pastas([*ql._pastas_conhecidas(), Path.cwd()])]))

@@ -16,7 +16,7 @@
 | 5 | Protocolo de memória | | | |
 | 6 | Anti-repetição | | | |
 | 7 | Evolução de regras | | | |
-| 8 | Regras desatualizadas | | | |
+| 8 | Regra desatualizada | | | |
 | 9 | Modo teste | | | |
 | 10 | Autonomia | | | |
 | 11 | Segurança | | | |

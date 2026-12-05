@@ -166,6 +166,22 @@ def _config() -> Path:
     return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
 
 
+def _confiavel(pasta: Path) -> bool | None:
+    """A pasta (ou uma acima dela) passou pelo diálogo de confiança do Claude Code? Sem isso os hooks do agente NÃO rodam, calados:
+    nem a guarda, nem o commit da memória (medido). None = não deu para saber (arquivo ausente ou ilegível): não acusa."""
+    cj = Path(os.environ["CLAUDE_CONFIG_DIR"]) / ".claude.json" if os.environ.get("CLAUDE_CONFIG_DIR") else Path.home() / ".claude.json"
+    try:
+        projs = json.loads(cj.read_text(encoding="utf-8")).get("projects", {})
+    except (OSError, ValueError, AttributeError):
+        return None
+    alvo = str(pasta.resolve())
+    return any(isinstance(v, dict) and v.get("hasTrustDialogAccepted") and (alvo == k or alvo.startswith(k.rstrip("/") + "/")) for k, v in projs.items())
+
+
+SEM_CONFIANCA = ("a pasta `{pasta}` ainda não passou pelo diálogo de confiança do Claude Code. Sem isso a guarda do agente não roda e a "
+                 "memória não é commitada, sem aviso nenhum. Abra o Claude Code nela uma vez (`cd {pasta} && claude`), aceite o diálogo e feche.")
+
+
 def _pasta(inicio: Path | None = None) -> tuple[Path, dict, Path, Path]:
     """Pasta dos cards: sempre a da checkout principal, para a worktree de uma tarefa ver o mesmo quadro."""
     inicio = inicio or Path.cwd()
@@ -417,6 +433,8 @@ class Quadro:
     def _preparar(self, card: dict) -> None:
         """Worktree da tarefa dentro do projeto: é ali que os hooks do agente (a guarda) valem."""
         chave, ex = card["chave"], card["execucao"]
+        if _confiavel(self.origem) is False:
+            raise Recusa(3, "Não comecei: " + SEM_CONFIANCA.format(pasta=self.origem) + " Depois comente aqui.")
         agente = self.origem / ".claude" / "agents" / f"{card['agente']}.md"
         if _git(self.origem, "ls-files", "--error-unmatch", str(agente))[0]:
             raise Recusa(3, f"O agente {card['agente']} não está commitado no git, então a cópia de trabalho da tarefa nasceria "
@@ -1216,6 +1234,8 @@ backdrop-filter:blur(14px) saturate(1.2);-webkit-backdrop-filter:blur(14px) satu
 .pn .rel .balao ul{padding-left:18px}.pn .rel .balao li{margin:3px 0}.pn .rel .balao{background:none;border:0;padding:0;box-shadow:none}
 .pn .rel h3{margin-bottom:12px}.pn .rel h3 span{border:0;padding:0;font-size:12.5px}.pn .rel .balao h4{margin-top:18px}
 .pn .ags{grid-template-columns:minmax(0,1fr);gap:8px;max-width:980px}
+.alerta{margin:0 0 24px;padding:14px 18px;border:1px solid color-mix(in srgb,var(--voce) 55%,transparent);border-radius:14px;background:color-mix(in srgb,var(--voce) 9%,transparent);max-width:980px}
+.alerta b{display:block;color:var(--voce);margin-bottom:4px}
 .pn .ags{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:14px;max-width:none}
 .pn .agc{display:flex;flex-direction:column;gap:10px;padding:18px 20px;min-height:100%}
 .agc .agt{display:flex;align-items:center;gap:10px;overflow:visible}.agc .agt b{margin:0;font-size:16.5px;color:var(--tx)}
@@ -1518,6 +1538,10 @@ def _tela(painel: "Painel", f: dict[str, str]) -> dict:
         miolo = _visao_agente(painel, p, a) if a in painel.projetos[p]["arquivos"] else '<h1 class="pg">Agentes</h1>' + _visao_projetos(painel, p)
     else:
         v, miolo = "status", '<h1 class="pg">Status</h1>' + _visao_status(painel, p)
+    arqs = painel.projetos[p]["arquivos"]
+    onde = next(iter(arqs.values())).parents[2] if arqs and p != GLOBAIS else None  # a pasta de onde os agentes rodam
+    if onde and _confiavel(onde) is False:
+        miolo = f'<div class="alerta"><b>Guarda desligada neste projeto.</b> {_md_linha("A" + SEM_CONFIANCA.format(pasta=onde)[1:])}</div>' + miolo
     return {"p": p, "lado": _lado(painel, p, v, a if v == "agentes" else ""), "miolo": miolo}
 
 
@@ -2392,6 +2416,20 @@ def _autoteste() -> int:
                 assert r_ok[0] == 200 and "commit em so-agentes" in r_ok[1], r_ok
                 assert _git(so_ag, "log", "--format=%s", "--name-only")[1].split() == ["painel:", "x:", "edita", "regras.md", ".claude/agent-memory/x/regras.md"]
                 assert "outro.txt" in _git(so_ag, "status", "--short")[1]  # o resto da pasta fica como estava
+                # confiança da pasta: sem ela os hooks não rodam; o painel avisa e o despacho recusa. Sem o arquivo, não acusa
+                cj = Path(os.environ["CLAUDE_CONFIG_DIR"]) / ".claude.json"
+                assert _confiavel(so_ag) is None and "Guarda desligada" not in tela(p="so-agentes", v="agentes")["miolo"]
+                cj.parent.mkdir(parents=True, exist_ok=True)
+                cj.write_text(json.dumps({"projects": {str(so_ag.resolve().parent): {"hasTrustDialogAccepted": False}}}), encoding="utf-8")
+                assert _confiavel(so_ag) is False and "Guarda desligada" in tela(p="so-agentes", v="agentes")["miolo"]
+                try:
+                    Quadro._preparar(type("Q", (), {"origem": so_ag})(), {"chave": "k", "execucao": {}, "agente": "x"})
+                    raise AssertionError("despachou em pasta sem confiança")
+                except Recusa as r:
+                    assert r.codigo == 3 and "diálogo de confiança" in str(r)
+                cj.write_text(json.dumps({"projects": {str(so_ag.resolve().parent): {"hasTrustDialogAccepted": True}}}), encoding="utf-8")
+                assert _confiavel(so_ag) is True and "Guarda desligada" not in tela(p="so-agentes", v="agentes")["miolo"]  # confiar na pasta de cima vale
+                cj.unlink()
                 # alinhar: roda a manutenção do kit na pasta do agente, com teto, e guarda a resposta para a tela
                 assert pede("POST", "/alinhar", {"projeto": GLOBAIS, "agente": "x"}, tk)[0] == 400 and 'id="alinhar"' in _visao_agente(pn, "so-agentes", "x")
                 if (Path(__file__).resolve().parent.parent / "SKILL.md").is_file():  # copiado para um projeto, o quadro não tem o kit ao lado

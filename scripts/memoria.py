@@ -445,6 +445,21 @@ def autoteste():
         confere("arquivar-diarios: diário sai de diario/ e fica em arquivo/diario/", not list((mem / "diario").glob("*.md")) and len(list((mem / "arquivo/diario").glob("*.md"))) == 2)
         confere("consolidado: grava a data de hoje e apaga o rascunho", ultima("p", "user") == str(dt.date.today()) and not (comum / ".rascunho").exists())
         confere("consolidado: um commit com a mensagem do dreaming", "dreaming p" in git(["log", "-1", "--pretty=%s"], cfg / "agent-memory")[1])
+        # commit da memória: segredo (pelo nome do arquivo ou pelo conteúdo) trava o commit inteiro e o ERRO_COMMIT diz qual
+        sh = Path(os.path.abspath(__file__)).parent / "commit_memoria.sh"
+        if sh.exists() and shutil.which("bash"):
+            def commita():
+                subprocess.run(["bash", str(sh), mem.name, "user"], stdin=subprocess.DEVNULL, timeout=120)
+                return git(["rev-list", "--count", "HEAD"], cfg / "agent-memory")[1].strip(), (mem / "ERRO_COMMIT").read_text(encoding="utf-8") if (mem / "ERRO_COMMIT").exists() else ""
+            for arq, texto in ((".env", "API=1"), ("nota.md", "token sk-ant-api03-" + "a" * 30)):
+                n0 = commita()[0]
+                (mem / arq).write_text(texto, encoding="utf-8")
+                n1, erro = commita()
+                confere(f"commit da memória: {arq} com segredo não é commitado", n1 == n0 and arq in erro and "segredo" in erro)
+                (mem / arq).unlink()
+            (mem / "nota.md").write_text("- a chave da API fica no .env do projeto\n", encoding="utf-8")
+            n2, erro = commita()
+            confere("commit da memória: sem segredo volta a commitar e limpa o erro", int(n2) == int(n0) + 1 and not erro)
     print(f"\nautoteste da memória: {'FALHOU: ' + '; '.join(falhas) if falhas else 'tudo OK'}")
     return 1 if falhas else 0
 

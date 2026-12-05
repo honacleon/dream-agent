@@ -197,6 +197,26 @@ def _gravar(arq: Path, texto: str) -> None:
     os.replace(tmp, arq)
 
 
+NO_TERMINAL = "Abri este card no terminal e estou resolvendo por lá. Não refaça nem responda até eu registrar aqui o que foi feito."
+
+
+def _abrir_terminal(cmd: str) -> bool:
+    """Roda o comando numa aba nova do Windows Terminal (WSL). Onde não dá, devolve False e a página copia o comando."""
+    wt, distro = shutil.which("wt.exe"), os.environ.get("WSL_DISTRO_NAME")
+    if not wt or not distro or os.environ.get("QUADRO_SEM_TERMINAL"):
+        return False
+    fd, arq = tempfile.mkstemp(prefix="quadro-", suffix=".sh")  # por arquivo: `;` e aspas do comando não sobrevivem à linha do wt.exe
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(f'rm -f -- "$0"\n{cmd}\nexec bash -i\n')  # ao sair do claude, a aba fica num shell na pasta
+    try:  # shell de login: é ele que põe o `claude` no PATH
+        subprocess.Popen([wt, "-w", "0", "nt", "wsl.exe", "-d", distro, "--", "bash", "-li", arq],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)  # fmt: skip
+    except OSError:
+        os.unlink(arq)
+        return False
+    return True
+
+
 def _card_ok(card: object, nome: str) -> bool:
     """Card é arquivo que agente também escreve: só vale o que tem a forma certa e a chave igual ao nome do arquivo
     (uma `chave` com `../` faria o quadro gravar fora da pasta)."""
@@ -287,6 +307,12 @@ class Quadro:
         prompt = (f"Vou resolver com você o card [{chave}] do quadro: “{card.get('titulo', '')}” (agente {card.get('agente') or '-'}). "
                   f"Leia a conversa inteira em {self.pasta / (chave + '.json')} e me diga o que falta antes de mexer. "
                   f"Ao terminar, registre o que foi feito com:\n{registro}\n(o agente lê isso ao acordar e anota na memória dele).")
+        # o card passa a dizer que o dono está nisso: o agente vê ao acordar e não atropela; quem olha o quadro vê em Fazendo
+        if not (card["eventos"] and card["eventos"][-1].get("terminal")):
+            agora = datetime.now().strftime("%Y-%m-%d %H:%M")
+            card["eventos"].append({"quem": "dono", "nome": "dono", "quando": agora, "texto": NO_TERMINAL, "lido": False, "terminal": True})
+            card.update(coluna="Fazendo", atualizado=agora)
+            self._salvar(card)
         return f"cd {shlex.quote(str(pasta))} && claude {shlex.quote(prompt)}"
 
     # ── tarefa pontual ──
@@ -612,6 +638,12 @@ AUTORIZADO = ("(DONO AUTORIZA é a ordem do dono para o que está escrito: vale 
               "escreva no card o comando exato para ele rodar. Ao terminar, diga no card o que rodou e o resultado, e anote na sua memória "
               "o que foi autorizado, quando e o que você fez.)")
 GLOBAIS = "(globais)"
+DOCA = 4  # orbes de projeto que cabem na barra; passando disso, o último vira "+N" e abre a busca
+ICONES = {n: f'<svg viewBox="0 0 24 24" aria-hidden="true">{d}</svg>' for n, d in (
+    ("status", '<path d="M4 19V10M10 19V5M16 19v-7M21 19H3"/>'),
+    ("quadro", '<rect x="3.5" y="4" width="17" height="16" rx="2.5"/><path d="M9.5 4v16M15 4v9"/>'),
+    ("agentes", '<circle cx="9" cy="8" r="3.2"/><path d="M3 19c.6-3.2 3-5 6-5s5.4 1.8 6 5M16 5.2a3 3 0 010 5.6M18 14.3c1.7.7 2.7 2.3 3 4.7"/>'))}
+CORES = ("#e8c95a", "#e8836b", "#7fc8a0", "#6fa8e8", "#a58be8", "#e07ab0")  # uma por agente, na ordem do projeto; apagadas para conviver com o dourado
 MODELO_STATUS = """## O que foi feito
 
 ## Números
@@ -880,7 +912,7 @@ class Painel:
         return [p["quadro"] for p in self.projetos.values() if p["quadro"]]
 
     def cards(self, projeto: str = "", agente: str = "") -> list[dict]:
-        saida = [{**c, "projeto": nome} for nome, p in self.projetos.items() if p["quadro"] and projeto in ("", nome) for c in p["quadro"].cards()]
+        saida = [{**c, "projeto": nome, "cor": _cor(p, c.get("agente") or "-")} for nome, p in self.projetos.items() if p["quadro"] and projeto in ("", nome) for c in p["quadro"].cards()]
         return sorted((c for c in saida if agente in ("", c.get("agente"))), key=lambda c: c.get("atualizado", ""), reverse=True)
 
     def agentes(self) -> dict[str, list[str]]:
@@ -1015,7 +1047,7 @@ border-radius:11px;background:var(--gelo)}label.op:has(input){cursor:pointer}
 .elo{display:inline;background:transparent;color:var(--ac2);font-weight:500;padding:0;border-radius:4px;text-decoration:underline;text-underline-offset:2px}.elo:hover{background:transparent;color:var(--tx)}
 .esperam{max-width:980px;clear:both}.esperam ul{margin:0;padding-left:18px}.esperam small{display:block;color:var(--mut);font-weight:400}
 .pn{--bg:#05070b;--gelo:rgba(206,228,255,.05);--gelo2:rgba(206,228,255,.1);--lin:rgba(206,228,255,.12);--mut:rgba(214,228,248,.64);
-display:grid;grid-template-columns:244px minmax(0,1fr);min-height:100vh;font-variant-numeric:tabular-nums;caret-color:var(--ac2);
+display:grid;grid-template-columns:288px minmax(0,1fr);min-height:100vh;font-variant-numeric:tabular-nums;caret-color:var(--ac2);
 background:radial-gradient(1100px 620px at 8% -12%,rgba(86,150,255,.13),transparent 62%),radial-gradient(900px 520px at 104% 4%,rgba(110,214,255,.06),transparent 58%),var(--bg) fixed}
 .pn ::selection{background:rgba(98,163,255,.34);color:#fff}.pn *{scrollbar-width:thin;scrollbar-color:rgba(206,228,255,.2) transparent}
 .pn button:focus-visible,.pn summary:focus-visible,.pn textarea:focus-visible,.pn select:focus-visible,.pn input:focus-visible{outline:2px solid var(--ac2);outline-offset:2px}
@@ -1025,20 +1057,73 @@ backdrop-filter:blur(18px) saturate(1.25);-webkit-backdrop-filter:blur(18px) sat
 .pn .estado{margin:0;padding:0;border:0;background:none;font-size:12.5px}
 .rot{font-size:12px;font-weight:600;color:var(--mut);padding:0 10px;margin:0 0 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rot.seg{margin-top:26px;padding-top:20px;border-top:1px solid var(--lin);color:var(--tx);font-size:18px;font-weight:700;letter-spacing:-.01em}
-#lado>.rot:first-child{font-size:14.5px;color:var(--tx);opacity:.85}
 .it{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:transparent;color:var(--mut);font-weight:450;font-size:13.5px;padding:7px 10px;
 border:1px solid transparent;border-radius:9px;transition:background-color .16s cubic-bezier(.16,1,.3,1),color .16s cubic-bezier(.16,1,.3,1)}
 .it:hover{background:var(--gelo);color:var(--tx)}.it.sel{background:transparent;color:var(--gl);font-weight:600}
-/* From Uiverse.io by Smit-Prajapati - https://uiverse.io/Smit-Prajapati/quick-panther-98
+/* Barra lateral: doca de orbes e cartão do projeto aberto, na cor dele.
+   Anel de cor do cartão: ideia de
+   From Uiverse.io by Cksunandh - https://uiverse.io/Cksunandh/loud-crab-37
+   MIT License, Copyright (c) Cksunandh (Sunandh ck)
+   Deslizante dos agentes:
+   From Uiverse.io by Smit-Prajapati - https://uiverse.io/Smit-Prajapati/quick-panther-98
    MIT License, Copyright (c) Smit-Prajapati (Smit Prajapati)
-   Adaptado: o "glider" desliza até o item escolhido da barra lateral (um por grupo: projeto e tela), posicionado pelo JS. */
-#lado{position:relative;--gl:#f7e479;--gl-op:#f7e4791c}.it.sel{--gl:#f7e479}
-#lado .gtrilho{position:absolute;left:0;top:0;width:1px;background:linear-gradient(0deg,rgba(0,0,0,0) 0%,rgba(27,27,27,1) 50%,rgba(0,0,0,0) 100%);pointer-events:none}
-#lado .gl{position:absolute;left:0;top:0;width:1px;pointer-events:none;background:linear-gradient(0deg,rgba(0,0,0,0) 0%,var(--gl) 50%,rgba(0,0,0,0) 100%);
-transition:transform .5s cubic-bezier(.37,1.95,.66,.56),height .3s ease}
-#lado .gl::before{content:"";position:absolute;height:60%;width:300%;top:50%;transform:translateY(-50%);background:var(--gl);filter:blur(10px)}
-#lado .gl::after{content:"";position:absolute;left:0;height:100%;width:150px;background:linear-gradient(90deg,var(--gl-op) 0%,rgba(0,0,0,0) 100%)}
-#lado .it{transition:all .3s ease-in-out}
+   Adaptado: um só deslizante, que vai até o agente escolhido e pega a cor dele. */
+@property --p{syntax:'<color>';inherits:true;initial-value:#6fa8e8}
+@property --g{syntax:'<color>';inherits:true;initial-value:#6fa8e8}
+@property --giro{syntax:'<angle>';inherits:false;initial-value:0deg}
+.pn aside{--p:#6fa8e8;--g:#6fa8e8;--fraco:rgba(222,233,250,.36);overflow:hidden;transition:--p .7s ease,--g .5s ease}
+.pn aside::before{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(90% 34% at 0 0,color-mix(in srgb,var(--p) 14%,transparent),transparent 70%)}
+#lado{position:relative;padding:20px 14px;isolation:isolate}
+#lado .rot{display:flex;align-items:center;gap:10px;margin:0 2px 10px;padding:0;font-size:10.5px;font-weight:650;letter-spacing:.14em;text-transform:uppercase;color:var(--fraco);opacity:1}
+#lado .rot::after{content:"";flex:1;height:1px;background:var(--lin)}
+#lado b{flex:none;min-width:20px;text-align:center;font-weight:650;font-size:11.5px;color:#0b0d12;background:var(--voce);border-radius:99px;padding:1px 6px;box-shadow:0 0 10px rgba(255,107,94,.5)}
+.pjs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;margin-bottom:4px}
+.prj{position:relative;display:flex;flex-direction:column;align-items:center;gap:6px;padding:10px 2px 8px;background:none;border:0;border-radius:12px;color:var(--mut);font-size:11px;font-weight:500;text-align:center;transition:all .25s}
+.prj span{width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.prj b{position:absolute;top:4px;right:6px}
+.prj i,.ln i{flex:none;display:grid;place-items:center;width:42px;height:42px;border-radius:50%;font-style:normal;font-size:16px;font-weight:700;color:var(--c);
+background:color-mix(in srgb,var(--c) 16%,transparent);border:1px solid color-mix(in srgb,var(--c) 35%,transparent);transition:all .3s}
+.prj:hover{background:none;color:var(--tx);transform:translateY(-3px)}.prj:hover i{box-shadow:0 0 18px -4px var(--c)}
+.prj.sel{color:var(--c)}.prj.sel i{background:var(--c);color:#0b0d12;transform:scale(1.08);box-shadow:0 0 0 3px #05070b,0 0 0 4px var(--c),0 0 22px -2px var(--c)}
+.prj.mais i{border-style:dashed;border-color:var(--fraco);color:var(--mut);background:none;font-size:13px}.prj.mais.ab i{border-style:solid;border-color:var(--tx);color:var(--tx)}
+.gaveta{position:absolute;z-index:3;left:14px;right:14px;top:128px;padding:10px;border:1px solid rgba(214,232,255,.16);border-radius:16px;background:rgba(8,10,15,.97);box-shadow:0 24px 60px -10px #000}
+.gaveta input{width:100%;font:inherit;color:var(--tx);padding:8px 12px;margin-bottom:8px;border:1px solid var(--lin);border-radius:10px;background:rgba(0,0,0,.4)}
+.gaveta .rol{display:grid;gap:4px;max-height:min(330px,50vh);overflow-y:auto}
+.ln{display:flex;align-items:center;gap:10px;width:100%;padding:6px 8px;background:none;border:0;border-radius:9px;color:var(--mut);font-size:13.5px;font-weight:500;text-align:left}
+.ln:hover{background:var(--gelo2);color:var(--tx)}.ln span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ln i{width:22px;height:22px;font-size:11px}.ln.sel{color:var(--c);font-weight:650}
+.cartao{position:relative;--mx:-300px;--my:-300px;margin-top:16px;padding:18px 12px 10px;border-radius:20px;background:rgba(9,11,16,.85)}
+.cartao::after{content:"";position:absolute;inset:0;padding:1px;border-radius:inherit;pointer-events:none;
+background:radial-gradient(220px circle at var(--mx) var(--my),color-mix(in srgb,var(--p) 55%,transparent),transparent 70%),rgba(214,232,255,.1);
+-webkit-mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0)}
+/* o holofote segue o mouse, fraco: é luz de fundo, não pode competir com o texto */
+.fundo{position:absolute;inset:0;border-radius:inherit;pointer-events:none;
+background:radial-gradient(240px circle at var(--mx) var(--my),color-mix(in srgb,var(--p) 9%,transparent),transparent 70%),linear-gradient(180deg,color-mix(in srgb,var(--p) 10%,transparent),transparent 38%)}
+.pcab{position:relative;display:flex;align-items:center;gap:12px;padding:0 6px 16px}.pcab>div:last-child{min-width:0}
+#lado .rot.seg{display:block;margin:0;padding:0;border:0;font-size:17px;font-weight:750;letter-spacing:-.02em;line-height:1.15;text-transform:none;white-space:normal;overflow-wrap:anywhere;
+color:color-mix(in srgb,var(--p) 55%,#fff)}#lado .rot.seg::after{content:none}
+.pfic{display:flex;flex-wrap:wrap;gap:6px;margin-top:7px}.pfic i{font-style:normal;font-size:11px;color:var(--mut);padding:1px 8px;border:1px solid var(--lin);border-radius:99px;white-space:nowrap}
+.orbe{position:relative;flex:none;display:grid;place-items:center;width:48px;height:48px;border-radius:50%;font-size:20px;font-weight:800;color:color-mix(in srgb,var(--p) 60%,#fff);
+background:radial-gradient(circle at 30% 25%,color-mix(in srgb,var(--p) 34%,#0a0c11),#0a0c11 70%)}
+.orbe::before{content:"";position:absolute;inset:-3px;border-radius:50%;padding:2px;animation:gira 5s linear infinite;
+background:conic-gradient(from var(--giro),var(--p),transparent 35%,transparent 60%,color-mix(in srgb,var(--p) 60%,#fff));
+-webkit-mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0)}
+.orbe::after{content:"";position:absolute;inset:-8px;z-index:-1;border-radius:50%;background:var(--p);filter:blur(16px);opacity:.3}
+@keyframes gira{to{--giro:360deg}}
+.abas{position:relative;display:grid;grid-template-columns:repeat(3,1fr);padding:4px;margin-bottom:18px;border:1px solid var(--lin);border-radius:14px;background:rgba(0,0,0,.4)}
+.pil{position:absolute;top:4px;bottom:4px;left:4px;width:calc((100% - 8px)/3);border-radius:10px;background:color-mix(in srgb,var(--p) 88%,#fff);box-shadow:0 6px 20px -6px var(--p);
+transition:transform .45s cubic-bezier(.34,1.4,.64,1)}
+#lado .tab{position:relative;flex-direction:column;gap:4px;padding:9px 4px;border:0;border-radius:10px;font-size:12px;font-weight:600;text-align:center;color:var(--mut);background:none;transition:color .3s}
+#lado .tab span{flex:none}#lado .tab:hover{color:var(--tx)}#lado .tab.sel{color:#0b0d12;font-weight:700}#lado .tab b{position:absolute;top:3px;right:6px}
+#lado svg{flex:none;width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.lista{position:relative}.lista .nada{padding:6px 10px;color:var(--fraco);font-size:13px}
+.gl{position:absolute;left:-6px;right:0;top:0;border-radius:10px;pointer-events:none;background:linear-gradient(90deg,color-mix(in srgb,var(--g) 18%,transparent),transparent 80%);
+transition:transform .5s cubic-bezier(.37,1.95,.66,.56),height .3s,opacity .3s}
+.gl::before{content:"";position:absolute;left:0;top:18%;bottom:18%;width:2px;border-radius:2px;background:var(--g);box-shadow:0 0 14px 2px var(--g)}
+#lado .sub{position:relative;padding:6px 10px;border:0;border-radius:10px;font-size:13px;font-weight:450;background:none;transition:color .25s,transform .25s}
+#lado .sub:hover{color:var(--tx);transform:translateX(2px)}#lado .sub.sel{color:var(--tx);font-weight:600}
+#lado .sub i{display:grid;place-items:center;width:20px;height:20px;border:0;border-radius:6px;font-style:normal;font-size:10.5px;font-weight:700;background:color-mix(in srgb,var(--c) 16%,transparent);color:var(--c);transition:all .3s}
+#lado .sub.sel i{background:var(--c);color:#0b0d12;box-shadow:0 0 12px -2px var(--c)}
+.sub s{flex:none;width:6px;height:6px;border-radius:50%;background:var(--feito);box-shadow:0 0 8px var(--feito)}.sub s.n{background:transparent;box-shadow:none;border:1px solid var(--fraco)}
 .it i{flex:none;width:7px;height:7px;border-radius:50%;border:1.5px solid rgba(206,228,255,.38)}.it i.q{border-color:var(--voce);background:var(--voce)}
 .it span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .it b{flex:none;min-width:20px;text-align:center;font-weight:600;font-size:11.5px;color:#0b0d12;background:var(--voce);border-radius:99px;padding:1px 6px}
@@ -1067,14 +1152,34 @@ backdrop-filter:blur(14px) saturate(1.2);-webkit-backdrop-filter:blur(14px) satu
 .pn .agc{display:flex;flex-direction:column;gap:10px;padding:18px 20px;min-height:100%}
 .agc .agt{display:flex;align-items:center;gap:10px;overflow:visible}.agc .agt b{margin:0;font-size:16.5px;color:var(--tx)}
 .agt i,.cab>i{display:grid;place-items:center;flex:none;width:30px;height:30px;border-radius:9px;background:var(--gelo2);font-style:normal;font-size:13.5px;font-weight:700;color:var(--ac2)}
+/* Halo: anel fino e brilho baixo por trás, na cor do agente. Ideia do contorno:
+   From Uiverse.io by Cksunandh - https://uiverse.io/Cksunandh/loud-crab-37
+   MIT License, Copyright (c) Cksunandh (Sunandh ck)
+   Adaptado: uma cor por card, menos brilho e menos expansão. */
+/* o brilho fica atrás do card: cada grupo de cards isola a sua pilha, senão ele some atrás do fundo da página */
+.pn .ags,.pn .rels,.pn .esperam,.pn .faixa,.pn .agora,.pn .agente,.pn .sec{isolation:isolate}
+.pn .agc,.pn .rel,.pn .esperam li,.pn .card,.pn .tile,.pn section.topo,.pn .sec>.balao{position:relative;border-color:transparent;background:rgba(10,12,17,.86);backdrop-filter:none;-webkit-backdrop-filter:none;box-shadow:none}
+.pn .agc:hover,.pn .card:hover{border-color:transparent;background:rgba(10,12,17,.86)}
+.pn .agc::before,.pn .agc::after,.pn .rel::before,.pn .rel::after,.pn .esperam li::before,.pn .esperam li::after,.pn .card::before,.pn .card::after,.pn .tile::before,.pn .tile::after,.pn section.topo::before,.pn section.topo::after,.pn .sec>.balao::before,.pn .sec>.balao::after{content:"";position:absolute;border-radius:inherit;pointer-events:none;transition:opacity .3s}
+.pn .agc::after,.pn .rel::after,.pn .esperam li::after,.pn .card::after,.pn .tile::after,.pn section.topo::after,.pn .sec>.balao::after{inset:-1px;padding:1px;opacity:.5;
+background:radial-gradient(circle at 0 0,var(--c,var(--ac2)),transparent 55%),radial-gradient(circle at 100% 100%,color-mix(in srgb,var(--c,var(--ac2)) 60%,#000),transparent 55%),rgba(214,232,255,.08);
+-webkit-mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0)}
+.pn .agc::before,.pn .rel::before,.pn .esperam li::before,.pn .card::before,.pn .tile::before,.pn section.topo::before,.pn .sec>.balao::before{inset:-3px;z-index:-1;opacity:.13;filter:blur(14px);
+background:radial-gradient(circle at 0 0,var(--c,var(--ac2)),transparent 60%),radial-gradient(circle at 100% 100%,var(--c,var(--ac2)),transparent 60%)}
+.pn .agc:hover::after,.pn .rel:hover::after,.pn .esperam li:hover::after,.pn .card:hover::after,.pn .tile:hover::after,.pn section.topo:hover::after,.pn .sec>.balao:hover::after{opacity:.95}.pn .agc:hover::before,.pn .rel:hover::before,.pn .esperam li:hover::before,.pn .card:hover::before,.pn .tile:hover::before,.pn section.topo:hover::before,.pn .sec>.balao:hover::before{opacity:.3}
+.pn .agc::before{animation:halo 4s ease-in-out alternate infinite}
+.pn .agc .agt i,.pn .rel h3 i,.pn section.topo .cab>i{background:color-mix(in srgb,var(--c,var(--ac2)) 16%,transparent);color:var(--c,var(--ac2))}
+.pn .card[style] .ag i{background:color-mix(in srgb,var(--c) 18%,transparent);color:var(--c);border-color:transparent}
+@keyframes halo{to{filter:blur(18px);transform:scale(1.015)}}
+@media (prefers-reduced-motion:reduce){.pn .agc::before{animation:none}}
 .pn .agc .agd{-webkit-line-clamp:3;flex:1}.pn .agc small{color:var(--mut);font-size:12px;padding-top:10px;border-top:1px solid var(--lin)}
 .cab{display:flex;gap:14px;align-items:flex-start;margin:0 0 18px}.cab>i{width:44px;height:44px;border-radius:12px;font-size:19px;margin-top:2px}
 .cab h2{margin:0 0 6px}.cab .fichas{margin:0}
-.pn .topo{background:var(--gelo);border:1px solid var(--lin);border-radius:16px;padding:22px 24px;margin:0 0 18px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:18px 28px;align-items:start}
-.pn .topo .cab{margin:0}.pn .topo h2{color:var(--tx)}.pn .topo .desc{max-width:none;margin-bottom:14px}
+.pn section.topo{background:var(--gelo);border:1px solid var(--lin);border-radius:16px;padding:22px 24px;margin:0 0 18px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:18px 28px;align-items:start}
+.pn section.topo .cab{margin:0}.pn section.topo h2{color:var(--tx)}.pn section.topo .desc{max-width:none;margin-bottom:14px}
 .acoes{display:grid;gap:6px;justify-items:end;max-width:260px;text-align:right}.acoes small{color:var(--mut);font-size:12px}.acoes details{justify-self:stretch;text-align:left;margin:0;border:0;padding:0}
 .pn #alinhar{background:var(--gelo2);color:var(--tx);border:1px solid var(--lin);font-weight:600;padding:9px 16px;border-radius:10px}.pn #alinhar:hover{border-color:var(--ac)}
-@media (max-width:900px){.pn .topo{grid-template-columns:minmax(0,1fr)}.acoes{justify-items:start;text-align:left;max-width:none}}
+@media (max-width:900px){.pn section.topo{grid-template-columns:minmax(0,1fr)}.acoes{justify-items:start;text-align:left;max-width:none}}
 .agora{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:12px;margin:0 0 30px}
 .tile{background:var(--gelo);border:1px solid var(--lin);border-radius:14px;padding:14px 16px;display:grid;gap:4px;align-content:start;min-width:0}
 .tile small{font-size:11.5px;font-weight:650;text-transform:uppercase;letter-spacing:.07em;color:var(--mut)}.tile>b{font-size:17px;font-weight:650;color:var(--feito)}
@@ -1106,7 +1211,7 @@ background:radial-gradient(circle at 0 0,hsl(27deg 93% 60%),transparent),radial-
 .pn .sec h3{font-size:16px;margin-bottom:14px}.pn .editar{border-radius:9px}
 .pn dialog{background:rgba(8,12,18,.86);backdrop-filter:blur(26px) saturate(1.3);-webkit-backdrop-filter:blur(26px) saturate(1.3);box-shadow:0 30px 80px -20px rgba(0,0,0,.85),inset 0 1px 0 rgba(255,255,255,.06)}
 .pn dialog[open]{animation:entra .22s cubic-bezier(.16,1,.3,1)}@keyframes entra{from{opacity:0;transform:translateY(8px) scale(.985)}}
-@media (prefers-reduced-motion:reduce){.pn dialog[open]{animation:none}.it,#lado .it,#lado .gl{transition:none}}
+@media (prefers-reduced-motion:reduce){.pn dialog[open]{animation:none}.it,.prj,.prj i,.pil,.gl,.pn aside{transition:none}.orbe::before{animation:none}}
 @media (max-width:720px){.pn{grid-template-columns:minmax(0,1fr)}.pn aside{position:static;height:auto}.pn main,.pn .antes{padding-left:16px;padding-right:16px}.pn .proj>.editar{float:none;margin:0 0 16px}}
 .chave{margin-top:10px;font:11px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:rgba(222,233,250,.55)}
 """
@@ -1258,7 +1363,7 @@ def _visao_projetos(painel: "Painel", projeto: str = "", agente: str = "") -> st
             ult = p["quadro"].ultimo_status(a) if p["quadro"] else None
             rel = f"relatório {ult[0][8:10]}/{ult[0][5:7]}" if ult else ("sem relatório" if p["quadro"] else "")
             meta = " · ".join(x for x in (cab.get("model", ""), f'memória {cab["memory"]}' if cab.get("memory") else "", rel) if x)
-            itens += (f'<button type="button" class="agc" data-nav data-np="{e(nome)}" data-nv="agentes" data-na="{e(a)}">'
+            itens += (f'<button type="button" class="agc" style="--c:{_cor(p, a)}" data-nav data-np="{e(nome)}" data-nv="agentes" data-na="{e(a)}">'
                       f'<span class="agt"><i>{e(a[:1].upper())}</i><b>{e(a)}</b></span>'
                       f'<span class="agd">{e(cab.get("description", "") or "Sem descrição no arquivo do agente.")}</span>'
                       f'<small>{e(meta)}</small></button>')  # fmt: skip
@@ -1266,6 +1371,12 @@ def _visao_projetos(painel: "Painel", projeto: str = "", agente: str = "") -> st
         blocos.append(f'<section class="proj"><h2>{e(nome)}<small>{e(onde)}</small></h2>'
                       f'<div class="ags">{itens or "<div class=vazio>Nenhum agente neste projeto</div>"}</div></section>')  # fmt: skip
     return "".join(blocos) or '<div class="vazio">Nenhum projeto com esse filtro</div>'
+
+
+def _cor(p: dict, agente: str) -> str:
+    """A cor do agente: a posição dele no projeto; quem não é agente do projeto (nome antigo num card) ganha uma fixa pelo nome."""
+    i = p["agentes"].index(agente) if agente in p["agentes"] else int(hashlib.sha256(agente.encode()).hexdigest()[:4], 16)
+    return CORES[i % len(CORES)]
 
 
 def _esperam(painel: "Painel", nome: str) -> int:
@@ -1278,23 +1389,53 @@ def _ordem(painel: "Painel") -> list[str]:
 
 
 def _lado(painel: "Painel", projeto: str, visao: str, agente: str) -> str:
-    """A barra lateral: em cima os projetos; embaixo as telas do projeto escolhido (status, agentes, quadro)."""
-    e = html.escape
+    """A barra lateral: em cima a doca de projetos; embaixo o cartão do projeto aberto, com as telas e os agentes dele."""
+    e, nomes = html.escape, _ordem(painel)
+    esp = {n: _esperam(painel, n) for n in nomes}
 
-    def item(texto: str, attrs: str, sel: bool, n: int = 0, classe: str = "", marca: str = "") -> str:
-        return (f'<button type="button" data-nav {attrs} class="it{classe}{" sel" if sel else ""}"{" aria-current=true" if sel else ""}>{marca}'
-                f'<span>{e(texto)}</span>{f"<b title=esperando-você>{n}</b>" if n else ""}</button>')  # fmt: skip
+    def cor(n: str) -> str:  # a paleta dos agentes, começando do azul para não repetir a ordem deles
+        return CORES[(nomes.index(n) + 3) % len(CORES)]
 
-    projetos = "".join(item(nome, f'data-np="{e(nome)}"', nome == projeto, _esperam(painel, nome), marca=f'<i{" class=q" if _esperam(painel, nome) else ""}></i>') for nome in _ordem(painel))
+    def bola(n: int) -> str:
+        return f"<b title=esperando-você>{n}</b>" if n else ""
+
+    def orbe(n: str, classe: str) -> str:
+        sel = n == projeto
+        return (f'<button type="button" data-nav data-np="{e(n)}" class="{classe}{" sel" if sel else ""}"{" aria-current=true" if sel else ""} style="--c:{cor(n)}">'
+                f'<i>{e(n.strip("(")[:1].upper())}</i><span>{e(n)}</span>{bola(esp[n])}</button>')  # fmt: skip
+
+    doca = nomes
+    if len(nomes) > DOCA:  # ficam os que mais esperam o dono, e o aberto sempre; na ordem da lista, para os orbes não pularem de lugar
+        doca = sorted(nomes, key=lambda n: (-esp[n], nomes.index(n)))[: DOCA - 1]
+        if projeto not in doca:
+            doca[-1] = projeto
+        doca.sort(key=nomes.index)
+    mais = gaveta = ""
+    if len(doca) < len(nomes):
+        mais = (f'<button type="button" class="prj mais" data-mais aria-expanded="false"><i>+{len(nomes) - len(doca)}</i><span>todos</span>'
+                f'{bola(sum(esp[n] for n in nomes if n not in doca))}</button>')  # fmt: skip
+        gaveta = ('<div class="gaveta" hidden><input type="search" aria-label="Buscar projeto" placeholder="Buscar projeto…">'
+                  f'<div class="rol">{"".join(orbe(n, "ln") for n in nomes)}</div></div>')  # fmt: skip
     p = painel.projetos[projeto]
-    agentes = "".join(item(a, f'data-nv="agentes" data-na="{e(a)}"', visao == "agentes" and a == agente, classe=" sub") for a in p["agentes"])
+    hoje = {a for dia, a, _ in p["quadro"].relatorios() if dia == date.today().isoformat()} if p["quadro"] else set()
+    telas = ("status", "quadro", "agentes")
+    abas = "".join(
+        f'<button type="button" data-nav data-nv="{t}" class="it tab{" sel" if t == visao else ""}"{" aria-current=true" if t == visao and not agente else ""}>'
+        f'{ICONES[t]}<span>{t.capitalize()}</span>{bola(esp[projeto]) if t == "quadro" else ""}</button>' for t in telas)  # fmt: skip
+    agentes = "".join(
+        f'<button type="button" data-nav data-nv="agentes" data-na="{e(a)}" class="it sub{" sel" if visao == "agentes" and a == agente else ""}"'
+        f'{" aria-current=true" if visao == "agentes" and a == agente else ""} style="--c:{_cor(p, a)}"><i>{e(a[:1].upper())}</i><span>{e(a)}</span>'
+        + (f'<s{"" if a in hoje else " class=n"} title="{"relatou hoje" if a in hoje else "sem relatório hoje"}"></s>' if p["quadro"] else "") + "</button>"
+        for a in p["agentes"])  # fmt: skip
+    n, q = len(p["agentes"]), esp[projeto]
     return (
-        f'<h2 class="rot">Projetos</h2>{projetos}<h2 class="rot seg">{e(projeto)}</h2>'
-        + item("Status", 'data-nv="status"', visao == "status")
-        + item("Agentes", 'data-nv="agentes"', visao == "agentes" and not agente) + agentes
-        + item("Quadro", 'data-nv="quadro"', visao == "quadro", _esperam(painel, projeto))
+        f'<h2 class="rot">Projetos{f" · {len(nomes)}" if mais else ""}</h2><div class="pjs">{"".join(orbe(x, "prj") for x in doca)}{mais}</div>{gaveta}'
+        f'<div class="cartao" data-cor="{cor(projeto)}"><div class="fundo"></div><div class="pcab"><div class="orbe">{e(projeto.strip("(")[:1].upper())}</div>'
+        f'<div><h2 class="rot seg">{e(projeto)}</h2><div class="pfic"><i>{n} agente{"" if n == 1 else "s"}</i>'
+        f'<i>{f"{q} esperando você" if q else "nada esperando"}</i></div></div></div>'
+        f'<div class="abas" data-i="{telas.index(visao) if visao in telas else 0}"><div class="pil"></div>{abas}</div>'
+        f'<h2 class="rot">Agentes</h2><div class="lista">{agentes or "<div class=nada>Nenhum agente</div>"}</div></div>'
     )
-
 
 def _tela(painel: "Painel", f: dict[str, str]) -> dict:
     """O que a página do painel mostra para um endereço: a barra lateral, o miolo e o projeto que acabou valendo."""
@@ -1343,13 +1484,13 @@ def _visao_status(painel: "Painel", projeto: str = "", agente: str = "") -> str:
             dias = (hoje - date.fromisoformat(ult[0])).days
             quando = "hoje" if dias == 0 else "ontem" if dias == 1 else f"há {dias} dias"
             texto = re.sub(r"\[([a-z0-9-]{1,60})\]", liga, _md(_quebra_linhas(ult[1])))  # fora da f-string: Python 3.10 não aceita `\` dentro dela
-            relatos += (f'<article class="rel{"" if dias == 0 else " velho"}"><h3><i>{e(a[:1].upper())}</i>{e(a)}'
+            relatos += (f'<article class="rel{"" if dias == 0 else " velho"}" style="--c:{_cor(p, a)}"><h3><i>{e(a[:1].upper())}</i>{e(a)}'
                         f'<span title="{ult[0]}">{quando} · {ult[0][8:10]}/{ult[0][5:7]}</span></h3>'
                         f'<div class="balao">{texto}</div></article>')  # fmt: skip
         relatos = (f'<div class="rels">{relatos}</div>' if relatos else "") + (
             f'<p class="calmo">Sem relatório ainda: {e(", ".join(calados))}</p>' if calados else "")
         pedem = "".join(
-            f'<li><button type="button" class="elo" data-card="{e(c["chave"])}" data-j="{e(nome)}">{e(c.get("titulo", ""))}</button>'
+            f'<li style="--c:{_cor(p, c.get("agente") or "-")}"><button type="button" class="elo" data-card="{e(c["chave"])}" data-j="{e(nome)}">{e(c.get("titulo", ""))}</button>'
             f'<small>{e(c.get("agente", ""))} · {e(c.get("voce", "") if c.get("voce", "-") != "-" else c.get("situacao", ""))}</small></li>'
             for c in cards if c.get("coluna") == COLUNAS[0] and agente in ("", c.get("agente")))  # fmt: skip
         blocos.append(
@@ -1452,7 +1593,7 @@ def _visao_agente(painel: "Painel", projeto: str, agente: str) -> str:
             nav, grupo = nav + f'<h4 class="grp">{e(GRUPOS[g][0])}</h4>', g
         nav += f'<button type="button" data-sec="{i}"{" class=ativa" if i == 0 else ""}>{e(titulo)}</button>'
     return (
-        f'<div class="agente" data-p="{e(projeto)}" data-a="{e(agente)}"><button type="button" class="voltar" data-nav data-nv="agentes">Agentes</button>'
+        f'<div class="agente" data-p="{e(projeto)}" data-a="{e(agente)}" style="--c:{_cor(painel.projetos[projeto], agente)}"><button type="button" class="voltar" data-nav data-nv="agentes">Agentes</button>'
         f'<section class="topo"><div class="cab"><i>{e((cab.get("name") or agente)[:1].upper())}</i><div><h2>{e(cab.get("name") or agente)}</h2>'
         f'<p class="desc">{e(cab.get("description", ""))}</p>'
         '<div class="fichas">' + "".join(f"<span><b>{e(k)}</b>{e(v)}</span>" for k, v in fichas if v) + "</div></div></div>" + acoes + "</section>"
@@ -1474,9 +1615,9 @@ def _colunas(cards: list[dict], interativo: bool = False) -> str:
             sigla = e((agente.split("-", 1)[-1] or agente)[:2].upper())
             matiz = int(hashlib.sha256(agente.encode()).hexdigest()[:4], 16) % 360
             conversa = "".join(
-                f'<div class="msg {"dono" if ev["quem"] == "dono" else "agente"}{" aut" if ev.get("autoriza") else ""}"><div class="quem">'
+                f'<div class="msg {"dono" if ev["quem"] == "dono" else "agente"}{" aut" if ev.get("autoriza") or ev.get("terminal") else ""}"><div class="quem">'
                 f'{"você" if ev["quem"] == "dono" else e(ev.get("nome", ""))} · <span title="{e(ev.get("quando", ""))}">{e(_quando(ev.get("quando", "")))}</span>'
-                f'{" · lido" if ev["quem"] == "dono" and ev.get("lido") else ""}{" · <b>autorização</b>" if ev.get("autoriza") else ""}</div><div class="balao">{_md(ev.get("texto", ""))}</div></div>'
+                f'{" · lido" if ev["quem"] == "dono" and ev.get("lido") else ""}{" · <b>autorização</b>" if ev.get("autoriza") else " · <b>no terminal</b>" if ev.get("terminal") else ""}</div><div class="balao">{_md(ev.get("texto", ""))}</div></div>'
                 for ev in c.get("eventos", [])[-20:]
             )
             aberto, n = " open" if nome in COLUNAS[:2] else "", len(c.get("eventos", []))
@@ -1488,8 +1629,9 @@ def _colunas(cards: list[dict], interativo: bool = False) -> str:
                 dados += f' data-q="{"a" if c.get("resposta") is None else "r"}"'
             if interativo and ped.get("plano_primeiro") and not ped.get("plano_aprovado") and ex.get("execucoes") and ex.get("estado") == "parado":
                 dados += ' data-p="1"'
+            cor = f' style="--c:{c["cor"]}"' if c.get("cor") else ""  # fora da f-string do card: Python 3.10 não aceita a mesma aspa aninhada
             blocos.append(
-                f'<article class="card"{dados}><div class="topo"><span class="ag" style="--h:{matiz}"><i>{sigla}</i>{e(agente)}</span>'
+                f'<article class="card"{dados}{cor}><div class="topo"><span class="ag" style="--h:{matiz}"><i>{sigla}</i>{e(agente)}</span>'
                 + (f'<span class="pj">{e(c["projeto"])}</span>' if c.get("projeto") else "") +
                 f'<time title="{e(c.get("atualizado", ""))}">{e(_quando(c.get("atualizado", "")))}</time></div>'
                 f'<h3>{e(c.get("titulo", ""))}</h3>'
@@ -1530,7 +1672,7 @@ document.addEventListener('click', ev => {  // toda navegação do painel: proje
   const b = ev.target.closest('button[data-nav]');
   if (!b) return;
   const d = b.dataset;
-  if ('np' in d) est.p = d.np;
+  if ('np' in d) { est.p = d.np; gav.ab = false; }
   if ('nv' in d) est.v = d.nv;
   est.a = d.na || '';
   scrollTo(0, 0); mostra();
@@ -1554,18 +1696,44 @@ function pintar(rolar) {  // o diálogo mostra o card aberto; a cada atualizaç�
   dc.innerHTML = dc._h = h;
   dc.scrollTop = rolar || fim ? dc.scrollHeight : topo;
 }
-const trilho = Object.assign(document.createElement('div'), {className: 'gtrilho'});
-const gliders = [0, 1].map(() => Object.assign(document.createElement('div'), {className: 'gl'}));
-function deslizar() {  // um glider por item escolhido (projeto e tela); os mesmos nós voltam à barra para a transição sair do lugar antigo
-  if (!lado) return;
-  const sels = [...lado.querySelectorAll('.it.sel')];
-  lado.append(trilho, ...gliders);
-  trilho.style.height = lado.scrollHeight + 'px';
-  void lado.offsetHeight;
-  gliders.forEach((g, i) => {
-    const s = sels[i];
-    g.hidden = !s;
-    if (s) { g.style.height = s.offsetHeight + 'px'; g.style.transform = `translateY(${s.offsetTop}px)`; }
+const gl = Object.assign(document.createElement('div'), {className: 'gl'});
+const gav = {ab: false, q: ''};  // a gaveta de projetos e a busca sobrevivem ao redesenho da barra
+let pilAnt = null;
+function gaveta() {
+  const g = lado.querySelector('.gaveta'), m = lado.querySelector('[data-mais]');
+  if (!g) return;
+  g.hidden = !gav.ab; m.classList.toggle('ab', gav.ab); m.setAttribute('aria-expanded', gav.ab);
+  const c = g.querySelector('input');
+  if (c.value !== gav.q) c.value = gav.q;
+  g.querySelectorAll('.ln').forEach(b => { b.hidden = !b.dataset.np.toLowerCase().includes(gav.q.toLowerCase()); });
+}
+function deslizar() {  // depois de redesenhar a barra: a cor do projeto, a pílula e o deslizante saem do lugar antigo e vão ao novo
+  const cartao = lado && lado.querySelector('.cartao');
+  if (!cartao) return;
+  lado.parentElement.style.setProperty('--p', cartao.dataset.cor);
+  const seg = cartao.querySelector('.abas'), pil = seg.querySelector('.pil'), i = +seg.dataset.i;
+  pil.style.transition = 'none'; pil.style.transform = `translateX(${(pilAnt ?? i) * 100}%)`; void pil.offsetWidth;
+  pil.style.transition = ''; pil.style.transform = `translateX(${i * 100}%)`; pilAnt = i;
+  const lista = cartao.querySelector('.lista'), s = lista.querySelector('.sub.sel');
+  lista.prepend(gl); void gl.offsetWidth;
+  gl.style.opacity = s ? 1 : 0;
+  if (s) {
+    gl.style.height = s.offsetHeight + 'px'; gl.style.transform = `translateY(${s.offsetTop}px)`;
+    lado.parentElement.style.setProperty('--g', s.style.getPropertyValue('--c'));
+  }
+  gaveta();
+}
+if (lado) {
+  lado.addEventListener('click', ev => {
+    if (!ev.target.closest('[data-mais]')) return;
+    gav.ab = !gav.ab; gav.q = ''; gaveta();
+    if (gav.ab) lado.querySelector('.gaveta input').focus();
+  });
+  lado.addEventListener('input', ev => { gav.q = ev.target.value; gaveta(); });
+  lado.addEventListener('keydown', ev => { if (ev.key === 'Escape' && gav.ab) { gav.ab = false; gaveta(); } });
+  lado.addEventListener('mousemove', ev => {
+    const c = lado.querySelector('.cartao'), r = c && c.getBoundingClientRect();
+    if (c) { c.style.setProperty('--mx', ev.clientX - r.left + 'px'); c.style.setProperty('--my', ev.clientY - r.top + 'px'); }
   });
 }
 addEventListener('resize', deslizar);
@@ -1631,11 +1799,12 @@ da.addEventListener('click', async () => {  // o mesmo comentário, marcado como
 document.getElementById('dlg-x').addEventListener('click', async ev => {
   const b = ev.currentTarget, r = await envia('/terminal', {projeto: proj, chave: aberto});
   if (!r.ok) return falhou(r);
-  const cmd = await r.text();
-  try {  // o aviso da página fica atrás do diálogo: a confirmação vai no próprio botão
-    await navigator.clipboard.writeText(cmd); b.textContent = 'Comando copiado: cole no terminal';
-    setTimeout(() => { b.textContent = 'Abrir no terminal'; }, 4000);
-  } catch (e) { prompt('Copie e cole no terminal:', cmd); }
+  const j = await r.json();  // o aviso da página fica atrás do diálogo: a confirmação vai no próprio botão
+  if (j.aberto) b.textContent = 'Aberto numa aba nova do terminal';
+  else try { await navigator.clipboard.writeText(j.cmd); b.textContent = 'Não consegui abrir o terminal: comando copiado, cole nele'; }
+  catch (e) { prompt('Copie e cole no terminal:', j.cmd); }
+  setTimeout(() => { b.textContent = 'Abrir no terminal'; }, 6000);
+  atualizar();
 });
 dp.addEventListener('click', async () => { const r = await envia('/aprovar', {projeto: proj, chave: aberto}); if (r.ok) await atualizar(); else falhou(r); });
 df.addEventListener('keydown', ev => { if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) df.requestSubmit(); });
@@ -1725,7 +1894,7 @@ def _html(titulo: str, cards: list[dict], interativo: bool = False, nonce: str =
            '<form id="dlg-f"><div id="dlg-o"></div><textarea rows="1" aria-label="Mensagem para o agente" placeholder="Responder ao agente…"></textarea>'
            '<button title="Ctrl+Enter">Enviar</button>'
            '<button id="dlg-a" type="button" title="Envia como ordem sua: o agente pode fazer o que está escrito, só neste card">Autorizar</button>'
-           '<button id="dlg-x" class="abrir" type="button" title="Copia o comando que abre este card numa sessão sua do Claude Code">Abrir no terminal</button>'
+           '<button id="dlg-x" class="abrir" type="button" title="Abre este card numa sessão sua do Claude Code, numa aba nova do terminal, e avisa o agente que você está resolvendo">Abrir no terminal</button>'
            '</form></dialog>' if interativo else "")
         + ('<dialog id="ed" aria-labelledby="ed-t"><div class="dh"><div><h2 id="ed-t"></h2><div class="quem">Você escreve, vê o que muda e confirma; só então grava e commita.</div></div>'
            '<button class="fechar" type="button" aria-label="Fechar">Fechar</button></div><form method="dialog">'
@@ -1739,7 +1908,7 @@ def _html(titulo: str, cards: list[dict], interativo: bool = False, nonce: str =
 def _servidor(quadro: "Quadro | Painel", porta: int) -> ThreadingHTTPServer:
     """Serve um quadro (um projeto) ou o painel (todos): no painel, toda escrita diz de que projeto é o card."""
     # A chave vive só na memória deste processo e muda a cada vez que o quadro liga: em arquivo, um agente a leria e agiria como o dono.
-    token, painel = secrets.token_urlsafe(24), quadro if isinstance(quadro, Painel) else None
+    token, painel = secrets.token_hex(16), quadro if isinstance(quadro, Painel) else None  # só letras e números: `_` ou `-` no fim somem quando o terminal vira o endereço em link
     (quadro.pasta / ".token").unlink(missing_ok=True)  # sobra das versões que guardavam a chave em disco
 
     class Pedido(BaseHTTPRequestHandler):
@@ -1830,7 +1999,8 @@ def _servidor(quadro: "Quadro | Painel", porta: int) -> ThreadingHTTPServer:
                     alvo.aprovar(str(dados.get("chave", "")))
                     return self._responde(200, "ok")
                 if self.path == "/terminal":
-                    return self._responde(200, alvo.terminal(str(dados.get("chave", ""))))
+                    cmd = alvo.terminal(str(dados.get("chave", "")))
+                    return self._responde(200, json.dumps({"cmd": cmd, "aberto": _abrir_terminal(cmd)}), "application/json")
                 if self.path != "/comentar":
                     return self._responde(404, "não existe")
                 _validar(["comentar", str(dados.get("chave", "")), str(dados.get("texto", ""))])
@@ -1851,6 +2021,7 @@ def _servidor(quadro: "Quadro | Painel", porta: int) -> ThreadingHTTPServer:
 
 
 def _autoteste() -> int:
+    os.environ["QUADRO_SEM_TERMINAL"] = "1"  # o teste não abre aba no terminal de ninguém
     for ruim in (["card"], ["card", "A", "Feito", "rev", "novo", "t", "-", "s", "l"],
                  ["card", "a", "Feito", "rev", "abc", "t", "-", "s", "l"],
                  ["card", "a", "Feito", "rev", "novo", "t\nt", "-", "s", "l"],
@@ -1929,6 +2100,11 @@ def _autoteste() -> int:
                 q.ver()
             assert "DONO AUTORIZA: pode gastar 2000 créditos" in visto.getvalue() and AUTORIZADO in visto.getvalue() and "DONO PEDE: não marca" in visto.getvalue()
             st, cmd, _ = pede("/terminal", ok, b'{"chave": "api"}')
+            assert st == 200 and json.loads(cmd)["aberto"] is False
+            cmd, ct = json.loads(cmd)["cmd"], q._ler("api")
+            assert ct["coluna"] == "Fazendo" and ct["eventos"][-1]["texto"] == NO_TERMINAL and "<b>no terminal</b>" in pede(f"/cards?t={tk}")[1]
+            pede("/terminal", ok, b'{"chave": "api"}')  # clicar de novo não repete o aviso
+            assert sum(1 for ev in q._ler("api")["eventos"] if ev.get("terminal")) == 1
             assert st == 200 and cmd.startswith(f"cd {shlex.quote(str(q.origem))} && claude ") and "api.json" in cmd and shlex.split(cmd)[3] == "claude"
             assert pede("/terminal", ok, b'{"chave": "nao-existe"}')[0] == 400 and pede("/terminal", {"X-Quadro-Token": "x"}, b'{"chave": "api"}')[0] == 403
             srv.shutdown()
@@ -2111,10 +2287,15 @@ def _autoteste() -> int:
                 tela = lambda **q: json.loads(pede("GET", f"/tela?t={tk}&" + urllib.parse.urlencode(q))[1])  # noqa: E731
                 t2 = tela()
                 assert t2["p"] == "b" and 'data-np="p"' in t2["lado"] and 'class="rot seg">b<' in t2["lado"] and 'Sem relatório ainda' in t2["miolo"]  # já abre num projeto
-                assert "Esperando você" not in t2["miolo"] and "Nada esperando você" in t2["miolo"] and '<i class=q>' in tela(p="p")["lado"]
+                assert "Esperando você" not in t2["miolo"] and "Nada esperando você" in t2["miolo"] and '<b title=esperando-você>' in tela(p="p")["lado"] and 'class="prj sel"' in tela(p="p")["lado"]
                 assert 'class="quadro"' in tela(p="p", v="quadro")["miolo"] and "não usa o quadro local" in tela(p="so-agentes", v="quadro")["miolo"]
                 ta = tela(p="so-agentes", v="agentes", a="x")
-                assert 'class="agente"' in ta["miolo"] and 'data-na="x" class="it sub sel"' in ta["lado"] and 'class="agc"' in tela(p="so-agentes", v="agentes")["miolo"]
+                # muitos projetos: a doca mostra DOCA - 1, o aberto sempre entra, e o resto fica na gaveta com busca
+                muitos = type("P", (), {"projetos": {f"p{i}": {"quadro": None, "agentes": [], "arquivos": {}} for i in range(7)}})()
+                lm = _lado(muitos, "p6", "status", "")
+                assert len(re.findall(r'class="prj[ "]', lm)) == DOCA and 'data-np="p6" class="prj sel"' in lm and "<i>+4</i>" in lm and lm.count('class="ln') == 7 and "Projetos · 7" in lm
+                assert 'data-mais' not in tela(p="p")["lado"]  # poucos projetos: todos na doca, sem gaveta
+                assert 'class="agente"' in ta["miolo"] and 'data-na="x" class="it sub sel"' in ta["lado"] and f'class="agc" style="--c:{CORES[0]}"' in tela(p="so-agentes", v="agentes")["miolo"]
                 assert tela(p="nao-existe")["p"] == "b" and pede("GET", "/tela")[0] == 403
                 fm = {"projeto": "b", "alvo": "f:formato do relatório"}
                 assert pede("POST", "/gravar", {**fm, "base": json.loads(pede("POST", "/editar", fm, tk)[1])["base"], "texto": "## Por segmento"}, tk)[0] == 200
@@ -2185,6 +2366,7 @@ def _autoteste() -> int:
             for nome in ("forjado.json", "sem-coluna.json"):
                 (q.pasta / nome).unlink()
             vs = _visao_status(pn)
+            assert re.search(r'<article class="rel" style="--c:#[0-9a-f]{6}">', vs)  # cada relatório na cor do agente
             assert ">hoje · " in vs and 'data-card="api" data-j="p"' in vs and "[nao-existe]" in vs and "&lt;b&gt;ok" in vs
             assert "Sem relatório ainda: b-dev" in _visao_status(pn, "b") and "p-dev" not in _visao_status(pn, "p", "outro") and "so-agentes" not in vs
             assert _quebra_linhas("## Ontem - a: 10 - b ## Hoje - c") == "## Ontem\n- a: 10\n- b\n\n## Hoje\n- c" and _quebra_linhas("## A\n- x - y") == "## A\n- x - y"

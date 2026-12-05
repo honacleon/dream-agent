@@ -509,6 +509,60 @@ def autoteste():
             for args, trecho in (([], "uso:"), (["--help"], "uso:"), ([mem.name, "errado"], "escopo inválido")):
                 r = subprocess.run(["bash", str(sh)] + args, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
                 confere(f"commit da memória: chamado com {args or 'nada'} explica o erro e sai com 0", r.returncode == 0 and trecho in r.stderr)
+            # pasta comum do projeto: o hook do agente commita também ela, num commit próprio; o que é volátil fica de fora
+            rm = cfg / "agent-memory"
+            def roda(agente, escopo="user"):
+                subprocess.run(["bash", str(sh), agente, escopo], stdin=subprocess.DEVNULL, timeout=120)
+            log = lambda raiz: git(["log", "--pretty=%s"], raiz)[1].splitlines()
+            no_commit = lambda raiz: sorted(git(["show", "--pretty=", "--name-only", "HEAD"], raiz)[1].split())
+            le_erro = lambda pasta: (pasta / "ERRO_COMMIT").read_text(encoding="utf-8") if (pasta / "ERRO_COMMIT").exists() else ""
+            dev, quadro = rm / "p-dev", comum / "quadro"
+            dev.mkdir(); (quadro / ".exec-p-dev.lock").mkdir(parents=True)
+            def mexe(texto):
+                (dev / "MEMORY.md").write_text(texto + "\n", encoding="utf-8")
+                with open(comum / "mural.md", "a", encoding="utf-8") as fh:
+                    fh.write(f"- [2026-01-01 10:00 | p-dev | x] {texto}\n")
+            mexe("um"); (quadro / "x.json").write_text("{}", encoding="utf-8")
+            (quadro / "quadro.html").write_text("<html>", encoding="utf-8"); (quadro / ".exec-p-dev.lock" / "pid").write_text("1", encoding="utf-8")
+            roda("p-dev")
+            confere("pasta comum: mural e card novo viram um commit próprio, separado do da memória",
+                    log(rm)[:2] == ["auto: pasta comum p", "auto: memória p-dev"] and not le_erro(dev))
+            confere("pasta comum: quadro.html e a trava .exec-*.lock não entram no commit", no_commit(rm) == ["p-comum/mural.md", "p-comum/quadro/x.json"])
+            n0 = len(log(rm)); (quadro / "quadro.html").write_text("<html>2", encoding="utf-8"); roda("p-dev")
+            confere("pasta comum: sem mudança (só a página gerada mudou) nada acontece", len(log(rm)) == n0 and not le_erro(dev))
+            mexe("dois"); (quadro / "y.json").write_text('{"nota": "senha=' + 'Abc12345xyz"}', encoding="utf-8")
+            roda("p-dev")
+            confere("pasta comum: segredo num card barra só ela; a memória do agente é commitada e o ERRO_COMMIT dele diz o arquivo",
+                    len(log(rm)) == n0 + 1 and log(rm)[0] == "auto: memória p-dev" and "pasta comum" in le_erro(dev)
+                    and "y.json" in le_erro(dev) and "segredo" in le_erro(dev))
+            (quadro / "y.json").unlink(); roda("p-dev")
+            confere("pasta comum: tirado o segredo, volta a commitar e o erro some", log(rm)[0] == "auto: pasta comum p" and not le_erro(dev))
+            for pasta in ("minha-loja-dev", "minha-loja-comum", "minha-comum", "so-dev"):
+                (rm / pasta).mkdir(); (rm / pasta / ("mural.md" if pasta.endswith("comum") else "MEMORY.md")).write_text("x\n", encoding="utf-8")
+            roda("minha-loja-dev")
+            confere("pasta comum: projeto com hífen no nome fica com a de prefixo mais longo",
+                    log(rm)[:2] == ["auto: pasta comum minha-loja", "auto: memória minha-loja-dev"] and no_commit(rm) == ["minha-loja-comum/mural.md"]
+                    and "minha-comum" in git(["status", "--porcelain"], rm)[1])
+            n0 = len(log(rm)); roda("so-dev")
+            confere("pasta comum: agente sem pasta comum só commita a memória dele", len(log(rm)) == n0 + 1 and log(rm)[0] == "auto: memória so-dev" and not le_erro(rm / "so-dev"))
+            mexe("três")
+            with contextlib.redirect_stdout(io.StringIO()):
+                consolidado("p", "user", "+0 ~0 -0")
+            n0 = len(log(rm)); roda("p-dev")
+            confere("pasta comum: depois do commit do dreaming o hook não acha nada para commitar", len(log(rm)) == n0 and not le_erro(dev))
+            # escopo project: mesma coisa no git do projeto, e a trava da branch de teste vale para a pasta comum
+            pm = proj / ".claude/agent-memory"
+            (pm / "p-dev").mkdir(parents=True); (pm / "p-comum/quadro").mkdir(parents=True)
+            (pm / "p-dev/MEMORY.md").write_text("x\n", encoding="utf-8"); (pm / "p-comum/mural.md").write_text("x\n", encoding="utf-8")
+            (pm / "p-comum/quadro/quadro.html").write_text("<html>", encoding="utf-8")
+            roda("p-dev", "project")
+            confere("pasta comum no escopo project: commit próprio no git do projeto, sem a página gerada",
+                    log(proj)[:2] == ["auto: pasta comum p", "auto: memória p-dev"] and no_commit(proj) == [".claude/agent-memory/p-comum/mural.md"])
+            git(["checkout", "-q", "-b", "teste/x"], proj); n0 = len(log(proj))
+            (pm / "p-comum/mural.md").write_text("y\n", encoding="utf-8"); roda("p-dev", "project")
+            confere("pasta comum no escopo project: em branch de teste não commita e avisa no ERRO_COMMIT do agente",
+                    len(log(proj)) == n0 and "pasta comum" in le_erro(pm / "p-dev") and "branch de teste" in le_erro(pm / "p-dev"))
+            git(["checkout", "-q", "-"], proj)
         # erros de uso: frase em português, sem "ok" enganoso nem traceback
         eu = lambda *args: subprocess.run([sys.executable, os.path.abspath(__file__), *args], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
         r = eu("--help")

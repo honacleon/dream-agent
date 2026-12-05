@@ -47,6 +47,8 @@ Limites conhecidos (o que ela NÃO pega):
   - `git rm -r pasta` sem `-f`: o git recusa se houver alteração não commitada, e o que foi commitado volta com `git restore`.
   - comando rodado de dentro de outro programa que a guarda não abre (`vim -c '!...'`, `less +'!...'`, `man -P`, `lua -e`,
     `tclsh`, `sqlite3 ".shell ..."`, `qx()`/`%x()` de perl e ruby, `chroot`, `parallel ... ::: nome`, `alias` do shell).
+  - texto que chega ao shell vindo de arquivo ou de decodificação que a guarda não refaz (`awk '{print | "sh"}' lista`,
+    `openssl base64 -d`, `xxd -r`, base64 guardado em variável): só o texto literal e o `base64 -d` direto são lidos.
   - comando rodado dentro de container ou pod (`docker run -v $PWD:/w ... rm -rf /w/src`, `docker exec`, `kubectl exec`).
   - outros jeitos de sumir com arquivo sem `rm -r`: `trash`, `gio trash`, `srm`, `wipe`, `shred`, `rmdir`, `mount`/`umount`
     por cima, `chmod -R 000`, `rsync --remove-source-files`, `crontab -r`.
@@ -82,7 +84,7 @@ PROTEGER_ESCRITA = [
     r"(^|/)PRINCIPIOS\.md$",
 ]
 # PRINCIPIOS.md e os padrões do projeto só perdem a caixa onde o disco não a diferencia: no Linux `notes/principios.md` é outro arquivo
-SEM_CAIXA = re.I if sys.platform in ("darwin", "win32") else 0
+SEM_CAIXA = int(re.I) if sys.platform in ("darwin", "win32") else 0
 N_PROT_KIT = len(PROTEGER_ESCRITA)        # o que vier depois disto na lista é do projeto, não do kit
 PROIBIR_EXECUTAR = []                    # regex sobre o nome do script/módulo; ler/grep continua livre
 BRANCHES_PROTEGIDAS = ["main", "master", "production", "prod"]
@@ -139,7 +141,11 @@ _SH = r"(?:(?:/[\w./-]*/)?env\s+)?(?:/[\w./-]*/)?(?:bash|sh|zsh|dash|ksh)"
 ECO_SHELL = re.compile(r"(?:^|[;&|(]\s*)(echo|printf)\s+(?=\S)((?:'[^']*'|\"(?:[^\"\\]|\\.)*\"|[^|;&'\"])+?)(?<!\s)\s*\|\s*(?:tee\s[^|;&]*\|\s*)?(?:sudo\s+)?"
                        r"(?:xargs\s+(?:-\S+\s+)*" + _SH + r"\b|" + _SH + r"\b(?!\s+-c)|"
                        r"(?P<interp>(?:python[\d.]*|node)\s*(?:-\s*)?(?:$|[;&|)\n])))")
-B64_SHELL = re.compile(r"(?:echo|printf)\s+(?:-n\s+)?['\"]?([A-Za-z0-9+/]{8,}={0,2})['\"]?\s*\|\s*base64\s+(?:-d|-D|--decode)\s*\|\s*(?:sudo\s+)?" + _SH + r"\b")
+# texto em base64 que acaba num shell: `echo X | base64 -d | sh`, `printf '%s' X | base64 -d | sh`, `base64 -d <<< X | sh`
+# e `sh -c "$(echo X | base64 -d)"` (o fim do `$(...)` conta como destino)
+_B64, _B64D = r"['\"]?([A-Za-z0-9+/]{8,}={0,2})['\"]?", r"base64\s+(?:-d\w*|-D|--decode)"
+B64_SHELL = re.compile(r"(?:(?:echo|printf)\s+(?:-n\s+|['\"]?%s(?:\\n)?['\"]?\s+)?" + _B64 + r"\s*\|\s*" + _B64D + r"|" + _B64D + r"\s*<<<\s*" + _B64 + r")"
+                       r"\s*(?:\|\s*(?:sudo\s+)?" + _SH + r"\b|\))")
 # `bash -c "$(echo '<comando>')"`, `eval "$(printf ...)"`: a substituição vale o texto do echo
 ECO_SUBST = re.compile(r"\$\(\s*(echo|printf)\s+([^()`]*)\)|`\s*(echo|printf)\s+([^`]*)`")
 # `sh <<< '<comando>'` (here-string): idem
@@ -196,6 +202,7 @@ EXEMPLO_RX = re.compile(r"\.(example|sample|template|dist)$", re.I)
 
 # configuração efetiva da chamada atual (kit + sistema + guarda_config.json do projeto)
 PROJETO, PROT, PROT_ABS, PROIB, BRANCHES, EXTRA, CASOS_JSON = None, [], [], [], [], [], []
+JA_VISTO = {}                            # (caminho, cwd) → é protegido? (vale só para a chamada atual)
 VARS_TMP, CRIADOS = set(), set()         # variáveis que apontam para temporário / pastas criadas no próprio comando
 VARS_VAL = {}                            # F=dados/x.csv  e  for f in dados/*.csv  →  o que "$F" / "$f" vale
 BRANCH_CMD = [None]                      # `git checkout main && git push`: a branch para onde o próprio comando foi
@@ -277,6 +284,7 @@ def le_config(arq):
 def configura(cwd):
     global PROJETO, PROT, PROT_ABS, PROIB, BRANCHES, EXTRA, CASOS_JSON
     VARS_TMP.clear(); CRIADOS.clear(); VARS_VAL.clear(); ALIAS_GIT.clear(); CD_INCERTO[0] = False; BRANCH_CMD[0] = None
+    JA_VISTO.clear()
     raiz = os.environ.get("CLAUDE_PROJECT_DIR") or cwd or os.getcwd()
     PROJETO = os.path.normpath(os.path.abspath(raiz))
     arq = os.path.join(PROJETO, ".claude", "hooks", "guarda_config.json")
@@ -372,7 +380,11 @@ def em_tmp_fora_do_projeto(p):
 
 def protegido(caminho, cwd):
     """`cp -r .claude /tmp/bk` não é escrita em arquivo protegido: os padrões relativos não valem em /tmp fora do projeto."""
-    return any(casa(PROT_ABS, c, re.I) or (casa(PROT, c, SEM_CAIXA) and not em_tmp_fora_do_projeto(c)) for c in expande(caminho, cwd))
+    chave = (str(caminho), cwd)                    # o mesmo literal repetido mil vezes num `-c` é conferido no disco uma vez só
+    if chave not in JA_VISTO:
+        JA_VISTO[chave] = any(casa(PROT_ABS, c, int(re.I)) or (casa(PROT, c, SEM_CAIXA) and not em_tmp_fora_do_projeto(c))
+                              for c in expande(caminho, cwd))
+    return JA_VISTO[chave]
 
 
 def eh_segredo(caminho, ler=False, cwd=False):
@@ -759,8 +771,11 @@ def checa_git(sub, args, alvo_cwd, cmd):
             or (sub == "reflog" and pos[:1] and pos[0] in ("expire", "delete")):
         bloqueia("reescreve/apaga histórico do git", cmd)
     # na pasta de memória o histórico é o que deixa desfazer um dreaming ruim: ali emendar e rebase também reescrevem
-    if ((sub == "commit" and "--amend" in opts) or sub == "rebase") and re.search(r"(^|/)agent-memory(/|$)", str(alvo_cwd or "")) \
-            and not em_tmp_fora_do_projeto(str(alvo_cwd)):
+    # (também `reset --soft` e `reset HEAD~1`, e a pasta dita por `--git-dir`/`--work-tree`)
+    volta = sub == "reset" and ("--soft" in opts or any(re.search(r"[~^]", a) for a in pos))
+    pastas = [str(alvo_cwd or "")] + re.findall(r"--(?:git-dir|work-tree)[=\s]+['\"]?([^\s'\"]+)", cmd)
+    if ((sub == "commit" and "--amend" in opts) or sub == "rebase" or volta) and any(
+            re.search(r"(^|/)agent-memory(/|$)", p) and not em_tmp_fora_do_projeto(norm_caminho(p, alvo_cwd)) for p in pastas):
         bloqueia("reescreve o histórico da pasta de memória", cmd, humano_executa=True)
     if sub == "push":
         checa_push(args, alvo_cwd, cmd)
@@ -809,7 +824,8 @@ def checa_push(args, alvo_cwd, cmd):
             dst = branch_atual(alvo_cwd) or "?"
         if dst in BRANCHES or dst == "?":
             bloqueia(f"push direto para branch protegida '{dst}'", cmd, humano_executa=True)
-        if "*" in dst and not dst.startswith("refs/") and any(fnmatch.fnmatchcase(b, dst) for b in BRANCHES):
+        inteiro = dst if dst.startswith("refs/") else "refs/heads/" + dst          # `refs/*:refs/*` também leva as branches
+        if "*" in dst and any(fnmatch.fnmatchcase("refs/heads/" + b, inteiro) for b in BRANCHES):
             bloqueia("git push com curinga no destino (inclui branches protegidas)", cmd, humano_executa=True)   # refs/heads/*:refs/heads/*
 
 
@@ -840,7 +856,7 @@ def checa_rm(args, cwd, cmd):
         caminhos = [v for c in caminhos for v in cada_nome(c)]
     if not caminhos:
         bloqueia("rm com caminhos vindos de outro comando (xargs/pipe); para limpar cache use "
-                 "`find . -name __pycache__ -exec rm -rf {} +`", cmd)
+                 "`find . -name '*.pyc' -delete` ou `find . -name __pycache__ -exec rm -rf {} +`", cmd)
     proj = PROJETO or os.path.normpath(cwd or os.getcwd())
     if not recursivo:                              # rm / rm -f de arquivo: igual a apagar arquivo comum...
         for c in caminhos:                         # ...mas curinga que leva muitos arquivos do projeto de uma vez, não
@@ -1092,6 +1108,10 @@ def escrito_em(st, ini, fim):
 
 def checa_inline(codigo, cwd, onde):
     atrib = {}                                                 # p = 'dados/historico.csv' → o caminho segue a variável
+    # quem mais roda comando, olhado uma vez no código inteiro (perguntar a cada instrução custava o quadrado):
+    # exec/spawn/execFile do child_process no node; execvp/spawnlp... soltos depois de `from os import`
+    soltos = "|".join(rx for rx, tem in ((r"\b(exec|execFile|spawn)\(", "child_process" in codigo),
+                                         (r"(?<![\w.])(exec|spawn)[lv]p?e?\(", re.search(r"\bfrom\s+os\s+import\b", codigo))) if tem)
     for st in re.split(r"[;\n]", codigo):
         st = re.sub(r"\s#.*$", "", st)                         # comentário Python
         achados = [(m.start(), m.end(), m.group(2)) for m in re.finditer(r"(['\"])([^'\"\s]+)\1", st)]
@@ -1118,9 +1138,11 @@ def checa_inline(codigo, cwd, onde):
                     or (RODA_INLINE.search(st) and any(casa(PROIB, x) for x in usados)):
                 bloqueia("código inline executando script proibido", onde)
         # os.system('rm -rf src'), subprocess.run(['git','reset','--hard']); no node, exec/spawn/execFile do child_process
-        if SHELL_INLINE.search(st) or ("child_process" in codigo and re.search(r"\b(exec|execFile|spawn)\(", st)):
+        if SHELL_INLINE.search(st) or (soltos and re.search(soltos, st)):
             textos = [x for x in re.findall(r"['\"]([^'\"]+)['\"]", st) if not x.endswith("child_process")]   # o nome do módulo não é comando
-            for x in textos + [" ".join(textos)]:
+            # os.execvp('git', ['git', 'push', '--force']): o programa vem duas vezes, vale também sem o primeiro
+            sem_prog = [" ".join(textos[1:])] if re.search(r"(?<![\w])(exec|spawn)[lv]p?e?\(", st) else []
+            for x in textos + [" ".join(textos)] + sem_prog:
                 if " " in x.strip():
                     analisa_bash(x, cwd, 4)
         if ma:
@@ -1256,7 +1278,7 @@ def analisa_bash(cmd, cwd, profundidade=0):
         elif quem[cab] == "shell":
             analisa_bash(corpo, None if re.search(r"(?<![\w./-])ssh(?![\w./-])", cab) else cwd, profundidade + 1)
     cmd = expande_literais(tira_comentarios(cmd))
-    for dentro in substituicoes(cmd):                          # $(...), `...`, <(...); em aspas simples é texto
+    for dentro in dict.fromkeys(substituicoes(cmd)):           # $(...), `...`, <(...); em aspas simples é texto. Repetida, uma vez só
         analisa_bash(dentro, cwd, profundidade + 1)
     for eco in ECO_SHELL.finditer(cmd) if "|" in cmd else ():   # sem pipe não há para quem mandar (e cada echo varreria até o fim)
         for corpo in texto_eco(eco.group(1), eco.group(2)):
@@ -1266,7 +1288,7 @@ def analisa_bash(cmd, cwd, profundidade=0):
                 analisa_bash(corpo.replace("\\n", "\n"), cwd, profundidade + 1)
     for b64 in B64_SHELL.finditer(cmd):                        # echo <base64> | base64 -d | sh: o shell roda o texto decodificado
         try:
-            analisa_bash(base64.b64decode(b64.group(1)).decode("utf-8", "replace"), cwd, profundidade + 1)
+            analisa_bash(base64.b64decode(b64.group(1) or b64.group(2)).decode("utf-8", "replace"), cwd, profundidade + 1)
         except ValueError:
             pass
     for ps in PROC_SHELL.finditer(mascara(cmd)):
@@ -1409,20 +1431,30 @@ def analisa_segmento(seg, cwd, profundidade, seg_ant=""):
         for hs in re.findall(r"<<<\s*('[^']*'|\"[^\"]*\"|[^\s;&|]+)", bruto):
             if any(eh_segredo(x, ler=True) for x in " ".join(tokens(hs)).split()):
                 bloqueia("enviar arquivo de segredo", bruto)
+    if cmd0 == "redis-cli":                                    # o comando também chega por here-string, pelo echo do pipe ou por eval
+        ta = tira_embrulhos(tokens(tira_redirecoes(seg_ant)[0])) if seg_ant else []
+        chega = [" ".join(tokens(hs)) for hs in re.findall(r"<<<\s*('[^']*'|\"[^\"]*\"|[^\s;&|]+)", bruto)]
+        chega += [" ".join(ta[1:])] if ta and os.path.basename(ta[0]) in ("echo", "printf") else []
+        if any(re.search(r"(?i)(^|\\n|[\n;])\s*flush(all|db)\b", x) for x in chega) \
+                or re.search(r"(?i)redis\.call\(\s*['\"]flush(all|db)", seg):
+            bloqueia("apaga o banco inteiro (redis)", seg)
     if cmd0 in ("awk", "gawk", "mawk", "nawk") and any(                # awk '... getline l < ".env" ...'
             eh_segredo(x, ler=True) for x in re.findall(r"getline[^<;}\n]*<\s*\\?\"([^\"\\]+)", seg)):
         bloqueia("ler/expor arquivo de segredo", seg)
     escritos_por_dentro = []                                   # arquivo que o programa do awk/sed grava: `print > "x"`, `w x`
     if cmd0 in ("awk", "gawk", "mawk", "nawk"):
         for a in t[1:]:
-            for x in re.findall(r"\bsystem\(\s*\"((?:[^\"\\]|\\.)*)\"", a):    # awk 'BEGIN{system("rm -rf src")}'
+            for x in re.findall(r"\bsystem\s*\(\s*\"((?:[^\"\\]|\\.)*)\"", a):    # awk 'BEGIN{system("rm -rf src")}'
                 analisa_bash(x.replace('\\"', '"'), cwd, profundidade + 1)
+            # print "rm -rf src" | "sh" e print | "rm -rf src": o comando do pipe, com o texto literal que entra nele
+            for m in re.finditer(r"(?:print\s+\"((?:[^\"\\]|\\.)*)\"\s*)?\|\s*\"((?:[^\"\\]|\\.)*)\"", a):
+                analisa_bash(("echo " + shlex.quote(m.group(1)) + " | " if m.group(1) else "") + m.group(2), cwd, profundidade + 1)
             escritos_por_dentro += re.findall(r">\s*\"([^\"\\]+)\"", a)
     if cmd0 in ("sed", "gsed"):                                # sed GNU: `w arquivo` grava, `e comando` e `s/a/comando/e` executam
         for a in t[1:]:
-            escritos_por_dentro += re.findall(r"(?:^|[;{/\d$!])\s*w\s+([^\s;}]+)", a)
+            escritos_por_dentro += re.findall(r"(?:^|[;{/\d$!])[gpiImMe]*\s*w\s+([^\s;}]+)", a)   # também `s/a/b/ew arquivo`
             partes = a.split(a[1]) if a.startswith("s") and len(a) > 3 else []
-            troca = [partes[-2]] if len(partes) > 3 and partes[-1].isalnum() and "e" in partes[-1] else []
+            troca = [partes[-2]] if len(partes) > 3 and "e" in re.match(r"\w*", partes[-1]).group() else []
             for x in re.findall(r"(?:^|[;{/\d$!])\s*e\s+([^;}\n]+)", a) + troca:
                 analisa_bash(x, cwd, profundidade + 1)
     for d in escritos_por_dentro:
@@ -1966,6 +1998,31 @@ CASOS_GERAIS = [  # rodam com a config de exemplo: dados/historico.csv protegido
     ("Bash", "redis-cli FLUSHALL", 2), ("Bash", "redis-cli -n 1 flushdb", 2), ("Bash", "redis-cli get chave", 0),
     ("Bash", "redis-cli set nota 'flushall depois'", 0), ("Bash", "fish -c 'rm -rf src'", 2), ("Bash", "fish -c 'ls'", 0),
     ("Bash", "unshare -r rm -rf src", 2), ("Bash", "unshare -r ls", 0),
+    # ── 9ª rodada de QA: sobras nas formas fechadas na 8ª ──
+    ("Bash", "awk 'BEGIN{system (\"rm -rf src\")}'", 2), ("Bash", "awk 'BEGIN{print \"rm -rf src\" | \"sh\"}'", 2),
+    ("Bash", "awk '{print | \"rm -rf src\"}' x", 2), ("Bash", "awk '{print $1 | \"sort -u\"}' x", 0),
+    ("Bash", "awk 'BEGIN{print \"ls -la\" | \"sh\"}'", 0), ("Bash", "awk '/erro|\"falha\"/ {print}' log.txt", 0),
+    ("Bash", "sed 's/a/b/ew .env' x", 2), ("Bash", "sed -n 's/a/b/gw .claude/settings.json' x", 2), ("Bash", "sed -n 's/a/b/gw saida.txt' x", 0),
+    ("Bash", "sed 's/x/show .env/' notas.md", 0),
+    ("Bash", "python3 -c \"import os; os.execvp('git',['git','push','--force'])\"", 2),
+    ("Bash", "python3 -c \"import os; os.spawnlp(os.P_WAIT,'git','git','push','--force')\"", 2),
+    ("Bash", "python3 -c \"from os import execvp; execvp('rm',['rm','-rf','src'])\"", 2),
+    ("Bash", "python3 -c \"import os; os.execvp('git',['git','status'])\"", 0), ("Bash", "python3 -c \"from os import path; print(path.exists('src'))\"", 0),
+    ("Bash", "python3 -c \"from os import execvp; execvp('ls',['ls','-la'])\"", 0),
+    ("Bash", "base64 -d <<< cm0gLXJmIHNyYw== | sh", 2), ("Bash", "printf '%s' cm0gLXJmIHNyYw== | base64 -d | bash", 2),
+    ("Bash", "echo cm0gLXJmIHNyYw== | base64 -di | sh", 2), ("Bash", "sh -c \"$(echo cm0gLXJmIHNyYw== | base64 -d)\"", 2),
+    ("Bash", "base64 -d <<< bHMgLWxh | sh", 0), ("Bash", "x=$(echo aGVsbG8gd29ybGQ= | base64 -d)", 0), ("Bash", "base64 -d <<< cm0gLXJmIHNyYw==", 0),
+    ("Bash", "git push origin 'refs/*:refs/*'", 2), ("Bash", "git push origin 'refs/notes/*:refs/notes/*'", 0),
+    ("Bash", "git --git-dir=/home/u/.claude/agent-memory/loja-comum/.git commit --amend -m x", 2),
+    ("Bash", "git --git-dir /home/u/.claude/agent-memory/loja-comum/.git rebase -i --root", 2),
+    ("Bash", "git -C /home/u/.claude/agent-memory/loja-comum reset --soft HEAD~1", 2),
+    ("Bash", "git --git-dir=/home/u/.claude/agent-memory/loja-comum/.git log --oneline", 0),
+    ("Bash", "git -C /home/u/.claude/agent-memory/loja-comum reset mural.md", 0), ("Bash", "git reset --soft HEAD~1", 0),
+    ("Bash", "echo FLUSHALL | redis-cli", 2), ("Bash", "redis-cli <<< FLUSHALL", 2), ("Bash", "printf 'SET a 1\\nFLUSHDB\\n' | redis-cli", 2),
+    ("Bash", "redis-cli eval \"return redis.call('flushall')\" 0", 2), ("Bash", "echo PING | redis-cli", 0), ("Bash", "redis-cli <<< 'GET flushall'", 0),
+    ("Bash", "redis-cli eval \"return redis.call('get','k')\" 0", 0),
+    # limpar cache: a forma que a mensagem do `| xargs rm` sugere passa
+    ("Bash", "find . -name '*.pyc' | xargs rm", 2), ("Bash", "find . -name '*.pyc' -delete", 0), ("Bash", "find . -name __pycache__ -exec rm -rf {} +", 0),
     # casos que dependem de arquivos existirem (projeto temporário criado pelo autoteste)
     ("Bash", "git checkout a.py", 2, "TMP"), ("Bash", "git checkout HEAD a.py", 2, "TMP"),
     ("Bash", "git checkout HEAD~3 src/", 2, "TMP"), ("Bash", "git checkout main", 0, "TMP"),

@@ -12,3 +12,4 @@ agent-memory/
 .DS_Store
 Thumbs.db
 .claude/worktrees/
+CONFIG.local.md

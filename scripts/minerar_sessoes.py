@@ -24,6 +24,7 @@ Uso:
   python3 minerar_sessoes.py --agente loja-scripts --saida <pasta>  # + como o agente se saiu
   python3 minerar_sessoes.py --todos --saida <pasta>               # todos os projetos da máquina
 Outras: --incluir <pasta> (sessões de uma pasta que já foi apagada), --sem-clones.
+Saída: 0 = digests gerados | 1 = erro | 3 = com --desde, nenhuma sessão nova desde a data (nada a minerar).
 """
 import argparse, json, os, re, subprocess, sys, tempfile
 from datetime import datetime
@@ -33,7 +34,7 @@ SINAIS = {
     "reclamacao": r"\b(de novo|outra vez|j[aá] (te )?(falei|disse|pedi)|quantas vezes|errad[oa]s?|n[aã]o era isso|parou de|quebrou|piorou|n[aã]o funciona|again|wrong|i told you|stop doing)\b",
     "regra": r"\b(sempre|nunca|jamais|regra|obrigat[oó]ri[oa]|proibid[oa]|n[aã]o (pode|quero|fa[cç]a|use|mexa)|always|never|must|don'?t)\b",
     "mudanca": r"\b(mudei de ideia|a partir de agora|agora (vamos|quero|[eé])\b|n[aã]o (vale|usa|fazemos) mais|esquece\b|em vez de|ao inv[eé]s|substitu\w*|deprecad\w*|from now on|instead)",
-    "teste": r"\b(s[oó] (quero )?test\w*|test(e|es|ar|ando|ei|a)\b|experiment\w*|s[oó] pra ver|prova de conceito|poc\b|rascunho|n[aã]o (precisa )?(vira|virar|ser) regra|just (try|test))",
+    "teste": r"\b(s[oó] (quero )?test\w*|test(e|ar|ando|ei|a)\b|experiment\w*|s[oó] pra ver|prova de conceito|poc\b|rascunho|n[aã]o (precisa )?(vira|virar|ser) regra|just (try|test))",
     "preferencia": r"\b(prefiro|gosto (mais )?de|fica melhor|do jeito que|formato|estilo|i prefer|i like)\b",
     "acerto": r"\b(perfeito|exatamente|isso mesmo|[oó]timo|funcionou|show|top|valeu|great|perfect|exactly)\b",
     "custo": r"(\b(custo\w*|custa\w*|gast\w*|dinheiro|caro|barato|tokens?|cr[eé]ditos?|d[oó]lar\w*|cost\w*|budget|billing)\b|r\$\s?\d|\$\s?\d)",
@@ -349,6 +350,8 @@ def main():
     a = ap.parse_args()
     if a.n < 1 or a.lote < 1:
         sys.exit("--n e --lote precisam ser 1 ou mais.")
+    if a.max_chars < 1:
+        sys.exit("--max-chars precisa ser 1 ou mais.")
     def avisa(msg):
         print(f"AVISO: {msg}", file=sys.stderr)
     if a.saida and os.path.isdir(a.saida):   # sobras de uma execução anterior, mesmo que esta termine sem sessões
@@ -390,6 +393,11 @@ def main():
             desde = datetime.fromisoformat(d[:10]).astimezone().timestamp()   # meia-noite no fuso local, como as datas dos digests
         except ValueError:
             sys.exit(f"--desde inválido: {a.desde!r} (use AAAA-MM-DD, ou 'nunca')")
+    def nada(msg):   # com --desde, "nada novo" não é erro: sai com 3 e diz que o corte foi a data
+        if not desde:
+            sys.exit(msg)
+        print(f"Nenhuma sessão nova com mensagens desde {d[:10]} (--desde): nada a minerar.", file=sys.stderr)
+        sys.exit(3)
     candidatos = []
     for f in base.glob("*/*.jsonl"):
         mt = f.stat().st_mtime
@@ -423,7 +431,7 @@ def main():
 
     achados = sorted(((mt, f) for mt, f, cwd in candidatos if cwd and (a.todos or dentro(cwd, todas))), reverse=True)[: a.n]
     if not achados:
-        sys.exit(f"Nenhuma sessão encontrada para {'todos os projetos' if a.todos else sorted(todas)} em {base}.")
+        nada(f"Nenhuma sessão encontrada para {'todos os projetos' if a.todos else sorted(todas)} em {base}.")
 
     # processa da mais antiga para a mais nova: a cópia original de uma mensagem fica na sessão de origem
     def com_mtime(mt, f):
@@ -447,7 +455,7 @@ def main():
     sessoes = [s for s in sessoes if s["eventos"]]
     sessoes.sort(key=lambda s: s["fim"] or "", reverse=True)        # digest: mais recentes primeiro
     if not sessoes:
-        sys.exit("Sessões encontradas, mas nenhuma com mensagens do usuário.")
+        nada("Sessões encontradas, mas nenhuma com mensagens do usuário.")
 
     nome = "todos-projetos" if a.todos else (re.sub(r"[^a-z0-9]+", "-", repo.name.lower()).strip("-") or "projeto")
     out = Path(a.saida) if a.saida else Path(tempfile.mkdtemp(prefix=f"criar-agente-{nome}-"))
@@ -510,6 +518,22 @@ def autoteste():
         assert "[segredo removido]" in corta(s, 700), s
     for s in ("o token expirou ontem", "veja a senha do cofre", "arquivo: quadro_local.py linha 20", "https://github.com/a/b"):
         assert corta(s, 700) == s, s
+    sinais = lambda t: {k for k, rx in SINAIS_RE.items() if rx.search(t)}
+    assert sinais("Sempre rode os testes antes do commit") == {"regra"}   # "testes" é a suíte do projeto, não experimento
+    for s in ("isso foi só um teste", "vou testar uma ideia", "é uma POC", "só testes, não vira regra", "é um experimento"):
+        assert "teste" in sinais(s), s
+    with tempfile.TemporaryDirectory() as tmp:
+        eu = lambda *args: subprocess.run([sys.executable, os.path.abspath(__file__), "--repo", tmp, "--sem-clones", "--saida", tmp + "/out", *args],
+                                          capture_output=True, text=True, env=dict(os.environ, CLAUDE_CONFIG_DIR=tmp))
+        for n in ("0", "-5"):
+            r = eu("--max-chars", n)
+            assert r.returncode == 1 and "--max-chars" in r.stderr and "Traceback" not in r.stderr, r
+        os.makedirs(tmp + "/projects/x")
+        with open(tmp + "/projects/x/s.jsonl", "w", encoding="utf-8") as fh:
+            fh.write(json.dumps({"type": "user", "cwd": tmp, "timestamp": "2026-01-01T10:00:00Z", "message": {"role": "user", "content": "oi"}}) + "\n")
+        r = eu("--desde", "2999-01-01")
+        assert r.returncode == 3 and "--desde" in r.stderr, r   # nada novo desde a data: avisa o motivo, não é erro
+        assert eu("--desde", "nunca").returncode == 0
     print("autoteste da mineração: tudo OK")
 
 

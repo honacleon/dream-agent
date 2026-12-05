@@ -287,6 +287,9 @@ def snapshot(projeto, escopo):
         print("snapshot: commit_memoria.sh não encontrado ao lado do memoria.py: sem ponto de restauração"); return 1
     ruim = 0
     for p in pastas(projeto, escopo):
+        if not p.is_dir():   # sem isto o commit_memoria.sh só avisa e o snapshot dizia "ok" de uma pasta que não existe
+            print(f"snapshot {p.name}: FALHOU: pasta não existe ({p}): nome do projeto ou escopo errado?"); ruim += 1
+            continue
         subprocess.run(["bash", str(sh), p.name, escopo], stdin=subprocess.DEVNULL, timeout=120)
         erro = p / "ERRO_COMMIT"
         print(f"snapshot {p.name}: " + ("FALHOU: " + erro.read_text(encoding="utf-8", errors="replace")[:300].strip() if erro.exists() else "ok"))
@@ -314,7 +317,11 @@ def minerar(projeto, escopo):
     r = subprocess.run([sys.executable, str(script), "--repo", str(raiz_principal()), "--desde", ultima(projeto, escopo) or "nunca",
                         "--n", num("dreaming.max_sessoes", 30), "--lote", num("mineracao.por_lote", 20),
                         "--max-chars", num("mineracao.corte_mensagem", 700), "--saida", str(saida)], stdin=subprocess.DEVNULL, timeout=900)
-    print(f"digests em {saida} (contêm mensagens do usuário; o `consolidado` apaga)")
+    if r.returncode == 3:   # nenhuma sessão nova desde a última consolidação: não é falha (guia 06)
+        print("minerar: nada a minerar desde a última consolidação; siga o dreaming com o resto (diários e código)")
+        return 0
+    if r.returncode == 0:
+        print(f"digests em {saida} (contêm mensagens do usuário; o `consolidado` apaga)")
     return r.returncode
 
 
@@ -329,6 +336,8 @@ def arquivar_diarios(projeto, escopo):
 
 def consolidado(projeto, escopo, resumo):
     comum = pasta_comum(projeto, escopo)
+    if not comum.is_dir():
+        print(f"consolidado: pasta comum não existe ({comum}): nome do projeto ou escopo errado? Nada gravado."); return 1
     shutil.rmtree(comum / ".rascunho", ignore_errors=True)
     est = le_json(comum / "dreaming.json")
     est["ultima"] = str(dt.date.today()); est.pop("falhou", None)
@@ -460,6 +469,32 @@ def autoteste():
             (mem / "nota.md").write_text("- a chave da API fica no .env do projeto\n", encoding="utf-8")
             n2, erro = commita()
             confere("commit da memória: sem segredo volta a commitar e limpa o erro", int(n2) == int(n0) + 1 and not erro)
+            for args, trecho in (([], "uso:"), (["--help"], "uso:"), ([mem.name, "errado"], "escopo inválido")):
+                r = subprocess.run(["bash", str(sh)] + args, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+                confere(f"commit da memória: chamado com {args or 'nada'} explica o erro e sai com 0", r.returncode == 0 and trecho in r.stderr)
+        # erros de uso: frase em português, sem "ok" enganoso nem traceback
+        eu = lambda *args: subprocess.run([sys.executable, os.path.abspath(__file__), *args], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+        r = eu("--help")
+        confere("--help: mostra o uso e sai com 0", r.returncode == 0 and "memoria.py novidades" in r.stdout)
+        r = eu("status", "p", "errado")
+        confere("escopo inválido é recusado (1)", r.returncode == 1 and "escopo inválido" in r.stderr)
+        confere("escopo inválido no hook não derruba a sessão (0)", eu("gatilho", "p", "errado").returncode == 0)
+        confere("comando incompleto continua mostrando o uso (1)", eu("status", "p").returncode == 1)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc_s, rc_c = snapshot("naoexiste", "user"), consolidado("naoexiste", "user", "+0 ~0 -0")
+        confere("snapshot de projeto que não existe: falha, sem 'ok'", rc_s == 1 and "ok" not in buf.getvalue() and "FALHOU" in buf.getvalue())
+        confere("consolidado de projeto que não existe: falha sem criar a pasta", rc_c == 1 and not (cfg / "agent-memory/naoexiste-comum").exists())
+        # minerar: sem sessão nova não é falha nem anuncia digests que não existem
+        kit = tmp / "kit"; (kit / "scripts").mkdir(parents=True)
+        grava_json(comum / "dreaming.json", dict(le_json(comum / "dreaming.json"), kit=str(kit)))
+        for rc_falso, quer_rc, quer_txt in ((3, 0, "nada a minerar"), (0, 0, "digests em"), (1, 1, "")):
+            (kit / "scripts" / "minerar_sessoes.py").write_text(f"import sys; sys.exit({rc_falso})\n", encoding="utf-8")
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc_m = minerar("p", "user")
+            confere(f"minerar: minerador sai com {rc_falso} → {quer_rc}" + (f" e diz '{quer_txt}'" if quer_txt else " sem anunciar digests"),
+                    rc_m == quer_rc and quer_txt in buf.getvalue() and (rc_falso == 0 or "digests em" not in buf.getvalue()))
     print(f"\nautoteste da memória: {'FALHOU: ' + '; '.join(falhas) if falhas else 'tudo OK'}")
     return 1 if falhas else 0
 
@@ -468,8 +503,15 @@ def main():
     a = sys.argv[1:]
     if a[:1] == ["--autoteste"]:
         return autoteste()
+    if a[:1] in (["--help"], ["-h"]):
+        print(__doc__.strip())
+        return 0
     try:
         cmd = a[0]
+        escopo = a[3] if cmd in ("novidades", "mural") else a[2]   # todo comando leva o escopo; faltou → IndexError → uso
+        if escopo not in ("user", "project", "local"):   # "local" passa: o commit_memoria.sh repassa o que o agente declarou
+            print(f"memoria.py: escopo inválido: '{escopo}' (use user ou project)", file=sys.stderr)
+            return 0 if cmd in ("parar", "gatilho") else 1
         if cmd == "novidades": novidades(a[1], a[2], a[3])
         elif cmd == "mural": mural(a[1], a[2], a[3], a[4], a[5])
         elif cmd == "status": print(situacao(a[1], a[2])[1])

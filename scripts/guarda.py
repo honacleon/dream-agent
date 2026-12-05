@@ -1426,9 +1426,28 @@ def autoteste(projeto=None):
         import shutil
         shutil.rmtree(tmp, ignore_errors=True)
         PROTEGER_ESCRITA, PROIBIR_EXECUTAR = real_p, real_x
+    # entrada com tipo errado e erro de uso do autoteste: pelo script de verdade, como o Claude Code chama
+    eu = [sys.executable, os.path.abspath(__file__)]
+    for args, stdin, esperado in (([], '{"tool_name":"Bash","tool_input":{"command":123}}', 2),
+                                  ([], '{"tool_name":"Bash","tool_input":{"command":["ls"]}}', 2),
+                                  ([], '{"tool_name":"Bash","tool_input":null}', 2),
+                                  ([], '{"tool_name":"Edit","tool_input":"x"}', 2),
+                                  ([], '{"tool_name":"Bash","tool_input":{"command":"ls"}}', 0),
+                                  (["--autoteste", "--projeto", os.path.join(tmp, "nao-existe")], "", 2),
+                                  (["--autoteste", "--projeto"], "", 2)):
+        total += 1
+        obtido = subprocess.run(eu + args, input=stdin, capture_output=True, text=True, cwd=tempfile.gettempdir()).returncode
+        if obtido != esperado:
+            falhas += 1
+            print(f"FALHOU [entrada] esperado={esperado} obtido={obtido}  {args or stdin!r}")
     if projeto:
-        configura(projeto)
-        roda(CASOS_JSON, "projeto", projeto)
+        try:
+            configura(projeto)
+            roda(CASOS_JSON, "projeto", projeto)
+        except (ValueError, TypeError, re.error) as e:   # JSON quebrado, caso sem os 3 campos, regex inválida
+            print(f"autoteste: guarda_config.json do projeto com erro ({type(e).__name__}: {e}). "
+                  "Cada caso é [ferramenta, comando_ou_caminho, 0|2].")
+            return 1
         nota = "" if CASOS_JSON else "  (guarda_config.json sem \"casos\": os 🔴 do projeto não têm teste)"
     else:
         nota = ""
@@ -1441,12 +1460,20 @@ def main():
         print(__doc__ or "guarda.py: hook PreToolUse (lê o JSON do hook em stdin). Opções: --so-projeto, --autoteste [--projeto <pasta>]")
         sys.exit(0)
     if "--autoteste" in sys.argv:
-        proj = sys.argv[sys.argv.index("--projeto") + 1] if "--projeto" in sys.argv else None
+        proj = None
+        if "--projeto" in sys.argv:   # é a PASTA do projeto, não o nome: com o nome, os 🔴 do projeto ficariam sem teste
+            proj = (sys.argv[sys.argv.index("--projeto") + 1:] or [""])[0]
+            if not os.path.isdir(proj):
+                print(f"--projeto precisa ser a pasta do projeto (ex.: --projeto .); não é uma pasta: {proj or '(vazio)'}", file=sys.stderr)
+                sys.exit(2)
         sys.exit(autoteste(os.path.abspath(proj) if proj else None))
     SO_PROJETO[0] = "--so-projeto" in sys.argv
     try:   # bytes → UTF-8 explícito: no Windows o stdin viria no codepage local
         dados = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
-        msg = avalia(dados.get("tool_name") or "Bash", dados.get("tool_input") or {}, dados.get("cwd"))
+        entrada = dados.get("tool_input", {})
+        if not isinstance(entrada, dict) or not isinstance(entrada.get("command", ""), str):
+            raise TypeError("tool_input tem de ser objeto e command tem de ser texto")
+        msg = avalia(dados.get("tool_name") or "Bash", entrada, dados.get("cwd"))
     except Exception as e:
         print(f"BLOQUEADO: erro interno da guarda ({type(e).__name__}: {e}). Avise o usuário.", file=sys.stderr)
         sys.exit(2)

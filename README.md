@@ -3,20 +3,20 @@
 Faz o Claude Code criar agentes sob medida para qualquer projeto, no estilo que a Lamis Mukta (Anthropic) mostrou: memória em Markdown, aprendizado a partir das sessões passadas, consolidação periódica (dreaming), e com regras de trabalho embutidas (não esquecer, não repetir erro, regra mais recente vale, teste não é regra, autonomia sem destruição).
 
 ## Como usar
-**Instalar uma vez** (a pasta inteira já é uma skill do Claude Code). Precisa do Claude Code (o comando `claude` no terminal), `git`, `bash` e Python 3.10 ou mais novo (no Windows, o Git Bash serve). O `gh` logado só é preciso se você escolher o quadro no GitHub.
+**Instalar uma vez** (a pasta inteira já é uma skill do Claude Code). Precisa do Claude Code (o comando `claude` no terminal), `git`, `bash` (no Windows, o Git Bash serve) e **Python 3.9 ou mais novo** (confira com `python3 --version`). No Windows, use `python` onde este texto diz `python3` e escreva numa linha só os comandos que aqui ocupam várias (sem as `\`). O `gh` logado só é preciso se você escolher o quadro no GitHub.
 
 **O jeito mais simples: peça ao Claude Code.** Abra o Claude Code em qualquer pasta e cole:
 
-> Instale o kit criar-agente de https://github.com/honacleon/dream-agent: clone em `~/Downloads/criar-agente` na última versão publicada (se ainda não houver versão, fique na `main`), ligue essa pasta como skill em `~/.claude/skills/criar-agente` com link ou junção (não cópia) e copie `templates/kit-analista.md` para `~/.claude/agents/`. Confira que deu certo e me avise para abrir uma sessão nova.
+> Instale o kit criar-agente de https://github.com/honacleon/dream-agent: clone em `~/Downloads/criar-agente` na última versão publicada (se ainda não houver versão, fique na `main`), ligue essa pasta como skill em `~/.claude/skills/criar-agente` com link ou junção (um atalho para a pasta, não cópia) e copie `templates/kit-analista.md` para `~/.claude/agents/`. Confira que deu certo e me avise para abrir uma sessão nova.
 
 Depois abra uma sessão nova do Claude Code no seu projeto e peça o primeiro agente: é ali que ele faz as perguntas de configuração.
 
-**À mão**, se preferir. Baixe uma versão publicada, não a `main`:
+**À mão**, se preferir, em dois passos. **1. Baixe** uma versão publicada, não a `main`:
 ```bash
 git clone https://github.com/honacleon/dream-agent.git ~/Downloads/criar-agente
 cd ~/Downloads/criar-agente && git checkout "$(git describe --tags --abbrev=0 2>/dev/null || echo main)"   # a última versão publicada; sem nenhuma ainda, a main
 ```
-Para atualizar depois: `git fetch --tags` e `git checkout <versão>`; depois peça ao Claude Code "atualize os agentes" (ou rode `python3 <pasta do kit>/scripts/atualizar.py`) para ver quais agentes da máquina ficaram para trás e levar os scripts novos até eles; o que mudou em cada versão está nas [releases](https://github.com/honacleon/dream-agent/releases). Atualizar não apaga as suas escolhas: elas ficam no `CONFIG.local.md`, fora do git, e o `CONFIG.md` que vem com o kit é só o padrão de fábrica. Se você editou o `CONFIG.md` numa versão antiga do kit, o git vai reclamar na atualização: copie-o antes para `CONFIG.local.md` (na mesma pasta), rode `git checkout CONFIG.md` e atualize. Os comandos abaixo supõem o kit em `Downloads/criar-agente`; se pôs em outro lugar, troque o caminho.
+**2. Ligue a pasta como skill** e copie o `kit-analista` (sem este passo o Claude Code não enxerga o kit). Os comandos supõem o kit em `Downloads/criar-agente`; se pôs em outro lugar, troque o caminho.
 ```powershell
 # Windows (PowerShell)
 # junção (não precisa de admin): a skill aponta para esta pasta, então editar aqui já vale
@@ -27,14 +27,19 @@ Copy-Item "$HOME\Downloads\criar-agente\templates\kit-analista.md" "$HOME\.claud
 ```
 ```bash
 # macOS / Linux / Git Bash
-mkdir -p ~/.claude/skills && ln -s ~/Downloads/criar-agente ~/.claude/skills/criar-agente
+mkdir -p ~/.claude/skills && ln -sfn ~/Downloads/criar-agente ~/.claude/skills/criar-agente   # -sfn: refaz o link se ele já existir
 mkdir -p ~/.claude/agents && cp ~/Downloads/criar-agente/templates/kit-analista.md ~/.claude/agents/
+ls ~/.claude/skills/criar-agente/SKILL.md   # conferir: tem de mostrar o arquivo
 ```
+No WSL, instale do lado em que você roda o `claude`: se é dentro do WSL, use lá o bloco do Linux.
+
 O `kit-analista` é o agente que faz as leituras pesadas (sessões, projeto grande) num modelo mais barato (padrão: Sonnet 5.5, esforço médio; mude pedindo "revisar configuração"), para não gastar o modelo principal nisso. Se você esquecer de copiar, a skill copia na primeira execução, e ela sincroniza modelo/esforço com a configuração sempre que roda.
 
 > Use link/junção, não cópia: com cópia, o que você editar aqui (inclusive o `CONFIG.local.md`) não chega à skill instalada.
 
-Na primeira criação de agente você escolhe: **configurar você mesmo** (recomendado) ou **usar o padrão** (rápido: Sonnet 5.5, 100 conversas, faxina automática da memória a cada 1 a 5 dias, US$ 10 por ação, entrevista curta). Configurando, são 2 perguntas antes de o kit ler o projeto (modelo e quantas conversas ler) e, depois da leitura, só as que fazem sentido para ele: projeto sem serviço pago não ouve pergunta de gasto, sem remote não ouve de push, sem experimentos no histórico não ouve de modo teste. O que é pulado recebe o valor mais cauteloso e você é avisado em uma linha. Das próximas vezes o kit usa a configuração salva sem perguntar. As respostas ficam no `CONFIG.local.md`, ao lado do `CONFIG.md` (o padrão de fábrica, que o kit nunca altera): se o `CONFIG.local.md` existe, é ele que vale; senão, vale o `CONFIG.md`. Para refazer depois: "revisar configuração do criar-agente".
+**Para atualizar depois**: `git fetch --tags` e `git checkout <versão>`; depois peça ao Claude Code "atualize os agentes" (ou rode `python3 <pasta do kit>/scripts/atualizar.py`) para ver quais agentes da máquina ficaram para trás e levar os scripts novos até eles; o que mudou em cada versão está nas [releases](https://github.com/honacleon/dream-agent/releases). Atualizar não apaga as suas escolhas: elas ficam no `CONFIG.local.md`, fora do git, e o `CONFIG.md` que vem com o kit é só o padrão de fábrica. Se você editou o `CONFIG.md` numa versão antiga do kit, o git vai reclamar na atualização: copie-o antes para `CONFIG.local.md` (na mesma pasta), rode `git checkout CONFIG.md` e atualize.
+
+Na primeira criação de agente você escolhe: **configurar você mesmo** (recomendado) ou **usar o padrão** (rápido: Sonnet 5.5, 100 conversas, faxina automática da memória a cada 1 a 5 dias, US$ 10 por ação, entrevista curta). Configurando, são 2 perguntas antes de o kit ler o projeto (modelo e quantas conversas ler) e, depois da leitura, só as que fazem sentido para ele: projeto sem serviço pago não ouve pergunta de gasto, sem remote não ouve de push, sem experimentos no histórico não ouve de modo teste. O que é pulado recebe o valor mais cauteloso e você é avisado em uma linha. Das próximas vezes o kit usa a configuração salva sem perguntar. As respostas ficam no `CONFIG.local.md`, ao lado do `CONFIG.md` (o padrão de fábrica, que o kit nunca altera): o `CONFIG.local.md` sobrepõe o `CONFIG.md` chave por chave (o que faltar nele vale o do `CONFIG.md`). Para refazer depois: "revisar configuração do criar-agente".
 
 Depois, em qualquer projeto, abra o Claude Code e peça:
 > crie um agente para monitorar e corrigir os scripts de ingestão
@@ -53,6 +58,7 @@ Sem instalar também funciona: "leia `<caminho desta pasta>/SKILL.md` e crie um 
 
 **Sem ninguém na frente** (`claude -p`): primeiro, abra o `claude` na pasta do projeto uma vez e aceite o diálogo de confiança (item abaixo; sessão `-p` não conta). Sem isso o Claude Code nega a escrita em `.claude/` e nada é criado. Depois, só `--permission-mode acceptEdits` não basta, porque a skill, os agentes e a memória ficam fora da pasta do projeto e a sessão não pode rodar comandos. Libere as três pastas e as ferramentas, e ponha as respostas da entrevista já no pedido (não há quem responda):
 ```bash
+mkdir -p ~/.claude/agent-memory   # em máquina nova a pasta ainda não existe, e o --add-dir precisa dela
 claude -p "crie um agente para X. Respostas da entrevista: ..." \
   --add-dir ~/.claude/skills/criar-agente --add-dir ~/.claude/agents --add-dir ~/.claude/agent-memory \
   --allowedTools Bash Read Write Edit Glob Grep Skill Agent --permission-mode acceptEdits
@@ -63,25 +69,25 @@ Recomendado (uma vez por máquina), no `settings.json` da pasta de configuraçã
 Quase tudo é pergunta da configuração (`CONFIG.local.md`). Três coisas ficam com você, porque o Claude Code não deixa (ou não deveria deixar) um agente fazer:
 - **Aceitar a confiança da pasta**: abra o Claude Code na pasta do projeto uma vez e aceite o aviso. Sem isso, as travas e o commit da memória do agente não rodam. O validador avisa se faltar.
 - **Passar por cima de uma proibição**: quando a trava barrar algo que você quer mesmo fazer, digite `! <comando>` no prompt (o que você digita não passa pela trava), ou tire a regra de `.claude/hooks/guarda_config.json`.
-- **Enviar para fora** (push, PR): segue o que você respondeu em "publicar fora do computador"; push forçado e push direto em branch protegida o agente nunca faz.
+- **Enviar para fora** (push e PR: mandar código ao GitHub e pedir a revisão dele): segue o que você respondeu em "publicar fora do computador"; push forçado e push direto em branch protegida (`main`, `master`, `production`, `prod`) o agente nunca faz.
 
 O resto vira pergunta: nome e e-mail do git quando faltarem (`git.identidade_faltando`), commitar ou não os arquivos criados (`git.versionar_gerados`), travar também a sessão principal (`autonomia.guarda_sessao`), commitar a memória em branch de teste (`memoria.commit_em_branch_teste`).
 
 ## O que tem aqui
 | Arquivo | Para quê | Quem edita |
 |---|---|---|
-| `SKILL.md` | Roteiro que o Claude segue: os modos (criar, diagnosticar, manutenção, sugerir, dreaming, configuração) e as 8 fases da criação (0 a 7) | humano |
+| `SKILL.md` | Roteiro que o Claude segue: os modos (criar, diagnosticar, manutenção, atualizar todos, sugerir, dreaming, configuração) e as 8 fases da criação (0 a 7) | humano |
 | `PRINCIPIOS.md` | Regras inegociáveis, herdadas por todo agente (edite para as suas) | **humano** |
-| `CONFIG.md` | Os botões no padrão de fábrica: modelos, nº de sessões, memória, dreaming, tetos de gasto, modo teste. As suas escolhas ficam ao lado, no `CONFIG.local.md` (fora do git), que sobrepõe este chave por chave (o que faltar lá vale o daqui) | **humano** (o `CONFIG.local.md`) |
+| `CONFIG.md` | Os botões no padrão de fábrica: modelos, nº de sessões, memória, dreaming, tetos de gasto, modo teste. As suas escolhas ficam ao lado, no `CONFIG.local.md` (fora do git), que sobrepõe este chave por chave (o que faltar lá vale o daqui) | ninguém (você edita o `CONFIG.local.md`) |
 | `guias/00..07` | Como criar: configuração, ler projeto, minerar, entrevistar, autonomia, memória, dreaming, checklist | humano |
 | `guias/08-diagnosticar.md` | Raio-x de qualquer agente (15 itens) e tunagem para o padrão do kit, preservando as regras de negócio | humano |
-| `guias/10-sugerir.md` | Descobre agentes que valem a pena a partir do seu histórico (ou responde que nada vale) | humano |
 | `guias/09-manutencao.md` | Ajustes em agentes do kit: achar a causa do erro e mexer no menor lugar possível | humano |
+| `guias/10-sugerir.md` | Descobre agentes que valem a pena a partir do seu histórico (ou responde que nada vale) | humano |
 | `templates/` | Modelo do agente, relatório de diagnóstico, do `MEMORY.md`, da ficha da entrevista e o `kit-analista` (leitor de volume) | humano |
-| `scripts/minerar_sessoes.py` | Junta as últimas N sessões do projeto (worktrees e clones) em digests enxutos. Com `--todos`: todos os projetos. Com `--agente <nome>`: cada chamada do agente e a sua reação logo depois | — |
-| `scripts/atualizar.py` | Lista as pastas da máquina com agentes do kit e o que ficou para trás (scripts copiados, partes novas do texto). `--aplicar <pasta>` recopia os scripts, roda os autotestes e commita na branch da pasta (nunca na padrão) | — |
-| `scripts/guarda.py` | Hook que bloqueia ações destrutivas (Bash, Edit, Write, Read, Grep). Igual em todo projeto; as regras do projeto ficam em `.claude/hooks/guarda_config.json` | humano (o `guarda_config.json`) |
-| `scripts/quadro_local.py` | Quadro em arquivos locais, com uma página que se atualiza sozinha (nível `html`: só leitura, sem conta nem login). Mesmos comandos do quadro do GitHub. `python3 <pasta do kit>/scripts/quadro_local.py servir --global [porta]` liga o **painel de todos os projetos** numa página só (abra o endereço completo que ele imprime; a porta padrão é 8765): projetos na barra lateral e, em cada um, as telas Status, Agentes e Quadro. Os agentes de cada projeto (o que fazem, regras, memória, últimas atividades; dá para **editar** ali mesmo as seções `##` do agente, os arquivos de memória e o formato do relatório, com prévia do que muda, confirmação e commit, e depois **alinhar** a guarda ao texto; a apresentação do topo e o cabeçalho (frontmatter) se mudam no arquivo), o **status** (o relatório do dia de cada agente, no formato que você define por projeto, com link para o card de cada pendência) e os cards de cada projeto que usa o quadro local | — |
+| `scripts/minerar_sessoes.py` | Junta as últimas N sessões do projeto (inclusive das worktrees, as cópias de trabalho do git, e dos clones) em digests (resumos) enxutos. Com `--todos`: todos os projetos. Com `--agente <nome>`: cada chamada do agente e a sua reação logo depois | — |
+| `scripts/atualizar.py` | Lista as pastas da máquina com agentes do kit (procura nas pastas onde o Claude Code já abriu sessão e, se você usa o `herdr`, nas sessões dele) e o que ficou para trás (scripts copiados, partes novas do texto). `--aplicar <pasta>` recopia os scripts, roda os autotestes e commita na branch da pasta (nunca na padrão) | — |
+| `scripts/guarda.py` | Hook (comando que o Claude Code roda sozinho a cada ação) que bloqueia ações destrutivas (Bash, Edit, Write, MultiEdit, NotebookEdit, Read, Grep). Igual em todo projeto; as regras do projeto ficam em `.claude/hooks/guarda_config.json` | humano (o `guarda_config.json`) |
+| `scripts/quadro_local.py` | Quadro em arquivos locais, com uma página que se atualiza sozinha (nível `html`: só leitura, sem conta nem login). Tem os comandos do quadro do GitHub e mais alguns (`comentar`, `status`, `servir`, `pedir`).<br>`python3 <pasta do kit>/scripts/quadro_local.py servir --global [porta]` liga o **painel de todos os projetos** numa página só (abra o endereço completo que ele imprime; a porta padrão é 8765): projetos na barra lateral e, em cada um, as telas Status, Agentes e Quadro; os projetos vêm das mesmas pastas que o `atualizar.py` lista.<br>Ele mostra os agentes de cada projeto (o que fazem, regras, memória, últimas atividades; dá para **editar** ali mesmo as seções `##` do agente, os arquivos de memória e o formato do relatório, com prévia do que muda, confirmação e commit, e depois **alinhar** a guarda ao texto; a apresentação do topo e o cabeçalho (frontmatter) se mudam no arquivo), o **status** (o relatório do dia de cada agente, no formato que você define por projeto, com link para o card de cada pendência) e os cards de cada projeto que usa o quadro local | — |
 | `scripts/quadro.py` | Quadro no GitHub Projects (nível `github`; a escolha do nível é perguntada uma vez por projeto): colunas Precisa de você · Aguardando agente · A fazer · Fazendo · Feito; cada card é uma issue de um repositório privado e vocês conversam nos comentários (você comenta, ele marca 👀 e responde; volta para Precisa de você até resolver). `pedidos` move o card que você comentou (vigia opcional de 5 em 5 min); `--autoteste` confere a lógica sem tocar no GitHub | — |
 | `scripts/commit_memoria.sh` | Hook que commita a memória do agente e nunca falha calado | — |
 | `scripts/memoria.py` | Memória entre agentes: mural do projeto, "o que mudou desde a minha última execução" (todos os commits, não só os últimos), trava que não deixa o agente terminar sem anotar, e o gatilho que roda o dreaming sozinho quando vence | — |
@@ -90,7 +96,7 @@ O resto vira pergunta: nome e e-mail do git quando faltarem (`git.identidade_fal
 
 ## Onde ficam as coisas que o kit cria
 - Agente: `<projeto>/.claude/agents/<projeto>-<funcao>.md`
-- Memória do agente: escopo `user` → `~/.claude/agent-memory/<projeto>-<funcao>/` (fora do repo → **a mesma em todas as worktrees**); escopo `project` → `<projeto>/.claude/agent-memory/<projeto>-<funcao>/` (no git do projeto, segue a branch). Versionada em git nos dois casos.
+- Memória do agente (o escopo diz onde ela mora): escopo `user` → `~/.claude/agent-memory/<projeto>-<funcao>/` (fora do repo → **a mesma em todas as worktrees**); escopo `project` → `<projeto>/.claude/agent-memory/<projeto>-<funcao>/` (no git do projeto, segue a branch). Versionada em git nos dois casos.
 - Quadro (se escolhido): `<projeto>/.claude/quadro.py` e `<projeto>/.claude/quadro.json` (título do Project e repositório dos cards); o Project e o repositório `<projeto>-quadro` ficam na sua conta do GitHub, privados.
 - Hooks: `<projeto>/.claude/hooks/guarda.py` (bloqueia o destrutivo; `--autoteste`) e `commit_memoria.sh` (commit da memória; falha vira `ERRO_COMMIT`). Versione junto com o agente.
 - Validador: `python3 scripts/validar_agente.py <agente.md> --kit <kit>` roda os hooks de verdade e confere o resto.

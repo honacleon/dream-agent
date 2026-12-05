@@ -2,6 +2,8 @@
 
 O usuário não pede um agente específico: pede para você **descobrir** quais agentes valeriam a pena, olhando como ele realmente trabalha. A resposta pode ser "nenhum", e essa é uma resposta boa quando é verdade. Sugestão fraca custa a confiança do usuário no kit.
 
+Antes de começar, leia a configuração (SKILL.md, passo 1). Com `configuracao.feita` = `nao`, este modo não faz as perguntas de configuração: usa o padrão de fábrica e avisa em uma linha.
+
 ## 1. Escopo (uma pergunta, se não foi dito)
 "Olho só este projeto ou todos os seus projetos?" Opções: Este projeto (agentes de projeto conhecem o código) · Todos os projetos (acha padrões seus que se repetem em mais de um projeto; esses viram agentes de usuário, em `~/.claude/agents/`). A opção de `sugestao.escopo` vem primeiro, marcada "(Recomendado)"; o valor do CONFIG não dispensa a pergunta.
 
@@ -82,7 +84,7 @@ Sem sugestão de agente: não pergunte nada; apague a pasta dos digests e termin
 
 Com sugestões: pergunte "Quer criar algum agora?" (multisseleção) com as sugestões como opções + "Nenhum por enquanto". A ferramenta de perguntas aceita até 4 opções: com mais de 3 sugestões, pergunte em texto, com a lista numerada.
 
-Para os escolhidos, siga o modo **Criar**, sem minerar de novo e sem a fase 0 (a configuração já foi vista no começo deste modo):
+Para os escolhidos, siga o modo **Criar**, sem minerar de novo e sem a fase 0 (a configuração já foi lida no começo deste modo; se `configuracao.feita` = `nao`, a fase 0 roda agora, guia 00):
 1. Fase 1 (ler o projeto), uma vez: ainda não foi feita.
 2. Fase 2 sem rodar o minerador, uma vez para todos os escolhidos: reanalise os **mesmos digests** com o prompt do guia 02, com `<FOCO>` = as sugestões escolhidas (o que se achou aqui são candidatos, não as regras, mudanças e reclamações que a ficha e a memória precisam).
 3. Fases 3 a 7 para cada escolhido. O "jeito de escrever" alimenta a `description` do agente. Os digests ficam até a fase 3 do **último** escolhido (o guia 02 manda apagar ao fim da fase 3; aqui, só na do último).

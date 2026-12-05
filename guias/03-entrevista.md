@@ -11,7 +11,7 @@ O usuário quer ser perguntado **até não aguentar mais**, mas cada pergunta te
 - Anote cada resposta na ficha (`templates/ficha.md`) na hora.
 
 ## O que já foi decidido na fase 0
-Modelos, quantidade de sessões, memória, tetos de gasto, push/PR, modo teste e dreaming já estão na configuração (`CONFIG.local.md`, ou `CONFIG.md` se ele não existe). **Não pergunte de novo do zero.** Nas perguntas 5, 6 e 8c abaixo (a 8c cobre a 10, a 12 e a 14), mostre o valor do CONFIG e pergunte só se **este agente** precisa de algo diferente ("Uso o padrão de US$ 10 por ação, ou este agente precisa de outro limite?"). Pode juntar essas confirmações numa pergunta só.
+Modelos, quantidade de sessões, memória, tetos de gasto, push/PR, modo teste e dreaming já estão na configuração (o `CONFIG.local.md` sobre o `CONFIG.md`, chave por chave). **Não pergunte de novo do zero.** Nas perguntas 5, 6 e 8c abaixo (a 8c cobre a 10, a 12 e a 14), mostre o valor do CONFIG e pergunte só se **este agente** precisa de algo diferente ("Uso o padrão de US$ 10 por ação, ou este agente precisa de outro limite?"). Pode juntar essas confirmações numa pergunta só.
 
 **O que o projeto dispensa não vira pergunta** (guia 00, "O que o projeto dispensa"): sem ponto de custo, não há pergunta de dinheiro; sem experimentos no histórico, o modo teste não entra na confirmação; sem remote, push/PR não é confirmado. Abra a entrevista com o aviso de uma linha daquela seção e siga.
 
@@ -28,7 +28,7 @@ Modelos, quantidade de sessões, memória, tetos de gasto, push/PR, modo teste e
 8. **Mudanças de regra**: "Em <data> você trocou X por Y. Y é o que vale hoje?"
 8b. **Nome**: confirme o nome proposto (`<prefixo>-<funcao>`, prefixo da checkout principal).
 8c. **Valores herdados do CONFIG** (modelo/esforço do agente, escopo da memória e, só se o histórico tem experimentos, modo teste): **uma** pergunta confirmando todos juntos, mesmo no modo `so_obrigatorias`. Ela **substitui** as perguntas 10, 12 e 14 abaixo (não repita).
-8d. **Quadro** (só se `quadro.usar` é `perguntar` e nenhuma checkout do projeto tem `.claude/quadro.json`; confira com `git worktree list`): onde você acompanha os agentes? `local` = página com pedidos (confirme o teto por pedido, `quadro.teto_pedido`); `html` = página só de leitura; `github` = quadro no GitHub; `nao` = só o terminal. Pergunta **obrigatória** no primeiro agente do projeto, mesmo no modo `so_obrigatorias`: sem ela o passo 4b do checklist fica sem resposta e o projeto nasce sem quadro.
+8d. **Quadro** (só se `quadro.usar` é `perguntar` e nenhuma checkout do projeto tem `.claude/quadro.json`; confira com `git worktree list`): é a pergunta "Onde acompanhar os agentes" do guia 00, Passo 4, com o texto, as opções e a ordem de lá (inclusive o teto por pedido e o vigia). **Se ela já foi respondida nesta execução (a ficha tem a resposta), não repita.** Pergunta **obrigatória** no primeiro agente do projeto, mesmo no modo `so_obrigatorias`: sem ela o passo 4b do checklist fica sem resposta e o projeto nasce sem quadro.
 8e. **Report** (só se a mineração achou perguntas que se repetem): mostre o rascunho do relatório (guia 02, passo 3) com as contagens ao lado ("você perguntou 'o que falta?' em 14 sessões"). Pergunte: "É isto que você quer ver no fim de cada ciclo?" Ajuste até ele aprovar. Uma pergunta só, mesmo no modo `so_obrigatorias`: é o que o agente vai entregar todo dia.
 
 ### Importantes
@@ -50,6 +50,6 @@ Modelos, quantidade de sessões, memória, tetos de gasto, push/PR, modo teste e
 1. Objetivo + gatilho + entregável + escopo
 2. Autonomia (matriz) + dinheiro (se houver custo)
 3. Regras/mudanças do histórico (quantas rodadas precisar)
-4. Nome + valores herdados do CONFIG (8b e 8c: memória, modelo, modo teste se couber) + quadro (8d, se o projeto ainda não tem) + report (8e)
+4. Nome + valores herdados do CONFIG (8b e 8c: memória, modelo, modo teste se couber) + quadro (8d, se o projeto ainda não tem e a pergunta ainda não foi feita) + report (8e)
 5. Validação + quando chamar + ferramentas
 6. Opcionais, enquanto o usuário quiser

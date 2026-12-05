@@ -6,7 +6,7 @@
 > O que muda na configuração afeta os **próximos** agentes e dreamings. Agentes já criados não mudam sozinhos: peça "aplique o CONFIG no agente X".
 
 ## Estado
-- `configuracao.feita`: **nao**: `nao` = ainda não configurado (qualquer modo do kit começa pela configuração). Uma data = configurado por você; `<data> (padrão)` = você escolheu o padrão de fábrica. Com data, o kit não pergunta mais: para mudar, peça "revisar configuração" (ou "só para este agente" ao criar).
+- `configuracao.feita`: **nao**: `nao` = ainda não configurado (criar e manutenção começam pela configuração; os outros modos usam este padrão de fábrica e avisam). Uma data = configurado por você; `<data> (padrão)` = você escolheu o padrão de fábrica. Com data, o kit não pergunta mais: para mudar, peça "revisar configuração" (ou "só para este agente" ao criar).
 
 ## Modelos
 - `modelo.leitura`: **claude-sonnet-5-5**: quem faz as leituras pesadas (mineração, dreaming, projeto grande). Opções: um ID de modelo ou `sonnet`, `opus`, `haiku`.
@@ -31,7 +31,7 @@
 
 ## Entrevista
 - `entrevista.perguntas_por_rodada`: **4**: máximo de perguntas por rodada.
-- `entrevista.modo`: **so_obrigatorias**: `ate_eu_parar` = segue com as opcionais até você dizer chega; `so_obrigatorias` = para quando as obrigatórias forem confirmadas.
+- `entrevista.modo`: **so_obrigatorias**: `ate_eu_parar` = segue com as opcionais até você dizer chega; `so_obrigatorias` = para quando as obrigatórias forem confirmadas. O padrão de fábrica é o curto, porque quem escolhe o padrão quer rapidez; na configuração guiada, o recomendado é `ate_eu_parar`.
 
 ## Memória
 - `memoria.escopo_padrao`: **user**: `user` = fora do repo, a mesma em todas as worktrees (recomendado); `project` = dentro do repo, versionada com o projeto.
@@ -42,7 +42,7 @@
 - `memoria.diario`: **sim**: cada sessão grava uma nota em `diario/`.
 - `memoria.git`: **sim**: versionar a memória com git (escopo `user`: repo próprio em `~/.claude/agent-memory`; `project`: o git do projeto).
 - `memoria.commit_automatico`: **sim**: commit da memória ao fim de cada execução do agente.
-- `memoria.commit_em_branch_teste`: **nao**: só para escopo `project`. `nao` = em branch `teste/*` a memória fica sem commit (a branch de teste costuma ser apagada, e a memória iria junto); `sim` = commita também ali.
+- `memoria.commit_em_branch_teste`: **nao**: só para escopo `project`. `nao` = em branch de teste (`teste/*`, `test/*`, `sandbox/*`) a memória fica sem commit (a branch de teste costuma ser apagada, e a memória iria junto); `sim` = commita também ali.
 
 ## Dreaming (consolidação)
 > O dreaming é um por projeto e roda sozinho quando vence (ao abrir o Claude Code no projeto; computador desligado na hora = roda na próxima abertura). Vence assim: nunca antes de `min_dias`; com `max_diarios` diários novos; ou aos `max_dias` dias, se houver pelo menos `min_diarios`.

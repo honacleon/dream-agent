@@ -41,6 +41,8 @@ Limites conhecidos (o que ela NÃO pega):
     `git branch -f main`, `git checkout -B main`, `git symbolic-ref`.
   - tirar permissão em vez de apagar (`chmod -R a-w` na pasta das regras comuns).
   - `rsync --delete` para pasta fora do projeto, e apagar árvore por código sem o caminho escrito (`rmSync(pasta)`).
+  - copiar ou ler segredo por código (`copyFileSync('.env', ...)`, `shutil.copy('.env', ...)`, `"cat .env" | getline` no awk).
+  - `git rm -r pasta` sem `-f`: o git recusa se houver alteração não commitada, e o que foi commitado volta com `git restore`.
 
 Dois modos:
   guarda.py               → modo agente (hook no frontmatter do agente): tudo acima.
@@ -127,7 +129,7 @@ PIPE_SHELL = re.compile(r"\|\s*(sudo\s+)?(xargs\s+(?:-\S+\s+)*)?(" + _SH + r"\b(
 INTERPRETES = re.compile(r"^(python[\d.]*|py|pypy3?|node|deno|bun|Rscript|perl|ruby|php|ipython|papermill|jupyter)$")
 CONTROLE = {"(", "{", "!", "if", "then", "do", "else", "elif", "while", "until", "fi", "done", "esac", "}", ")"}
 EMBRULHOS = {"sudo", "env", "nohup", "setsid", "time", "nice", "ionice", "command", "exec", "stdbuf", "timeout", "builtin",
-             "taskset", "chrt", "xvfb-run", "unbuffer", "caffeinate", "doas", "busybox", "npx", "bunx", "pnpx"}
+             "taskset", "chrt", "xvfb-run", "unbuffer", "caffeinate", "doas", "busybox", "npx", "bunx", "pnpx", "shx"}
 # comandos que rodam o que recebem: todo argumento conta como "executado" para o proibir_executar
 RODADORES = {"py-spy", "strace", "ltrace", "perf", "valgrind", "gdb", "kernprof", "scalene", "hyperfine",
              "docker", "podman", "kubectl", "gcloud"}
@@ -155,7 +157,7 @@ RODA_INLINE = re.compile(r"\bexec\(|run_path|run_module|execfile|subprocess\.|os
 # quem recebe um comando de shell em texto: Python, Node, Perl, Ruby, PHP
 SHELL_INLINE = re.compile(r"os\.system\(|subprocess\.|Popen\(|execSync\(|spawnSync\(|"
                           r"\b(system|shell_exec|passthru|popen|execFileSync)\s*\(?\s*['\"]|(?<![\w.])exec\s*\(?\s*['\"]")
-APAGA_ARVORE = re.compile(r"rmtree\(|rmSync\(|rmdirSync\(|\brm_r?f?\(")
+APAGA_ARVORE = re.compile(r"rmtree\(|rmSync\(|rmdirSync\(|\brm_r?f?\(|(\bfs|\))\.rm\(|promises\.rm\(|removeSync\(|rimraf(\.sync)?\(|remove_tree\(|remove_dir\(|remove_entry(_secure)?\(")
 GIT_OPC_COM_VALOR = {"-C", "-c", "--git-dir", "--work-tree", "--namespace"}
 NAO_SAO_ARQUIVO = {"-m", "--message", "-k", "--env-file", "-F", "--grep", "-e", "--regexp"}
 NAO_ARQ_POR_CMD = {"ssh": {"-i"}, "scp": {"-i"}, "sftp": {"-i"}, "rsync": {"--exclude", "--include", "--filter"}, "tar": {"--exclude"}, "curl": {"--cacert", "--cert", "--key", "-E"},
@@ -1265,7 +1267,7 @@ def analisa_segmento(seg, cwd, profundidade, seg_ant=""):
             bloqueia(motivo, seg)
     if cmd0 == "find":
         checa_find(t, seg, cwd)
-    if cmd0 == "rimraf":
+    if cmd0 in ("rimraf", "del-cli"):
         checa_rm(["-r"] + t[1:], cwd, seg)
     if cmd0 == "git":
         sub, args, alvo = git_subcomando(t, cwd)
@@ -1290,7 +1292,8 @@ def analisa_segmento(seg, cwd, profundidade, seg_ant=""):
             try:
                 checa_rm(["-r", pos[-1]], cwd, seg)
             except Bloqueio:
-                bloqueia("rsync --delete esvaziando pasta do projeto; vale como `rm -rf` da pasta", seg)
+                bloqueia("rsync --delete esvaziando pasta do projeto; vale como `rm -rf` da pasta. Sem `--delete` passa "
+                         "(só copia por cima), e publicar em pasta nova também", seg)
     if cmd0 in ("sftp", "cpio"):                               # sftp host <<< 'put .env', cpio -o <<< .env
         for hs in re.findall(r"<<<\s*('[^']*'|\"[^\"]*\"|[^\s;&|]+)", bruto):
             if any(eh_segredo(x, ler=True) for x in " ".join(tokens(hs)).split()):
@@ -1619,7 +1622,11 @@ CASOS_GERAIS = [  # rodam com a config de exemplo: dados/historico.csv protegido
     ("Bash", "# don't esquecer de limpar\necho \"$(git reset --hard)\"", 2),
     ("Bash", "function limpa { rm -rf src; }; limpa", 2), ("Bash", "limpa () { rm -rf src; }; limpa", 2),
     ("Bash", "trap 'rm -rf src' EXIT", 2), ("Bash", "busybox sh -c 'rm -rf src'", 2), ("Bash", "npx rimraf src", 2),
-    ("Bash", "npx rimraf dist", 0), ("Bash", "git submodule foreach 'git reset --hard'", 2), ("Bash", "git checkout-index -a -f", 2),
+    ("Bash", "npx rimraf dist", 0), ("Bash", "npx shx rm -rf src", 2), ("Bash", "npx shx rm -rf dist", 0), ("Bash", "npx del-cli src", 2),
+    ("Bash", "npx del-cli dist", 0), ("Bash", "node -e \"require('fs').rm('src',{recursive:true},()=>{})\"", 2),
+    ("Bash", "node -e \"require('fs').rm('dist',{recursive:true},()=>{})\"", 0), ("Bash", "node -e \"require('fs-extra').removeSync('src')\"", 2),
+    ("Bash", "perl -MFile::Path -e 'remove_tree(\"src\")'", 2), ("Bash", "ruby -rfileutils -e 'FileUtils.remove_dir(\"src\")'", 2),
+    ("Bash", "ruby -rfileutils -e 'FileUtils.remove_dir(\"dist\")'", 0), ("Bash", "git submodule foreach 'git reset --hard'", 2), ("Bash", "git checkout-index -a -f", 2),
     ("Bash", "git subtree push --prefix docs origin main", 2),
     ("Bash", "python -c \"import os; os.system('rm -rf src')\"", 2), ("Bash", "python -c \"import subprocess; subprocess.run(['git','reset','--hard'])\"", 2),
     ("Bash", "python -c \"import subprocess; subprocess.run(['pytest','-q'])\"", 0),

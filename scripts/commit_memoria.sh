@@ -12,7 +12,9 @@
 # (o Claude Code devolve o agente para gravar; na segunda chamada passa).
 nome="$1"; escopo="${2:-user}"; em_teste=""; hook=""; sem_trava=""
 for a in "${@:3}"; do case "$a" in em-teste) em_teste="em-teste" ;; hook) hook=1 ;; sem-trava) sem_trava="sem-trava" ;; esac; done
-[ -n "$nome" ] || exit 0
+# erro de uso: avisa em stderr e sai com 0 (um hook mal escrito não pode derrubar o agente)
+case "$nome" in ""|-h|--help) echo "uso: commit_memoria.sh <nome-do-agente> <user|project> [hook] [em-teste] [sem-trava]" >&2; exit 0 ;; esac
+case "$escopo" in user|project|local) ;; *) echo "commit_memoria: escopo inválido: '$escopo' (use user ou project). Nada commitado." >&2; exit 0 ;; esac
 # Só quando chamado pelo hook (palavra `hook`): lê o JSON do evento e passa pelo memoria.py, que (1) devolve o agente
 # uma vez para gravar o diário se ele trabalhou e não gravou (única saída 2 deste script) e (2) grava o marcador
 # "até onde eu vi". Rodado à mão (dreaming, validação) não lê o stdin, para não ficar esperando.

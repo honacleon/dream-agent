@@ -110,11 +110,12 @@ fi
 # ERRO_COMMIT diz qual arquivo. O conteúdo só é olhado no que mudou ou é novo; o nome, também no que já está versionado.
 # Some o segredo, a memória volta a ser commitada sozinha.
 nome_de_segredo() {
-  case "$(basename "$1")" in
+  case "$(basename "$1" | tr '[:upper:]' '[:lower:]')" in   # sem diferenciar maiúsculas: `.ENV` é o mesmo arquivo em macOS e Windows
     .env.example|.env.sample|.env.template|.env.dist|.env.md|.env.txt) return 1 ;;
+    .env.*.example|.env.*.sample|.env.*.template|.env.*.dist) return 1 ;;   # exemplo por ambiente (.env.local.example), como na guarda.py
     cert.pem|ca.pem|chain.pem|fullchain.pem|pub*.pem|public*.pem) return 1 ;;   # certificado público (a guarda.py também libera); chave privada dentro cai no conteúdo
     .env|.env.*|*.env|id_rsa|id_ed25519|id_ecdsa|*.pem|*.key|.netrc|.pgpass|credentials.json|.credentials.json|.git-credentials|.token|secrets.json|secrets.yml|secrets.yaml|secrets.toml) return 0 ;;
-    secret.json|secret.yml|secret.yaml|secret.toml|.pypirc|service-account*.json|kubeconfig|*.p12|*.pfx|*.jks) return 0 ;;
+    secret.json|secret.yml|secret.yaml|secret.toml|.pypirc|service-account*.json|kubeconfig|*.p12|*.pfx|*.jks|*.tfvars) return 0 ;;
   esac
   case "/$1" in */.aws/credentials|*/.kube/config|*/.docker/config.json|*/gh/hosts.yml) return 0 ;; esac   # os que a guarda.py reconhece pelo caminho
   return 1

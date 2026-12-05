@@ -595,6 +595,7 @@ def autoteste():
                                       ("nota.md", "webhook em hooks.slack.com/services/T…/B…/…\nMACADDR " + "0a1b2c3d" * 4 + "\nshelf_" + "a" * 32, False),
                                       ("cert.p12", "x", True), ("loja.pfx", "x", True), ("app.jks", "x", True), ("service-account-prod.json", "x", True),
                                       (".pypirc", "x", True), ("kubeconfig", "x", True), ("secret.yaml", "x", True), ("service.json", "x", False),
+                                      (".env.local.example", "API=", False), (".ENV", "API=1", True), ("prod.tfvars", "x", True), ("Secrets.yaml", "x", True),
                                       ("nota.md", "Authorization: Basic <credenciais>\ncommit " + "3f2a" * 10 + "\nnpm_config_cache=/tmp/x\n-----BEGIN PGP PUBLIC KEY BLOCK-----", False)):
                 n0 = commita()[0]
                 (mem / arq).write_text(texto + "\n", encoding="utf-8")
@@ -799,7 +800,7 @@ def main():
         if pj is not None and pj != "auto" and (not NOME_PROJETO.fullmatch(pj) or ".." in pj):
             print(f"memoria.py {cmd}: nome de projeto inválido (letras, números, ponto, hífen e sublinhado; até 60, sem começar por ponto; ou `auto`). Nada feito.", file=sys.stderr)
             return 0 if cmd == "gatilho" else 1
-        if cmd in ("status", "arquivar-diarios") and not pasta_comum(pj, escopo).is_dir():   # sem isto respondia como se o projeto existisse
+        if cmd in ("status", "arquivar-diarios", "codigo") and not pasta_comum(pj, escopo).is_dir():   # sem isto respondia como se o projeto existisse
             print(f"memoria.py {cmd}: pasta comum não existe ({pasta_comum(pj, escopo)}): nome do projeto ou escopo errado?", file=sys.stderr)
             return 1
         if cmd == "novidades":

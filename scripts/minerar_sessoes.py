@@ -142,7 +142,11 @@ SEGREDO = re.compile(
     r"|\bya29\.[\w-]{20,}|\b[sr]k_live_[A-Za-z0-9]{10,}|\bSG\.[\w-]{16,}\.[\w-]{16,}|\bnpm_[A-Za-z0-9]{36}|\bglpat-[\w-]{20,}"
     r"|(?i:authorization\W{1,6}basic\s+)[A-Za-z0-9+/=]{16,}|(?i:\btoken\s+)[0-9a-fA-F]{40}"
     r"|(?i:\b(?:db_)?(?:pwd|pass)\s*[=:]\s*[\"']?)(?=[^\s\"',;]*[0-9])(?=[^\s\"',;]*[A-Za-z])[^\s\"',;$/]{6,}"
-    r"|(?i:\b[\w.-]*(?:senha|password|passwd|token|secret|segredo|api[_-]?key|access[_-]?key)[\w.-]*[\"']?\s*[=:]\s*[\"']?(?:bearer\s+)?)[^\s\"',;]{4,}"
+    r"|(?i:\b[\w.-]*(?:senha|password|passwd|token|secret|segredo|api[_-]?key|access[_-]?key)[\w.-]*[\"']?\s*[=:]\s*[\"']?(?:bearer\s+)?)(?!\$)(?=[^\s\"',;]*[0-9])(?=[^\s\"',;]*[A-Za-z])[^\s\"',;]{4,}"
+    # bot do Discord; "senha do banco: valor"; "the password is valor" (os que o commit da memória também barra)
+    r"|\b[MNO][\w-]{23,25}\.[\w-]{6}\.[\w-]{27,}"
+    r"|(?i:\b(?:senha|password|passwd)(?:\s+\w+){1,3}\s*[=:]\s*[\"']?)(?=[^\s\"',;]*[0-9])(?=[^\s\"',;]*[A-Za-z])[^\s\"',;]{6,}"
+    r"|(?i:\b(?:senha|password|passwd)\s+(?:is|é|eh)\s+[\"']?)(?=\S*[0-9])(?=\S*[A-Za-z])[\w!@#%^&*+.-]{8,}"
     r"|(?i:\bbearer\s+)[\w.~+/-]{16,}=*"
     r"|(?<=://)[^\s/:@]+:[^\s/@]+(?=@)", re.S)
 
@@ -527,7 +531,10 @@ def autoteste():
         assert "[segredo removido]" in corta(s, 700), s
     for s in ("sk_live_abcdef1234567890", "glpat-abcdefghij0123456789", "db_pass=Hunter2xx", "Authorization: Basic dXNlcjpzZW5oYTEyMzQ1Ng=="):
         assert "[segredo removido]" in corta(s, 700), s
-    for s in ("cd $(pwd) && ls", "bypass=Hunter2xx", "npm_config_cache=/tmp/x", "pwd=/home/u/proj"):
+    for s in ("M" + "a1B2" * 6 + ".abc123." + "x9Y8" * 7, "senha do banco: Abc12345xyz", "the password is Hunter2abc"):
+        assert "[segredo removido]" in corta(s, 700), s
+    for s in ("tokenizer: bert-base-uncased", "max_tokens=4096", "token = $TOKEN", "a senha é guardada no cofre",
+              "cd $(pwd) && ls", "bypass=Hunter2xx", "npm_config_cache=/tmp/x", "pwd=/home/u/proj"):
         assert corta(s, 700) == s, s
     for s in ("o token expirou ontem", "veja a senha do cofre", "arquivo: quadro_local.py linha 20", "https://github.com/a/b"):
         assert corta(s, 700) == s, s

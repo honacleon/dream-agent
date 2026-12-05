@@ -149,7 +149,10 @@ def _gh(*args: str) -> str:
 class Quadro:
     def __init__(self, criar: bool = False) -> None:
         conf = _config()
-        self.titulo, self.dias = conf["projeto"], int(conf.get("arquivar_dias", 14))
+        dias = conf.get("arquivar_dias", 14)
+        if isinstance(dias, bool) or not isinstance(dias, int) or dias < 0:
+            raise Recusa(3, "quadro: `arquivar_dias` no quadro.json é um número inteiro de dias, zero ou mais")
+        self.titulo, self.dias = conf["projeto"], dias
         self.repo = f"{_gh('api', 'user', '--jq', '.login').strip()}/{conf['repo']}"
         if criar and subprocess.run(["gh", "repo", "view", self.repo], capture_output=True,
                                     check=False).returncode != 0:  # fmt: skip

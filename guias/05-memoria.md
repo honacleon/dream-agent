@@ -51,7 +51,7 @@ Cada agente tem a própria pasta, mas o projeto é um corpo: o que um muda afeta
 - **Mural**: quando um agente muda algo que afeta **fora da área dele** (interface, formato de dado, arquivo que outro agente usa, regra do projeto), registra na hora: `memoria.py mural <agente> <projeto> <escopo> "<arquivos>" "<o que mudou; por quê>"`. Formato da linha: `- [AAAA-MM-DD HH:MM | agente | arquivos] o que mudou; por quê`. Rotina dentro da própria área não vai para o mural (ruído).
 - **Quem lê**: todo agente, ao começar, pelo `novidades` (abaixo): só as linhas novas dos outros.
 - **Quem limpa**: o dreaming do projeto (guia 06) distribui cada linha para a memória dos agentes afetados, promove o que vale para todos a `regras.md` e arquiva a linha.
-- Os agentes escrevem na pasta comum **só pelo mural**. `regras.md` e `pendencias.md` são do dreaming e do usuário.
+- Os agentes escrevem na pasta comum **só pelo mural**. `regras.md` e `pendencias.md` são do dreaming e do usuário. Para o `regras.md` há trava: a guarda do agente bloqueia a escrita nele fora do dreaming.
 
 ## Marcador e `novidades` (não perder nada entre uma execução e outra)
 O hook `Stop` grava em `visto.json` o commit em que o agente parou. Ao começar, o agente roda um comando só:

@@ -79,6 +79,8 @@ PLACEHOLDER = re.compile(r"<(projeto|funcao|python3\|python|nome>|X>|Y>|pasta da
 
 
 MARCA = re.compile(r"<!-- criar-agente[^\n]*-->")
+# comentários que só fazem sentido no templates/agente.md: instrução ou lista de opções para quem preenche
+COMENTARIO_MOLDE = re.compile(r"# (?:remova o bloco[^\n]*|mínimo necessário|inherit \| sonnet \| opus \| haiku|medium \| high|user \| project)")
 
 
 def main():
@@ -89,6 +91,10 @@ def main():
     a = ap.parse_args()
 
     arq = Path(a.agente).resolve()
+    if not arq.is_file():
+        falha(f"arquivo do agente não encontrado: {arq} (passe o caminho do .md, ex.: <projeto>/.claude/agents/<nome>.md)"); return fim()
+    if a.kit and not (Path(a.kit) / "CONFIG.md").exists():
+        falha(f"--kit: {a.kit} não é a pasta do kit (sem CONFIG.md)"); return fim()
     cfgdir = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude").resolve()
     if a.projeto:
         proj = Path(a.projeto).resolve()
@@ -102,7 +108,7 @@ def main():
         aviso("agente de usuário (~/.claude/agents): passe --projeto <pasta> para testar num projeto real; usando o diretório atual")
 
     cfg = {}
-    if a.kit and (Path(a.kit) / "CONFIG.md").exists():
+    if a.kit:
         cfg = dict(re.findall(r"`([\w.]+)`:\s*\*\*(.*?)\*\*", (Path(a.kit) / "CONFIG.md").read_text(encoding="utf-8")))
 
     texto = arq.read_text(encoding="utf-8-sig", errors="replace").replace("\r\n", "\n")
@@ -150,6 +156,11 @@ def main():
     elif not marca:
         aviso("sem a marca '<!-- criar-agente v1 | ... -->' no fim: os modos manutenção e diagnóstico não reconhecem o agente como do kit")
     (falha if sobras else ok)("marcadores do template não substituídos: " + (", ".join(sobras) if sobras else "nenhum"))
+    molde = sorted(set(COMENTARIO_MOLDE.findall(texto[:len(texto) - len(corpo)])))
+    if molde:
+        aviso("comentário do molde sobrou no frontmatter (apague; é instrução para quem cria o agente): " + "; ".join(molde))
+    if "## Como escrever para o usuário" not in corpo:
+        aviso("sem a seção '## Como escrever para o usuário' (agente anterior a ela, ou seção apagada): guia 09, sincronizar")
 
     maxl = int(re.sub(r"\D", "", cfg.get("agente.prompt_max_linhas", "150")) or 150)
     n_regras = len(regras.group(1).strip().splitlines()) if regras else 0
@@ -334,6 +345,13 @@ def main():
             inst = next((d / s for d in (proj / ".claude/hooks", cfgdir / "hooks") if (d / s).exists()), None)
             if inst and orig.exists() and inst.read_bytes().replace(b"\r\n", b"\n") != orig.read_bytes().replace(b"\r\n", b"\n"):
                 aviso(f"{inst} está diferente do {s} do kit (kit atualizado ou script editado): recopie do kit")
+        # o quadro do projeto é cópia de um dos dois do kit: quadro_local.py (níveis html e local) ou quadro.py (github)
+        lf = lambda p: p.read_bytes().replace(b"\r\n", b"\n")
+        q = next((d / "quadro.py" for d in (proj / ".claude", cfgdir) if (d / "quadro.py").exists()), None)
+        kq = [k for k in (Path(a.kit) / "scripts" / s for s in ("quadro_local.py", "quadro.py")) if k.exists()]
+        if q and kq and not any(lf(q) == lf(k) for k in kq):
+            aviso(f"{q} está diferente do quadro do kit (scripts/quadro_local.py; no nível github, scripts/quadro.py): "
+                  "kit atualizado ou script editado: recopie do kit")
     # ── confiança da pasta: sem ela, hooks de agente de PROJETO não rodam (e a guarda some calada) ──
     if not usuario:
         cj = Path(os.environ["CLAUDE_CONFIG_DIR"]) / ".claude.json" if os.environ.get("CLAUDE_CONFIG_DIR") else Path.home() / ".claude.json"
@@ -349,6 +367,9 @@ def main():
             confiavel = None
         if confiavel:
             ok("pasta do projeto marcada como confiável (hooks do agente vão rodar)")
+        elif confiavel is None:   # sem o arquivo não dá para afirmar que a pasta não é confiável
+            aviso(f"não deu para conferir se a pasta do projeto é confiável ({cj} não existe ou não dá para ler). Se o diálogo de "
+                  "confiança do Claude Code ainda não foi aceito nesta pasta, os hooks do agente (guarda e commit) NÃO rodam.")
         else:
             aviso("pasta do projeto ainda não marcada como confiável: abra o Claude Code nela e aceite o diálogo, "
                   "senão os hooks do agente (guarda e commit) NÃO rodam. Sessões `-p` não contam como aceite.")
@@ -369,6 +390,42 @@ def autoteste():
     assert len(cmds) == 2 and all(HOOK_DO_KIT.fullmatch(c) for c in cmds), cmds
     for mal in ("touch /tmp/x", "touch /tmp/x; " + cmds[0], cmds[1].replace('M=""', 'M="$(touch /tmp/x)"')):
         assert roda_hook(mal, {}, None)[0] == -1, mal
+    # erros de uso e avisos: pelo script de verdade, numa pasta temporária
+    with tempfile.TemporaryDirectory() as tmp:
+        ag = Path(tmp) / "proj" / ".claude" / "agents" / "p-dev.md"
+        ag.parent.mkdir(parents=True)
+        def valida(texto, *args):
+            ag.write_text(texto, encoding="utf-8")
+            r = subprocess.run([sys.executable, os.path.abspath(__file__), str(ag), *args], capture_output=True, text=True,
+                               env=dict(os.environ, CLAUDE_CONFIG_DIR=str(Path(tmp) / "cfg")))
+            assert "Traceback" not in r.stderr, r.stderr
+            return r.returncode, r.stdout
+        fm = "---\nname: p-dev\nmemory: user\nhooks:{0}\n  PreToolUse: []\n---\n# P\n{1}\n"
+        bom = fm.format("", "## Como escrever para o usuário\nfrases curtas")
+        saida = valida(bom)[1]
+        assert "comentário do molde" not in saida and "Como escrever" not in saida, saida
+        saida = valida(fm.format("   # remova o bloco cujo item do CONFIG estiver desligado (autonomia.guarda)", "sem a seção"))[1]
+        assert "AVISO  comentário do molde sobrou" in saida and "AVISO  sem a seção '## Como escrever para o usuário'" in saida, saida
+        rc, saida = valida(bom, "--kit", str(Path(tmp) / "nao-existe"))
+        assert rc == 1 and "FALHA  --kit" in saida, saida
+        # confiança: sem .claude.json diz que não deu para conferir; com ele e sem o aceite, que a pasta não é confiável
+        assert "não deu para conferir" in valida(bom)[1] and "ainda não marcada" not in valida(bom)[1]
+        (Path(tmp) / "cfg").mkdir()
+        (Path(tmp) / "cfg" / ".claude.json").write_text(json.dumps({"projects": {str(Path(tmp).resolve() / "proj"): {"hasTrustDialogAccepted": False}}}), encoding="utf-8")
+        saida = valida(bom)[1]
+        assert "ainda não marcada como confiável" in saida and "não deu para conferir" not in saida, saida
+        # quadro do projeto diferente do kit: avisa; cópia fiel de qualquer um dos dois quadros do kit: não
+        kit, q = Path(os.path.abspath(__file__)).parent.parent, ag.parent.parent / "quadro.py"
+        if (kit / "CONFIG.md").exists():
+            q.write_text("velho", encoding="utf-8")
+            assert "está diferente do quadro do kit" in valida(bom, "--kit", str(kit))[1]
+            for s in ("quadro_local.py", "quadro.py"):
+                if (kit / "scripts" / s).exists():
+                    shutil.copy(kit / "scripts" / s, q)
+                    assert "diferente do quadro do kit" not in valida(bom, "--kit", str(kit))[1], s
+        for ruim in (Path(tmp) / "nao-existe.md", Path(tmp)):   # arquivo que não existe; pasta no lugar do arquivo
+            r = subprocess.run([sys.executable, os.path.abspath(__file__), str(ruim)], capture_output=True, text=True)
+            assert r.returncode == 1 and "arquivo do agente não encontrado" in r.stdout and "Traceback" not in r.stderr, r
     print("autoteste do validador: tudo OK")
 
 

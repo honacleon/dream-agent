@@ -99,6 +99,7 @@ def le_config(kit):
         arq = Path(kit) / nome
         if arq.is_file():
             cfg.update(re.findall(r"`([\w.]+)`:\s*\*\*(.*?)\*\*", arq.read_text(encoding="utf-8", errors="replace")))
+    cfg.pop("chave", None)   # o exemplo de formato no cabeçalho do CONFIG não é configuração
     return cfg
 
 

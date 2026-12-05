@@ -47,6 +47,8 @@ Limites conhecidos (o que ela NÃO pega):
   - `git rm -r pasta` sem `-f`: o git recusa se houver alteração não commitada, e o que foi commitado volta com `git restore`.
   - comando rodado de dentro de outro programa que a guarda não abre (`vim -c '!...'`, `less +'!...'`, `man -P`, `lua -e`,
     `tclsh`, `sqlite3 ".shell ..."`, `qx()`/`%x()` de perl e ruby, `chroot`, `parallel ... ::: nome`, `alias` do shell).
+  - variações de escrita das formas que a guarda reconhece: `printf ... | "sh"` e `|&` dentro do awk, `base64 -d -i` com as
+    opções separadas, crase usada como comando, heredoc para o `redis-cli`, `from os import execvp as e`, `git reset <hash>` na memória.
   - texto que chega ao shell vindo de arquivo ou de decodificação que a guarda não refaz (`awk '{print | "sh"}' lista`,
     `openssl base64 -d`, `xxd -r`, base64 guardado em variável): só o texto literal e o `base64 -d` direto são lidos.
   - comando rodado dentro de container ou pod (`docker run -v $PWD:/w ... rm -rf /w/src`, `docker exec`, `kubectl exec`).

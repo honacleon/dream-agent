@@ -135,8 +135,8 @@ def _validar(args: list[str]) -> None:
         raise Recusa(2, "quadro: título de 1 a 120 caracteres, uma linha, sem '-' no início")
     if not situacao or situacao.startswith("-") or len(situacao) > 1500:
         raise Recusa(2, "quadro: situação de 1 a 1500 caracteres, sem '-' no início")
-    if not linha or linha.startswith("-") or len(linha) > 6000:
-        raise Recusa(2, "quadro: linha de hoje de 1 a 6000 caracteres, sem '-' no início")
+    if not linha or (linha.startswith("-") and not linha.startswith("- ")) or len(linha) > 6000:
+        raise Recusa(2, "quadro: linha de hoje de 1 a 6000 caracteres; pode começar por lista (`- item`), não por `-opção`")
     if voce != "-" and (not voce or voce.startswith("-") or "\n" in voce or len(voce) > 300):
         raise Recusa(2, "quadro: você é `-` ou de 1 a 300 caracteres, uma linha")
 
@@ -188,6 +188,8 @@ def _confiavel(pasta: Path) -> bool | None:
     try:
         projs = json.loads(cj.read_text(encoding="utf-8")).get("projects", {})
     except (OSError, ValueError, AttributeError):
+        return None
+    if not isinstance(projs, dict):
         return None
     alvos = [str(pasta.resolve())]
     if (pasta / ".git").is_file():  # worktree: o Claude Code guarda a confiança na checkout principal do repositório
@@ -274,10 +276,12 @@ class Quadro:
     def __init__(self, inicio: Path | None = None, criar: bool = True) -> None:
         # `origem` = a checkout que tem o quadro.json: é dali que saem os agentes e a base das tarefas (projeto cujos agentes vivem só numa branch)
         self.pasta, conf, self.raiz, self.origem = _pasta(inicio)
-        try:
-            self.titulo, self.dias = conf["projeto"], int(conf.get("arquivar_dias", 14))
-        except (TypeError, ValueError):
-            raise Recusa(3, "quadro: `arquivar_dias` no quadro.json precisa ser um número de dias") from None
+        dias = conf.get("arquivar_dias", 14)
+        if isinstance(dias, bool) or not isinstance(dias, int) or dias < 0:
+            raise Recusa(3, "quadro: `arquivar_dias` no quadro.json precisa ser um número inteiro de dias (0 ou mais)")
+        if not isinstance(conf.get("despacho", False), bool):
+            raise Recusa(3, "quadro: `despacho` no quadro.json precisa ser true ou false")
+        self.titulo, self.dias = conf["projeto"], dias
         self.despacho = bool(conf.get("despacho"))
         try:  # teto de gasto de um pedido quando o dono não diz outro (0 = livre)
             self.teto = min(max(float(conf.get("teto_pedido") or 0), 0.0), 10000.0)
@@ -354,7 +358,7 @@ class Quadro:
         wt = Path((card.get("execucao") or {}).get("worktree") or "")
         pasta = wt if wt.is_dir() and str(wt) != "." else self.origem
         script = ".claude/quadro.py" if (self.origem / ".claude" / "quadro.py").is_file() else os.path.abspath(__file__)
-        registro = f"cd {shlex.quote(str(self.origem))} && python3 {script} comentar {chave} \"Resolvido no terminal: <o que foi feito>\""
+        registro = f"cd {shlex.quote(str(self.origem))} && python3 {script} comentar {chave} \"<o que foi feito>\""
         prompt = (f"Vou resolver com você o card [{chave}] do quadro: “{card.get('titulo', '')}” (agente {card.get('agente') or '-'}). "
                   f"Leia a conversa inteira em {self.pasta / (chave + '.json')} e me diga o que falta antes de mexer. "
                   f"Ao terminar, registre o que foi feito com:\n{registro}\n(o agente lê isso ao acordar e anota na memória dele).")
@@ -389,6 +393,7 @@ class Quadro:
         self._salvar({
             "chave": chave, "tipo": "pedido", "coluna": AGUARDANDO, "agente": agente, "titulo": titulo, "voce": "-",
             "situacao": "Na fila: o agente começa assim que estiver livre.", "desde": agora, "atualizado": agora,
+            "ordem": datetime.now().timestamp(),  # `desde` só tem o minuto: isto desempata a fila
             "pedido": {"modelo": modelo, "esforco": esforco, "teto_usd": teto, "env": env, "plano_primeiro": plano},
             "execucao": {"estado": "fila", "custo_usd": 0.0, "execucoes": 0},
             "eventos": [{"quem": "dono", "nome": "dono", "quando": agora, "texto": texto, "lido": False}],
@@ -443,8 +448,12 @@ class Quadro:
         pai["eventos"].append({"quem": "dono", "nome": "dono", "quando": agora, "lido": False,
                                "texto": f"Resposta à dúvida “{card['eventos'][0]['texto']}”:\n\n{texto}"})  # fmt: skip
         # o pedido só volta para a fila quando a última dúvida aberta for respondida; rodando, o fim da execução decide
-        if not self._abertas(pai["chave"]) and (pai.get("execucao") or {}).get("estado") != "rodando":
+        faltam = len(self._abertas(pai["chave"]))
+        if not faltam and (pai.get("execucao") or {}).get("estado") != "rodando":
             pai.update(coluna=AGUARDANDO, voce="-", situacao="Na fila: o agente retoma com as suas respostas.", atualizado=agora)
+        elif faltam:
+            pai["voce"] = re.sub(r"responder \d+ dúvidas? deste pedido \(cards? nesta coluna\)",
+                                 f"responder {faltam} dúvida{'s' if faltam > 1 else ''} deste pedido (card{'s' if faltam > 1 else ''} nesta coluna)", pai.get("voce", "-"))
         self._salvar(pai)
 
     def aprovar(self, chave: str) -> None:
@@ -506,7 +515,7 @@ class Quadro:
         if os.environ.get("KIT_DESPACHO"):
             raise Recusa(2, "quadro: `despachar` é do humano; um agente despachado não despacha outros")
         iniciados = 0
-        for c in sorted(self.cards(), key=lambda c: c.get("desde", "")):  # fila: o pedido mais antigo roda primeiro
+        for c in sorted(self.cards(), key=lambda c: (c.get("desde", ""), c.get("ordem") or 0)):  # fila: o pedido mais antigo roda primeiro
             ex = c.get("execucao") or {}
             if c.get("tipo") != "pedido" or c["coluna"] != AGUARDANDO or not _pedidos(c) or ex.get("estado") == "rodando":
                 continue
@@ -808,9 +817,18 @@ def _alvo_edicao(painel: "Painel", projeto: str, agente: str, alvo: str):
         return f, inteiro, inteiro, lambda novo: novo.rstrip("\n") + "\n"
     inteiro = arq.read_text(encoding="utf-8")
     linhas = inteiro.split("\n")
+    nome, _, qual = nome.partition("\t")
+    falta = int(qual) if qual.isdigit() else 1
     for titulo, a, b in _secoes(inteiro)[1:]:
         if tipo == "s" and titulo == nome:
-            return arq, "\n".join(linhas[a:b]).strip("\n"), inteiro, lambda novo: "\n".join([*linhas[:a], *novo.strip("\n").split("\n"), "", *linhas[b:]])
+            falta -= 1
+            if falta:
+                continue
+            corpo = linhas[a:b]
+            antes_v = next((i for i, x in enumerate(corpo) if x.strip()), 0)  # linhas em branco em volta ficam como estavam: abrir e gravar sem mexer não muda nada
+            depois_v = next((i for i, x in enumerate(reversed(corpo)) if x.strip()), 0)
+            return (arq, "\n".join(corpo).strip("\n"), inteiro,
+                    lambda novo: "\n".join([*linhas[:a], *[""] * antes_v, *novo.strip("\n").split("\n"), *[""] * depois_v, *linhas[b:]]))
     raise Recusa(2, "painel: seção desconhecida")
 
 
@@ -1024,7 +1042,10 @@ class Painel:
             try:
                 r = subprocess.run(cmd, cwd=str(proj), capture_output=True, text=True, timeout=1800, check=False, stdin=subprocess.DEVNULL,
                                    env={**os.environ, "KIT_DESPACHO": "1", "PYTHONDONTWRITEBYTECODE": "1"})  # fmt: skip
-                dados = json.loads(r.stdout[r.stdout.index("{"):])
+                try:
+                    dados = json.loads(r.stdout[r.stdout.index("{"):])
+                except ValueError:
+                    raise RuntimeError(f"o Claude Code terminou sem resposta legível (código {r.returncode}): {(r.stderr or r.stdout).strip()[-300:] or 'sem saída'}") from None
                 fim = {"estado": "erro", "resposta": str(dados.get("result") or "").strip() or fim["resposta"],
                        "custo_usd": round(float(dados.get("total_cost_usd") or 0), 4)}  # fmt: skip
                 if not dados.get("is_error"):  # "feito" é o painel que diz, depois de aplicar e testar: a palavra do modelo não basta
@@ -1282,7 +1303,7 @@ backdrop-filter:blur(14px) saturate(1.2);-webkit-backdrop-filter:blur(14px) satu
 .rel h3 i{display:grid;place-items:center;width:28px;height:28px;border-radius:8px;background:var(--gelo2);font-style:normal;font-size:13px;font-weight:700;color:var(--ac2)}
 .pn .rel h3{font-size:17px;padding-bottom:12px;border-bottom:1px solid var(--lin)}.pn .rel h3 span{margin-left:auto}
 .pn .rel .balao h4{font-size:11.5px;font-weight:650;text-transform:uppercase;letter-spacing:.07em;color:var(--mut);margin:16px 0 6px}
-.pn .rel .balao ul{padding-left:18px}.pn .rel .balao li{margin:3px 0}.pn .rel .balao{background:none;border:0;padding:0;box-shadow:none}
+.pn .rel .balao ul{padding-left:18px}.pn .rel .balao li{margin-top:3px;margin-bottom:3px}.pn .rel .balao{background:none;border:0;padding:0;box-shadow:none}
 .pn .rel h3{margin-bottom:12px}.pn .rel h3 span{border:0;padding:0;font-size:12.5px}.pn .rel .balao h4{margin-top:18px}
 .pn .ags{grid-template-columns:minmax(0,1fr);gap:8px;max-width:980px}
 .toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);z-index:9;max-width:min(580px,92vw);padding:11px 18px;border-radius:12px;
@@ -1290,8 +1311,8 @@ background:#10141c;border:1px solid var(--lin);box-shadow:0 18px 50px -10px #000
 #dlg-h{margin:0;padding:8px 18px;font-size:12.5px;color:var(--mut);border-top:1px solid var(--lin)}
 .antigas{justify-self:center;font-size:12px;color:var(--mut);padding:4px 12px;border:1px dashed var(--lin);border-radius:99px}
 .balao{overflow-wrap:anywhere}ol>li.b{list-style:disc}
-.pn .card .sit{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:14;overflow:hidden}
-.pn .quadro{grid-auto-columns:minmax(190px,1fr)}
+body:has(#dlg) .card .sit{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:14;overflow:hidden}
+.quadro{grid-auto-columns:minmax(190px,1fr)}
 .gaveta .rol{grid-template-columns:minmax(0,1fr)}.gaveta .nada{padding:10px;color:var(--fraco);font-size:13px}
 @media (max-width:720px){#lado .lista,#lado .cartao>.rot{display:none}#lado .abas{margin-bottom:6px}#dlg-f textarea{flex:1 1 100%}}
 .alerta{margin:0 0 24px;padding:14px 18px;border:1px solid color-mix(in srgb,var(--voce) 55%,transparent);border-radius:14px;background:color-mix(in srgb,var(--voce) 9%,transparent);max-width:980px}
@@ -1361,6 +1382,7 @@ background:radial-gradient(circle at 0 0,hsl(27deg 93% 60%),transparent),radial-
 .pn dialog[open]{animation:entra .22s cubic-bezier(.16,1,.3,1)}@keyframes entra{from{opacity:0;transform:translateY(8px) scale(.985)}}
 @media (prefers-reduced-motion:reduce){.pn dialog[open]{animation:none}.it,.prj,.prj i,.pil,.gl,.pn aside{transition:none}.orbe::before{animation:none}}
 @media (max-width:720px){.pn{grid-template-columns:minmax(0,1fr)}.pn aside{position:static;height:auto}.pn main,.pn .antes{padding-left:16px;padding-right:16px}.pn .proj>.editar{float:none;margin:0 0 16px}}
+@media (max-width:720px){.pn .duas{grid-template-columns:minmax(0,1fr);gap:18px}.pn .duas nav{position:static;display:flex;flex-wrap:wrap;gap:4px}.pn .duas nav .grp{flex:0 0 100%;margin:10px 4px 2px}.pn section.topo .fichas span{overflow-wrap:anywhere}.pn aside{overflow:visible}.gaveta{position:static;margin:0 0 12px}}
 .chave{margin-top:10px;font:11px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:rgba(222,233,250,.55)}
 """
 
@@ -1603,7 +1625,8 @@ def _tela(painel: "Painel", f: dict[str, str]) -> dict:
     onde = next(iter(arqs.values())).parents[2] if arqs and p != GLOBAIS else None  # a pasta de onde os agentes rodam
     if onde and _confiavel(onde) is False:
         miolo = f'<div class="alerta"><b>Guarda desligada neste projeto.</b> {_md_linha("A" + SEM_CONFIANCA.format(pasta=onde)[1:])}</div>' + miolo
-    return {"p": p, "lado": _lado(painel, p, v, a if v == "agentes" else ""), "miolo": miolo}
+    a = a if v == "agentes" and a in painel.projetos[p]["arquivos"] else ""
+    return {"p": p, "v": v, "a": a, "lado": _lado(painel, p, v, a), "miolo": miolo}
 
 
 def _quebra_linhas(texto: str) -> str:
@@ -1697,7 +1720,9 @@ def _agora(painel: "Painel", projeto: str, agente: str, mem: Path | None) -> str
     diario = sorted((mem / "diario").glob("*.md"), reverse=True) if mem else []
     if diario:
         m = re.match(r"(\d{4}-\d{2}-\d{2})(?:-(\d{2})(\d{2}))?-?(.*)", diario[0].stem)
-        quando = (dia(m[1]) + (f" · {m[2]}:{m[3]}" if m[2] else "")) if m else diario[0].stem
+        feito = datetime.fromtimestamp(diario[0].stat().st_mtime)
+        hora = feito.strftime("%H:%M") if m and feito.strftime("%Y-%m-%d") == m[1] else f"{m[2]}:{m[3]}" if m and m[2] else ""
+        quando = (dia(m[1]) + (f" · {hora}" if hora else "")) if m else diario[0].stem
         try:
             date.fromisoformat(m[1]) if m else None
         except ValueError:
@@ -1720,14 +1745,16 @@ def _visao_agente(painel: "Painel", projeto: str, agente: str) -> str:
     def editar(alvo: str) -> str:
         return f'<button type="button" class="editar" data-ed="{e(alvo)}">Editar</button>'
 
-    paineis = []
+    paineis, vistos = [], {}
     for i, (titulo, ini, fim) in enumerate(_secoes(inteiro)):
         texto = "\n".join(x for x in linhas[ini:fim] if i or not x.startswith("# ")).strip()  # o `# Nome` do topo já está no cabeçalho da tela
+        vistos[titulo] = vistos.get(titulo, 0) + 1
         if texto:
-            paineis.append((titulo, (editar(f"s:{titulo}") if i else "") + f'<div class="balao">{_md(texto)}</div>'))
+            alvo = f"s:{titulo}" + (f"\t{vistos[titulo]}" if vistos[titulo] > 1 else "")  # título repetido: a 2ª em diante leva o número
+            paineis.append((titulo, (editar(alvo) if i else "") + f'<div class="balao">{_md(texto)}</div>'))
     mem = _memoria_de(arq, cab.get("name") or agente)
     if mem:
-        arquivos = "".join(f'<details><summary>{e(f.name)}</summary>{editar(f"m:{f.name}")}<div class="balao">{_md(_ler_texto(f))}</div></details>' for f in sorted(mem.glob("*.md")) if not f.is_symlink())
+        arquivos = "".join(f'<details><summary>{e(f.name)}</summary>{editar(f"m:{f.name}") if re.fullmatch(r"[\w.-]+\.md", f.name) else ""}<div class="balao">{_md(_ler_texto(f))}</div></details>' for f in sorted(mem.glob("*.md")) if not f.is_symlink())
         paineis.append(("Arquivos de memória", f'<p class="onde">{e(str(mem))}</p>' + (arquivos or '<div class="vazio">Pasta de memória vazia</div>')))
         diario = sorted((mem / "diario").glob("*.md"), reverse=True)[:10]
         paineis.append(("Últimas atividades", "".join(
@@ -1798,7 +1825,7 @@ def _colunas(cards: list[dict], interativo: bool = False) -> str:
                 + (f'<span class="pj">{e(c["projeto"])}</span>' if c.get("projeto") else "") +
                 f'<time title="{e(c.get("atualizado", ""))}">{e(_quando(c.get("atualizado", "")))}</time></div>'
                 f'<h3>{e(c.get("titulo", ""))}</h3>'
-                + (f'<div class="voce"><span>Precisa de você</span>{e(c["voce"])}</div>' if c.get("voce", "-") != "-" else "")
+                + (f'<div class="voce"><span>Precisa de você</span>{e(c["voce"])}</div>' if c.get("voce", "-") != "-" and nome == COLUNAS[0] else "")
                 + f'<p class="sit">{_md_linha(c.get("situacao", ""))}</p>'
                 + _execucao(c)
                 + (f'<div class="pend">{len(pend)} comentário{"s" if len(pend) > 1 else ""} seu{"s" if len(pend) > 1 else ""} esperando o agente</div>' if pend else "")
@@ -1834,7 +1861,7 @@ function avisar(texto, ruim) {  // fica 6 s; o diálogo aberto cobre a página, 
   clearTimeout(toastT); toastT = setTimeout(() => { toast.hidden = true; }, 6000);
 }
 const falhou = async r => avisar(r.status === 403 ? RELIGADO : r.status === 503 ? 'O servidor do painel está desligado: nada foi enviado.'
-  : 'Não deu: ' + ((await r.text()) || 'erro ' + r.status).slice(0, 220), true);
+  : 'Não deu: ' + ((await r.text()) || 'erro ' + r.status).replace(/^(quadro|painel): /, '').slice(0, 220), true);
 async function uma(f) {  // clique duplo não manda duas vezes
   if (ocupado) return;
   ocupado = true;
@@ -1848,7 +1875,7 @@ const enche = () => novo.elements.agente.replaceChildren(...(mapa[np.value] || [
 const est = {p: P.get('p') || '', v: lado ? P.get('v') || 'status' : 'quadro', a: P.get('a') || ''};
 const consulta = () => lado ? Object.entries(est).map(([k, x]) => x ? '&' + k + '=' + encodeURIComponent(x) : '').join('') : '';
 const endereco = () => '?t=' + encodeURIComponent(t) + consulta();
-function mostra(empurra) { if (lado) history[empurra ? 'pushState' : 'replaceState'](null, '', endereco()); return atualizar(); }
+const mostra = empurra => atualizar(empurra);
 addEventListener('popstate', () => {
   if (!lado) return;
   const q = new URLSearchParams(location.search);
@@ -1858,11 +1885,11 @@ addEventListener('popstate', () => {
 document.addEventListener('click', ev => {  // toda navegação do painel: projeto, tela e agente
   const b = ev.target.closest('button[data-nav]');
   if (!b) return;
-  const d = b.dataset;
+  const d = b.dataset, era = {...est};
   if ('np' in d) { est.p = d.np; gav.ab = false; }
   if ('nv' in d) est.v = d.nv;
   est.a = d.na || '';
-  scrollTo(0, 0); mostra(true);
+  scrollTo(0, 0); mostra(true).then(ok => { if (!ok) Object.assign(est, era); });
 });
 function pintar(rolar) {  // o diálogo mostra o card aberto; a cada atualização só troca o que mudou e não mexe no que está sendo escrito
   const c = aberto && main.querySelector('article[data-k="' + CSS.escape(aberto) + '"]' + (proj ? '[data-j="' + CSS.escape(proj) + '"]' : ''));
@@ -1878,6 +1905,7 @@ function pintar(rolar) {  // o diálogo mostra o card aberto; a cada atualizaç�
   df.querySelector('textarea').placeholder = q ? 'Comentário (opcional)…' : 'Responder ao agente…';
   df.querySelector('button').textContent = q ? 'Responder' : 'Enviar';
   da.hidden = !!q;
+  document.getElementById('dlg-x').hidden = !!q;  // dúvida se responde pela lista
   document.getElementById('dlg-h').hidden = !c.dataset.r;
   if (dc._h === h) return;
   const topo = dc.scrollTop, fim = dc.scrollHeight - topo - dc.clientHeight < 60;
@@ -1928,15 +1956,15 @@ if (lado) {
   });
 }
 addEventListener('resize', deslizar);
-async function atualizar() {
+async function atualizar(empurra) {
   try {
     const r = await fetch((lado ? '/tela' : '/cards') + '?t=' + encodeURIComponent(t) + consulta());
     if (!r.ok) throw new Error(r.status);
     let h = await r.text();
     if (lado) {
       const j = JSON.parse(h);
-      h = j.miolo; est.p = j.p;
-      if (location.search !== endereco()) history.replaceState(null, '', endereco());
+      h = j.miolo; est.p = j.p; est.v = j.v; est.a = j.a;
+      if (location.search !== endereco()) history[empurra === true ? 'pushState' : 'replaceState'](null, '', endereco());
       if (lado._h !== j.lado) { lado.innerHTML = lado._h = j.lado; deslizar(); }
       if (antes) {  // o formulário de pedido só no quadro de um projeto que aceita tarefas
         antes.hidden = est.v !== 'quadro' || !(est.p in mapa);
@@ -1959,8 +1987,10 @@ async function atualizar() {
     }
     pintar();
     if (Date.now() > avisoAte) { aviso.textContent = 'Ao vivo'; aviso.className = 'estado vivo'; }
+    return true;
   } catch (e) {
     aviso.textContent = e.message === '403' ? RELIGADO : 'Servidor desligado: os dados podem estar velhos'; aviso.className = 'estado caido';
+    return false;
   }
 }
 main.addEventListener('click', ev => {
@@ -2031,7 +2061,7 @@ if (novo) novo.addEventListener('submit', async ev => {
   d.plano = novo.plano.checked; d.env = novo.env.checked; d.teto = d.teto === '' ? null : parseFloat(d.teto) || 0;
   uma(async () => {
     const r = await envia('/pedir', d);
-    if (r.ok) { novo.titulo.value = ''; novo.texto.value = ''; novo.closest('details').open = false; avisar('Pedido enviado: o agente começa assim que estiver livre.'); await atualizar(); }
+    if (r.ok) { novo.titulo.value = ''; novo.texto.value = ''; novo.closest('details').open = false; avisar('Pedido criado: acompanhe no card.'); await atualizar(); }
     else await falhou(r);
   });
 });
@@ -2041,13 +2071,13 @@ const etapa = previa => {  // 1: escrever; 2: ver o que muda e confirmar
   ed.querySelector('textarea').hidden = previa; document.getElementById('ed-d').hidden = !previa; document.getElementById('ed-o').hidden = !previa;
   document.getElementById('ed-ver').hidden = previa; document.getElementById('ed-voltar').hidden = !previa; document.getElementById('ed-ok').hidden = !previa;
 };
-const edFalhou = async r => { const o = document.getElementById('ed-o'); o.hidden = false; o.textContent = 'Não deu: ' + (await r.text()).slice(0, 300); };
+const edFalhou = async r => { const o = document.getElementById('ed-o'); o.hidden = false; o.textContent = 'Não deu: ' + (await r.text()).replace(/^(quadro|painel): /, '').slice(0, 300); };
 async function abreEdicao(d, alvo) {
   const r = await envia('/editar', {projeto: d.p, agente: d.a, alvo});
   if (!r.ok) return falhou(r);
   const j = await r.json();
   edicao = {projeto: d.p, agente: d.a, alvo, base: j.base};
-  document.getElementById('ed-t').textContent = (d.a || d.p) + ' · ' + alvo.slice(2);
+  document.getElementById('ed-t').textContent = (d.a || d.p) + ' · ' + alvo.slice(2).split('\\t')[0];
   ed.querySelector('textarea').value = j.texto; etapa(false); ed.showModal(); ed.querySelector('textarea').focus();
 }
 if (ed) {
@@ -2184,7 +2214,9 @@ def _servidor(quadro: "Quadro | Painel", porta: int) -> ThreadingHTTPServer:
                 return self._responde(403, "recusado")
             try:
                 tamanho = int(self.headers.get("Content-Length", "0"))
-                if not 0 < tamanho <= 200000:
+                if tamanho > 200000:
+                    return self._responde(413, "texto grande demais: o limite é de 200 mil caracteres por envio")
+                if tamanho <= 0:
                     raise ValueError
                 dados = json.loads(self.rfile.read(tamanho))
                 if painel and self.path == "/alinhar":
@@ -2204,7 +2236,7 @@ def _servidor(quadro: "Quadro | Painel", porta: int) -> ThreadingHTTPServer:
                     if self.path == "/gravar":
                         if novo == inteiro:
                             return self._responde(400, "nada muda")
-                        return self._responde(200, _gravar_commit(arq, inteiro, novo, f"painel: {ag or dados.get('projeto')}: edita {onde[2:]}"))
+                        return self._responde(200, _gravar_commit(arq, inteiro, novo, f"painel: {ag or dados.get('projeto')}: edita {onde[2:].partition(chr(9))[0]}"))
                     diff = "".join(
                         f'<span class="{"mais" if x[:1] == "+" else "menos" if x[:1] == "-" else "trecho" if x[:1] == "@" else ""}">{html.escape(x)}</span>\n'
                         for x in list(difflib.unified_diff(inteiro.split("\n"), novo.split("\n"), lineterm="", n=2))[2:])
@@ -2570,6 +2602,22 @@ def _autoteste() -> int:
                 assert r_ok[0] == 200 and "commit em so-agentes" in r_ok[1], r_ok
                 assert _git(so_ag, "log", "--format=%s", "--name-only")[1].split() == ["painel:", "x:", "edita", "regras.md", ".claude/agent-memory/x/regras.md"]
                 assert "outro.txt" in _git(so_ag, "status", "--short")[1]  # o resto da pasta fica como estava
+                # seções de mesmo título: cada Editar abre a sua; abrir e gravar sem mexer não muda o arquivo
+                dup = so_ag / ".claude" / "agents" / "dup.md"
+                dup.write_text("---\nname: dup\n---\nTopo.\n\n## Regras\n- um\n## Regras\n\n- dois\n\n## Fim\n- três\n", encoding="utf-8")
+                pd = Painel([so_ag])
+                assert 'data-ed="s:Regras"' in _visao_agente(pd, "so-agentes", "dup") and 'data-ed="s:Regras\t2"' in _visao_agente(pd, "so-agentes", "dup")
+                for alvo_d, esperado in (("s:Regras", "- um"), ("s:Regras\t2", "- dois"), ("s:Fim", "- três")):
+                    _, trecho_d, inteiro_d, monta_d = _alvo_edicao(pd, "so-agentes", "dup", alvo_d)
+                    assert trecho_d == esperado and monta_d(trecho_d) == inteiro_d, (alvo_d, trecho_d)
+                assert "- DOIS" in _alvo_edicao(pd, "so-agentes", "dup", "s:Regras\t2")[3]("- DOIS") and "- um" in _alvo_edicao(pd, "so-agentes", "dup", "s:Regras\t2")[3]("- DOIS")
+                dup.unlink()
+                t_inv = _tela(pn, {"p": "so-agentes", "v": "lixo", "a": "nao-existe"})
+                assert t_inv["v"] == "status" and t_inv["a"] == "" and _tela(pn, {"p": "so-agentes", "v": "agentes", "a": "x"})["a"] == "x"
+                lig = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=5)
+                lig.request("POST", "/comentar", "x" * 200001, {"X-Quadro-Token": tk, "Content-Type": "application/json"})
+                r413 = lig.getresponse()
+                assert r413.status == 413 and "200 mil" in r413.read().decode()
                 # confiança da pasta: sem ela os hooks não rodam; o painel avisa e o despacho recusa. Sem o arquivo, não acusa
                 cj = Path(os.environ["CLAUDE_CONFIG_DIR"]) / ".claude.json"
                 assert _confiavel(so_ag) is None and "Guarda desligada" not in tela(p="so-agentes", v="agentes")["miolo"]
@@ -2581,6 +2629,8 @@ def _autoteste() -> int:
                     raise AssertionError("despachou em pasta sem confiança")
                 except Recusa as r:
                     assert r.codigo == 3 and "diálogo de confiança" in str(r)
+                cj.write_text('{"projects": [1]}', encoding="utf-8")
+                assert _confiavel(so_ag) is None  # formato inesperado: não deu para saber, e não quebra o despacho
                 cj.write_text(json.dumps({"projects": {str(so_ag.resolve().parent): {"hasTrustDialogAccepted": True}}}), encoding="utf-8")
                 assert _confiavel(so_ag) is True and "Guarda desligada" not in tela(p="so-agentes", v="agentes")["miolo"]  # confiar na pasta de cima vale
                 cj.unlink()
@@ -2669,6 +2719,30 @@ def _autoteste() -> int:
             with contextlib.redirect_stdout(io.StringIO()) as visto:
                 assert principal(["--help"]) == 0 and principal(["pergunta", "x"]) == 2
             assert "quadro.py" in visto.getvalue()
+            # fila: dois pedidos no mesmo minuto rodam na ordem em que foram criados (o `desde` só guarda o minuto)
+            orig_exec, rodou, era_despacho = Quadro._executar, [], os.environ.pop("KIT_DESPACHO", None)
+            Quadro._executar = lambda self, ch: rodou.append(ch)
+            try:
+                f1 = q.pedir("p-dev", "Fila um", "x", plano=False)
+                f2 = q.pedir("p-dev", "Fila dois", "x", plano=False)
+                q.despachar(espera=True)
+                shutil.rmtree(q.pasta / ".exec-p-dev.lock", ignore_errors=True)
+                q.despachar(espera=True)
+                assert [x for x in rodou if x in (f1, f2)] == [f1, f2], rodou
+            finally:
+                Quadro._executar = orig_exec
+                shutil.rmtree(q.pasta / ".exec-p-dev.lock", ignore_errors=True)
+                if era_despacho is not None:
+                    os.environ["KIT_DESPACHO"] = era_despacho
+            _validar(["card", "a", "Feito", "rev", "novo", "t", "-", "s", "- item a\n- item b"])  # linha de hoje pode começar por lista
+            try:
+                _validar(["card", "a", "Feito", "rev", "novo", "t", "-", "s", "-opcao"])
+                raise AssertionError("aceitou linha que parece opção")
+            except Recusa:
+                pass
+            # "Precisa de você" antigo não aparece em card que saiu dessa coluna
+            resp = {"chave": "resp", "coluna": AGUARDANDO, "titulo": "t", "voce": "decidir algo", "eventos": []}
+            assert "decidir algo" not in _colunas([resp], True) and "decidir algo" in _colunas([{**resp, "coluna": COLUNAS[0]}], True)
             longo = {"chave": "longo", "coluna": "Feito", "titulo": "t", "eventos": [{"quem": "agente", "nome": "a", "quando": "2026-01-01 10:00", "texto": f"m{i}"} for i in range(105)]}
             assert "5 mensagens mais antigas" in _colunas([longo], True) and ">m5<" in _colunas([longo], True) and ">m4<" not in _colunas([longo], True)
             q.faxina()
@@ -2690,6 +2764,8 @@ def principal(args: list[str]) -> int:
     try:
         _validar(args)
         if args[0] == "_provar":  # usado pelo modelo durante o "Alinhar": prova a guarda com a cópia, sem tocar no projeto
+            if not Path(args[1]).is_file() or not (Path(args[2]) / ".claude" / "hooks" / "guarda.py").is_file():
+                raise Recusa(2, "quadro: _provar <guarda_config.json que existe> <pasta do projeto com .claude/hooks/guarda.py>")
             rc, saida = _provar_guarda(Path(args[1]), Path(args[2]))
             print(saida)
             return 1 if rc else 0

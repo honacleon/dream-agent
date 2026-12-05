@@ -1658,9 +1658,9 @@ def _tela(painel: "Painel", f: dict[str, str]) -> dict:
         return {"p": "", "lado": "", "miolo": '<div class="vazio">Nenhum projeto com agentes ou quadro foi encontrado. Crie um agente pelo kit no terminal e religue o painel.</div>'}
     if p not in painel.projetos:
         p = _ordem(painel)[0]  # o painel nunca fica sem projeto: abre no primeiro
-    if p != GLOBAIS:  # antes de montar a tela: agente novo, renomeado ou apagado aparece já neste pedido
-        arqs = _arquivos_agentes(painel.projetos[p]["raiz"])
-        painel.projetos[p].update(arquivos=arqs, agentes=list(arqs))
+    # antes de montar a tela: agente novo, renomeado ou apagado aparece já neste pedido
+    arqs = {f.stem: f for f in sorted((_config() / "agents").glob("*.md"))} if p == GLOBAIS else _arquivos_agentes(painel.projetos[p]["raiz"])
+    painel.projetos[p].update(arquivos=arqs, agentes=list(arqs))
     if v == "quadro":
         miolo = _colunas(painel.cards(p), True) if painel.projetos[p]["quadro"] else '<h1 class="pg">Quadro</h1><div class="vazio">Este projeto não usa o quadro local</div>'
     elif v == "agentes":
@@ -2325,6 +2325,8 @@ def _servidor(quadro: "Quadro | Painel", porta: int) -> ThreadingHTTPServer:
                 return self._responde(400, "o arquivo não está em UTF-8: converta antes de editar pelo painel")
             except TimeoutError:
                 return self._responde(408, "o corpo do pedido não chegou")
+            except FileNotFoundError:
+                return self._responde(400, "o arquivo não existe mais (apagado ou renomeado): recarregue a página")
             except (ValueError, TypeError, AttributeError):
                 return self._responde(400, "pedido inválido")
             except Exception as erro:
@@ -2714,6 +2716,24 @@ def _autoteste() -> int:
                 cj.write_text(json.dumps({"projects": {str(so_ag.resolve().parent): {"hasTrustDialogAccepted": True}}}), encoding="utf-8")
                 assert _confiavel(so_ag) is True and "Guarda desligada" not in tela(p="so-agentes", v="agentes")["miolo"]  # confiar na pasta de cima vale
                 cj.unlink()
+                # agentes globais: novo e apagado aparecem sem religar o painel
+                ag_g = Path(os.environ["CLAUDE_CONFIG_DIR"]) / "agents"
+                ag_g.mkdir(parents=True, exist_ok=True)
+                (ag_g / "glob-a.md").write_text("---\nname: glob-a\n---\n# G\n", encoding="utf-8")
+                pg = Painel([so_ag])
+                (ag_g / "glob-b.md").write_text("---\nname: glob-b\n---\n# G\n", encoding="utf-8")
+                (ag_g / "glob-a.md").unlink()
+                _tela(pg, {"p": GLOBAIS, "v": "agentes"})
+                assert pg.projetos[GLOBAIS]["agentes"] == ["glob-b"], pg.projetos[GLOBAIS]["agentes"]
+                (ag_g / "glob-b.md").unlink()
+                # agente apagado com a página ainda aberta: recusa em português, não erro interno
+                some = so_ag / ".claude" / "agents" / "some.md"
+                some.write_text("---\nname: some\n---\n# S\n\n## Autonomia\nx\n", encoding="utf-8")
+                tela(p="so-agentes", v="agentes")
+                some.unlink()
+                r_some = pede("POST", "/editar", {"projeto": "so-agentes", "agente": "some", "alvo": "s:Autonomia"}, tk)
+                assert r_some[0] == 400 and "não existe mais" in r_some[1], r_some
+                tela(p="so-agentes", v="agentes")
                 # alinhar: roda a manutenção do kit na pasta do agente, com teto, e guarda a resposta para a tela
                 assert pede("POST", "/alinhar", {"projeto": GLOBAIS, "agente": "x"}, tk)[0] == 400 and 'id="alinhar"' in _visao_agente(pn, "so-agentes", "x")
                 if (Path(__file__).resolve().parent.parent / "SKILL.md").is_file():  # copiado para um projeto, o quadro não tem o kit ao lado

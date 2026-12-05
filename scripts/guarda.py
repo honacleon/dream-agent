@@ -41,6 +41,8 @@ Limites conhecidos (o que ela NÃO pega):
     `git branch -f main`, `git checkout -B main`, `git symbolic-ref`.
   - tirar permissão em vez de apagar (`chmod -R a-w` na pasta das regras comuns).
   - `rsync --delete` para pasta fora do projeto, e apagar árvore por código sem o caminho escrito (`rmSync(pasta)`).
+  - apagar árvore por módulo importado com outro nome (`const {rm} = require('fs'); rm('src')`, `import('fs/promises').then(m => m.rm(...))`),
+    por executor de pacote com duas palavras (`pnpm dlx shx rm -rf src`, `yarn dlx del-cli src`) ou por glob entre aspas (`del-cli 'src/**'`).
   - copiar ou ler segredo por código (`copyFileSync('.env', ...)`, `shutil.copy('.env', ...)`, `"cat .env" | getline` no awk).
   - `git rm -r pasta` sem `-f`: o git recusa se houver alteração não commitada, e o que foi commitado volta com `git restore`.
 
@@ -157,7 +159,7 @@ RODA_INLINE = re.compile(r"\bexec\(|run_path|run_module|execfile|subprocess\.|os
 # quem recebe um comando de shell em texto: Python, Node, Perl, Ruby, PHP
 SHELL_INLINE = re.compile(r"os\.system\(|subprocess\.|Popen\(|execSync\(|spawnSync\(|"
                           r"\b(system|shell_exec|passthru|popen|execFileSync)\s*\(?\s*['\"]|(?<![\w.])exec\s*\(?\s*['\"]")
-APAGA_ARVORE = re.compile(r"rmtree\(|rmSync\(|rmdirSync\(|\brm_r?f?\(|(\bfs|\))\.rm\(|promises\.rm\(|removeSync\(|rimraf(\.sync)?\(|remove_tree\(|remove_dir\(|remove_entry(_secure)?\(")
+APAGA_ARVORE = re.compile(r"rmtree\(|rmSync\(|rmdirSync\(|\brm_r?f?\(|(\bfs|\))\.rm\(|promises\.rm\(|removeSync\(|rimraf(['\x22]\))?(\.sync)?\(|remove_tree\(|remove_dir\(|remove_entry(_secure)?\(")
 GIT_OPC_COM_VALOR = {"-C", "-c", "--git-dir", "--work-tree", "--namespace"}
 NAO_SAO_ARQUIVO = {"-m", "--message", "-k", "--env-file", "-F", "--grep", "-e", "--regexp"}
 NAO_ARQ_POR_CMD = {"ssh": {"-i"}, "scp": {"-i"}, "sftp": {"-i"}, "rsync": {"--exclude", "--include", "--filter"}, "tar": {"--exclude"}, "curl": {"--cacert", "--cert", "--key", "-E"},
@@ -1267,7 +1269,7 @@ def analisa_segmento(seg, cwd, profundidade, seg_ant=""):
             bloqueia(motivo, seg)
     if cmd0 == "find":
         checa_find(t, seg, cwd)
-    if cmd0 in ("rimraf", "del-cli"):
+    if cmd0 in ("rimraf", "del-cli") and len(t) > 1:   # sem argumento não apagam nada (não leem caminhos do stdin, como o rm)
         checa_rm(["-r"] + t[1:], cwd, seg)
     if cmd0 == "git":
         sub, args, alvo = git_subcomando(t, cwd)
@@ -1623,7 +1625,8 @@ CASOS_GERAIS = [  # rodam com a config de exemplo: dados/historico.csv protegido
     ("Bash", "function limpa { rm -rf src; }; limpa", 2), ("Bash", "limpa () { rm -rf src; }; limpa", 2),
     ("Bash", "trap 'rm -rf src' EXIT", 2), ("Bash", "busybox sh -c 'rm -rf src'", 2), ("Bash", "npx rimraf src", 2),
     ("Bash", "npx rimraf dist", 0), ("Bash", "npx shx rm -rf src", 2), ("Bash", "npx shx rm -rf dist", 0), ("Bash", "npx del-cli src", 2),
-    ("Bash", "npx del-cli dist", 0), ("Bash", "node -e \"require('fs').rm('src',{recursive:true},()=>{})\"", 2),
+    ("Bash", "npx del-cli dist", 0), ("Bash", "npx del-cli", 0), ("Bash", "rimraf", 0),
+    ("Bash", "node -e \"require('rimraf').sync('src')\"", 2), ("Bash", "node -e \"require('rimraf')('src')\"", 2), ("Bash", "node -e \"require('rimraf').sync('dist')\"", 0), ("Bash", "node -e \"require('fs').rm('src',{recursive:true},()=>{})\"", 2),
     ("Bash", "node -e \"require('fs').rm('dist',{recursive:true},()=>{})\"", 0), ("Bash", "node -e \"require('fs-extra').removeSync('src')\"", 2),
     ("Bash", "perl -MFile::Path -e 'remove_tree(\"src\")'", 2), ("Bash", "ruby -rfileutils -e 'FileUtils.remove_dir(\"src\")'", 2),
     ("Bash", "ruby -rfileutils -e 'FileUtils.remove_dir(\"dist\")'", 0), ("Bash", "git submodule foreach 'git reset --hard'", 2), ("Bash", "git checkout-index -a -f", 2),

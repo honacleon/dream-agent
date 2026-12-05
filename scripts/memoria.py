@@ -348,6 +348,11 @@ def consolidado(projeto, escopo, resumo):
     if escopo != "project" and Path(repo).resolve() != base(escopo).resolve():   # ex.: ~ é um repositório de dotfiles
         print(f"consolidado: data gravada, commit não feito: {base(escopo)} está dentro de outro repositório ({repo}). Rode: git -C \"{base(escopo)}\" init"); return 0
     ps = [str(p) for p in pastas(projeto, escopo) if any(f.is_file() for f in p.rglob('*'))]   # pasta vazia quebraria o commit
+    c = os.path.relpath(comum, repo).replace(os.sep, "/")
+    # da pasta comum fica de fora o mesmo que o commit_memoria.sh deixa: página gerada, travas, temporários, chave da página
+    ps += [f":(exclude){c}/quadro/quadro.html", f":(exclude){c}/quadro/.token", f":(exclude){c}/.dreaming.lock", f":(exclude){c}/.rascunho",
+           f":(exclude){c}/painel", f":(exclude){c}/ERRO_COMMIT", f":(exclude,glob){c}/quadro/.exec-*.lock/**",
+           f":(exclude,glob){c}/**/.tmp-*", f":(exclude,glob){c}/**/.tmp-*/**"]
     git(["add", "-A", "--"] + ps, repo)
     r = subprocess.run(["git", "-C", repo, "commit", "-q", "-m", f"dreaming {slug(projeto)} {dt.date.today()}: {resumo}", "--"] + ps, capture_output=True, text=True)
     print(f"consolidado em {dt.date.today()}: " + ("commit feito" if r.returncode == 0 else "data gravada, commit não feito: " + (r.stdout + r.stderr).strip()[:300]))
@@ -449,11 +454,15 @@ def autoteste():
         # passos mecânicos
         git(["init", "-q"], cfg / "agent-memory"); git(["config", "user.email", "t@t"], cfg / "agent-memory"); git(["config", "user.name", "t"], cfg / "agent-memory")
         diarios(2); (comum / ".rascunho").mkdir()
+        (comum / "quadro").mkdir(exist_ok=True); (comum / "quadro" / "quadro.html").write_text("<html>", encoding="utf-8")
+        (comum / "quadro" / ".token").write_text("chave", encoding="utf-8"); (comum / "quadro" / "c1.json").write_text("{}", encoding="utf-8")
         with contextlib.redirect_stdout(io.StringIO()):
             arquivar_diarios("p", "user"); consolidado("p", "user", "+1 ~2 -3")
         confere("arquivar-diarios: diário sai de diario/ e fica em arquivo/diario/", not list((mem / "diario").glob("*.md")) and len(list((mem / "arquivo/diario").glob("*.md"))) == 2)
         confere("consolidado: grava a data de hoje e apaga o rascunho", ultima("p", "user") == str(dt.date.today()) and not (comum / ".rascunho").exists())
         confere("consolidado: um commit com a mensagem do dreaming", "dreaming p" in git(["log", "-1", "--pretty=%s"], cfg / "agent-memory")[1])
+        rastreados = git(["ls-files", "--", "p-comum"], cfg / "agent-memory")[1]
+        confere("consolidado: card entra, página gerada e chave da página ficam de fora", "quadro/c1.json" in rastreados and "quadro.html" not in rastreados and ".token" not in rastreados)
         # commit da memória: segredo (pelo nome do arquivo ou pelo conteúdo) trava o commit inteiro e o ERRO_COMMIT diz qual
         sh = Path(os.path.abspath(__file__)).parent / "commit_memoria.sh"
         if sh.exists() and shutil.which("bash"):

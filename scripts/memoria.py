@@ -339,7 +339,7 @@ VOLATEIS = ("quadro/quadro.html", "quadro/.token", ".dreaming.lock", ".rascunho"
 
 def ignora_volateis(repo, c):
     """A pasta comum sem o que é volátil ou não é dado, pela lista de ignorados LOCAL do repositório (.git/info/exclude):
-    a mesma lista e o mesmo jeito do commit_memoria.sh. O que já estava versionado sai do índice; o arquivo fica."""
+    a mesma lista e o mesmo jeito do commit_memoria.sh. O que já estava versionado sai do git; o arquivo fica."""
     rc, ex = git(["rev-parse", "--git-path", "info/exclude"], repo)
     if rc:
         return
@@ -351,9 +351,22 @@ def ignora_volateis(repo, c):
     if faltam:
         with ex.open("a", encoding="utf-8") as fh:
             fh.write("\n".join(faltam) + "\n")
+    # tirar só do índice não basta: o `git commit -- <pasta>` relê o disco e põe o arquivo de volta (medido).
+    # A remoção vira um commit próprio, montado num índice temporário (o que o dono preparou para commit não entra junto).
     velhos = [f"{c}/{v}" for v in VOLATEIS]
-    if git(["ls-files", "--"] + velhos, repo)[1].strip():
-        git(["rm", "-q", "-r", "--cached", "--ignore-unmatch", "--"] + velhos, repo)
+    if not git(["ls-tree", "-r", "--name-only", "HEAD", "--"] + velhos, repo)[1].strip():
+        return
+    idx = ex.parent.parent / "index.volateis"
+    tmp = dict(os.environ, GIT_INDEX_FILE=str(idx))
+    def g(args, env=None):
+        r = subprocess.run(["git", "-C", str(repo)] + args, capture_output=True, text=True, env=env)
+        return r.returncode == 0, r.stdout.strip()
+    ok = g(["read-tree", "HEAD"], tmp)[0] and g(["rm", "-q", "-r", "--cached", "--ignore-unmatch", "--"] + velhos, tmp)[0]
+    ok, arv = g(["write-tree"], tmp) if ok else (False, "")
+    ok, novo = g(["commit-tree", arv, "-p", "HEAD", "-m", f"auto: tira do git os arquivos voláteis de {c}"]) if ok else (False, "")
+    if ok and g(["update-ref", "HEAD", novo])[0]:
+        git(["rm", "-q", "-r", "-f", "--cached", "--ignore-unmatch", "--"] + velhos, repo)   # -f: o arquivo mudou no disco desde o commit antigo
+    idx.unlink(missing_ok=True)
 
 
 def consolidado(projeto, escopo, resumo):
@@ -481,12 +494,25 @@ def autoteste():
         confere("consolidado: um commit com a mensagem do dreaming", "dreaming p" in git(["log", "-1", "--pretty=%s"], cfg / "agent-memory")[1])
         rastreados = git(["ls-files", "--", "p-comum"], cfg / "agent-memory")[1]
         confere("consolidado: card entra, página gerada e chave da página ficam de fora", "quadro/c1.json" in rastreados and "quadro.html" not in rastreados and ".token" not in rastreados)
+        # volátil versionado antes da regra (e mudado depois): sai do git, não volta no commit seguinte, e o arquivo fica no disco
+        qh, rm_ = comum / "quadro" / "quadro.html", cfg / "agent-memory"
+        git(["add", "-f", "--", str(qh)], rm_); git(["commit", "-q", "-m", "antigo", "--", str(qh)], rm_)
+        qh.write_text("<html>2", encoding="utf-8"); (comum / "dreaming.log").write_text("x", encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()):
+            consolidado("p", "user", "+0 ~0 -0")
+        confere("consolidado: volátil já versionado sai do git e o arquivo fica",
+                "quadro.html" not in git(["ls-files", "--", "p-comum"], rm_)[1] and qh.read_text(encoding="utf-8") == "<html>2")
         # commit da memória: segredo (pelo nome do arquivo ou pelo conteúdo) trava o commit inteiro e o ERRO_COMMIT diz qual
         sh = Path(os.path.abspath(__file__)).parent / "commit_memoria.sh"
         if sh.exists() and shutil.which("bash"):
             def commita(env=None):
                 subprocess.run(["bash", str(sh), mem.name, "user"], stdin=subprocess.DEVNULL, timeout=120, env=env)
                 return git(["rev-list", "--count", "HEAD"], cfg / "agent-memory")[1].strip(), (mem / "ERRO_COMMIT").read_text(encoding="utf-8") if (mem / "ERRO_COMMIT").exists() else ""
+            git(["add", "-f", "--", str(qh)], rm_); git(["commit", "-q", "-m", "antigo 2", "--", str(qh)], rm_)
+            qh.write_text("<html>3", encoding="utf-8"); (comum / "dreaming.log").write_text("y", encoding="utf-8")
+            commita()
+            confere("commit da memória: volátil já versionado sai do git e o arquivo fica",
+                    "quadro.html" not in git(["ls-files", "--", "p-comum"], rm_)[1] and qh.read_text(encoding="utf-8") == "<html>3")
             for arq, texto in ((".env", "API=1"), ("nota.md", "token sk-ant-api03-" + "a" * 30),
                                ("nota.md", "Authorization: Bearer " + "abcd1234" * 3), ("nota.md", "jwt eyJ" + "a" * 12 + "." + "b" * 12 + "." + "c" * 8),
                                ("nota.md", "banco: postgres://app:" + "s3nh4forte@db:5432/x"), ("nota.md", "senha=" + "hunter2abc")):

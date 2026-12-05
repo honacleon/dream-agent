@@ -60,10 +60,22 @@ volateis() {
            '**/*-comum/painel/' '**/*-comum/ERRO_COMMIT' '**/*-comum/quadro/.exec-*.lock/' '**/*-comum/**/.tmp-*'; do
     grep -qxF -- "$p" "$ex" 2>/dev/null || printf '%s\n' "$p" >> "$ex"
   done
-  # o que foi versionado antes desta regra sai do índice (o arquivo continua no disco)
-  if [ -n "$(git -C "$repo" ls-files -- "$1/quadro/quadro.html" "$1/quadro/.token" "$1/.dreaming.lock" "$1/.rascunho" "$1/painel" "$1/ERRO_COMMIT" 2>/dev/null)" ]; then
-    git -C "$repo" rm -q -r --cached --ignore-unmatch -- "$1/quadro/quadro.html" "$1/quadro/.token" "$1/.dreaming.lock" "$1/.rascunho" "$1/painel" "$1/ERRO_COMMIT" >/dev/null 2>&1
+}
+# O que foi versionado antes desta regra sai do git (o arquivo continua no disco). Tirar só do índice não basta: o
+# `git commit -- <pasta>` relê o disco e põe o arquivo de volta (medido). Por isso a remoção vira um commit próprio, montado
+# num índice temporário: nada do que o dono tenha preparado para commit entra junto.
+desrastreia() {
+  local v=("$1/quadro/quadro.html" "$1/quadro/.token" "$1/.dreaming.lock" "$1/.rascunho" "$1/painel" "$1/ERRO_COMMIT") idx arv novo
+  [ -n "$(git -C "$repo" ls-tree -r --name-only HEAD -- "${v[@]}" 2>/dev/null)" ] || return 0
+  idx="$(no_git index.volateis)" || return 0
+  if GIT_INDEX_FILE="$idx" git -C "$repo" read-tree HEAD 2>/dev/null \
+     && GIT_INDEX_FILE="$idx" git -C "$repo" rm -q -r --cached --ignore-unmatch -- "${v[@]}" >/dev/null 2>&1 \
+     && arv="$(GIT_INDEX_FILE="$idx" git -C "$repo" write-tree 2>/dev/null)" \
+     && novo="$(git -C "$repo" commit-tree "$arv" -p HEAD -m "auto: tira do git os arquivos voláteis de $1" 2>/dev/null)" \
+     && git -C "$repo" update-ref HEAD "$novo" 2>/dev/null; then
+    git -C "$repo" rm -q -r -f --cached --ignore-unmatch -- "${v[@]}" >/dev/null 2>&1   # -f: o arquivo mudou no disco desde o commit antigo
   fi
+  rm -f "$idx"
 }
 # Commita uma pasta ($spec) com a mensagem $msg. Roda num subshell: `falha` e os `exit 0` encerram só esta pasta.
 commita() {
@@ -141,6 +153,7 @@ while IFS= read -r -d '' f; do
 done < <(git -C "$repo" ls-files -z --others --modified --exclude-standard -- "${ps[@]}" 2>/dev/null)
 [ -n "$suspeitos" ] && falha "segredo na memória: NADA foi commitado. Tire o arquivo da pasta ou apague o trecho (na memória anota-se ONDE o segredo fica, nunca o valor) e avise o usuário:$suspeitos"
 
+case "$spec" in *-comum) desrastreia "$spec" ;; esac
 saida="$(git -C "$repo" add -A -- "${ps[@]}" 2>&1)" || { git -C "$repo" reset -q -- "$spec" 2>/dev/null; falha "git add falhou: $saida"; }
 if git -C "$repo" diff --cached --quiet -- "${ps[@]}"; then [ -n "$de" ] || rm -f "$erro"; exit 0; fi
 for tentativa in 1 2 3; do   # outra sessão commitando ao mesmo tempo (index.lock) → espera e tenta de novo

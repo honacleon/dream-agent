@@ -61,7 +61,7 @@ O hook `Stop` grava em `visto.json` o commit em que o agente parou. Ao começar,
 Tarefa com 3 ou mais passos ganha `tarefas/<slug>.md` **antes de começar**: objetivo, passos com status, descobertas, erros. O agente atualiza a cada passo concluído e relê antes de decisão grande e sempre que o contexto for compactado. Ao terminar, o que vale vai para os tópicos e o arquivo vai para `arquivo/tarefas/`. Fica na pasta de memória, não no repositório: duas worktrees trabalhando em tarefas diferentes não colidem.
 
 ## Trava do diário (gravar não depende de o agente lembrar)
-O hook `Stop` confere: se o agente editou algum arquivo nesta execução e não gravou a nota em `diario/`, o Claude Code devolve o agente **uma vez** para gravar. Execução só de leitura passa direto. Desliga com `memoria.diario` = `nao` (o hook recebe `sem-trava`). Agente sem hook `Stop` (`memoria.git` ou `memoria.commit_automatico` = `nao`; guia 07, passo 4) fica também sem esta trava e sem o marcador da seção acima.
+O hook `Stop` confere: se o agente editou algum arquivo nesta execução e não gravou a nota em `diario/`, o Claude Code devolve o agente **uma vez** para gravar. Execução só de leitura passa direto. Desliga com `memoria.diario` = `nao` (o hook recebe `sem-trava`). Com `memoria.git` ou `memoria.commit_automatico` = `nao` o hook continua (recebe `sem-commit`): a trava e o marcador da seção acima valem, só o commit não acontece.
 
 ## Formato das entradas
 Uma ideia por item, com data e origem. Origem = `usuário`, `histórico <id8>`, `código`, `agente`; a tunagem (guia 08) usa também `migrado` (veio da memória antiga) e `kit` (anotação do próprio kit).

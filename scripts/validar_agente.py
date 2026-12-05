@@ -59,7 +59,7 @@ def comandos(fm, evento):
 _ONDE = r'"\$CLAUDE_PROJECT_DIR/\.claude/hooks/{0}"; \[ -f "\${1}" \] \|\| {1}="\$\{{CLAUDE_CONFIG_DIR:-\$HOME/\.claude\}}/hooks/{0}"; '
 HOOK_DO_KIT = re.compile(
     "G=" + _ONDE.format(r"guarda\.py", "G") + r'\[ -f "\$G" \] && exec python3? "\$G"; echo "[^"$`\\]*" >&2; exit 2'
-    "|S=" + _ONDE.format(r"commit_memoria\.sh", "S") + r'if \[ -f "\$S" \]; then bash "\$S" [\w-]+ \w+(?: hook)?(?: em-teste)?(?: sem-trava)?;(?: R=\$\?;)? '
+    "|S=" + _ONDE.format(r"commit_memoria\.sh", "S") + r'if \[ -f "\$S" \]; then bash "\$S" [\w-]+ \w+(?: hook)?(?: em-teste)?(?: sem-trava)?(?: sem-commit)?;(?: R=\$\?;)? '
     r'else M="(?:[^"`\\$]|\$(?!\())*"; mkdir -p "\$M" && echo "\$\(date \'\+%F %T\'\) [^"$`\\]*" > "\$M/ERRO_COMMIT"; fi;(?: \[ "\$R" = 2 \] && exit 2;)? true')
 
 
@@ -80,7 +80,7 @@ PLACEHOLDER = re.compile(r"<(projeto|funcao|python3\|python|nome>|X>|Y>|pasta da
 
 MARCA = re.compile(r"<!-- criar-agente[^\n]*-->")
 # comentários que só fazem sentido no templates/agente.md: instrução ou lista de opções para quem preenche
-COMENTARIO_MOLDE = re.compile(r"# (?:remova o bloco[^\n]*|mínimo necessário|inherit \| sonnet \| opus \| haiku|medium \| high|user \| project)")
+COMENTARIO_MOLDE = re.compile(r"# (?:remova o bloco[^\n]*|mínimo necessário|inherit \| sonnet \| opus \| haiku|(?:low \| )?medium \| high|user \| project)")
 
 
 def le_config(kit):
@@ -242,13 +242,16 @@ def main():
         aviso("ERRO_COMMIT presente: " + (memdir / "ERRO_COMMIT").read_text(encoding="utf-8")[:200].replace("\n", " | "))
 
     stop = comandos(fm, "Stop")
-    if stop and cfg.get("memoria.git", "sim").strip().lower() == "nao":
-        falha("CONFIG memoria.git = nao, mas o agente tem hook Stop de commit: remova o hook (guia 07, passo 4)")
+    sem_commit = any(re.search(r"\bsem-commit\b", c) for _, c in stop)
+    desligado = "nao" in (cfg.get("memoria.git", "sim").strip().lower(), cfg.get("memoria.commit_automatico", "sim").strip().lower())
+    if stop and desligado != sem_commit:
+        falha("o hook Stop " + ("commita, mas o CONFIG desligou o commit (memoria.git ou memoria.commit_automatico = nao): acrescente ` sem-commit` depois de `hook`"
+                                if desligado else "tem `sem-commit`, mas o CONFIG pede commit automático: tire a palavra") + " (guia 07, passo 4)")
     if repo is not None and stop:
-        rc, top = git(["rev-parse", "--show-toplevel"], repo)
+        rc, top = (0, "") if sem_commit else git(["rev-parse", "--show-toplevel"], repo)
         if rc:
             falha(f"{repo} não é repositório git (commit automático vai falhar)")
-        else:
+        elif not sem_commit:
             if escopo != "project" and Path(top).resolve() != repo.resolve():
                 falha(f"{repo} está dentro de outro repositório ({top}): rode git init nele")
             nm = git(["config", "user.name"], repo)[1]
@@ -293,7 +296,9 @@ def main():
             for _, cmd in stop:
                 rc, msg = roda_hook(cmd, {"hook_event_name": "SubagentStop"}, fenv)
                 n_commits = git(["rev-list", "--count", "HEAD"], frepo)[1]
-                if rc == 0 and n_commits == "1" and not (fmem / "ERRO_COMMIT").exists() \
+                if sem_commit:
+                    (ok if rc == 0 and n_commits in ("", "0") else falha)(f"hook Stop: com `sem-commit` não commita (rc={rc}, commits={n_commits or 0})")
+                elif rc == 0 and n_commits == "1" and not (fmem / "ERRO_COMMIT").exists() \
                         and not git(["diff", "--cached", "--name-only"], frepo)[1]:
                     ok("hook Stop: commit da memória gerado, mesmo com ERRO_COMMIT antigo (simulação)")
                 else:

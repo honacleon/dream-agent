@@ -6,7 +6,7 @@ model: inherit   # inherit | sonnet | opus | haiku
 effort: high   # medium | high
 memory: <memoria.escopo_padrao>   # user | project
 color: blue
-hooks:   # remova o bloco cujo item do CONFIG estiver desligado (autonomia.guarda / memoria.commit_automatico ou memoria.git)
+hooks:   # remova o bloco cujo item do CONFIG estiver desligado (autonomia.guarda)
   PreToolUse:
     - matcher: "Bash|Edit|Write|MultiEdit|NotebookEdit|Read|Grep"
       hooks:
@@ -15,7 +15,7 @@ hooks:   # remova o bloco cujo item do CONFIG estiver desligado (autonomia.guard
   Stop:
     - hooks:
         - type: command
-          command: "S=\"$CLAUDE_PROJECT_DIR/.claude/hooks/commit_memoria.sh\"; [ -f \"$S\" ] || S=\"${CLAUDE_CONFIG_DIR:-$HOME/.claude}/hooks/commit_memoria.sh\"; if [ -f \"$S\" ]; then bash \"$S\" <projeto>-<funcao> <memoria.escopo_padrao> hook<memoria.commit_em_branch_teste = sim: " em-teste" | nao: nada><memoria.diario = nao: " sem-trava" | sim: nada>; R=$?; else M=\"<pasta da memória no hook>\"; mkdir -p \"$M\" && echo \"$(date '+%F %T') commit_memoria.sh não encontrado (nem no projeto nem em ~/.claude/hooks)\" > \"$M/ERRO_COMMIT\"; fi; [ \"$R\" = 2 ] && exit 2; true"
+          command: "S=\"$CLAUDE_PROJECT_DIR/.claude/hooks/commit_memoria.sh\"; [ -f \"$S\" ] || S=\"${CLAUDE_CONFIG_DIR:-$HOME/.claude}/hooks/commit_memoria.sh\"; if [ -f \"$S\" ]; then bash \"$S\" <projeto>-<funcao> <memoria.escopo_padrao> hook<memoria.commit_em_branch_teste = sim: " em-teste" | nao: nada><memoria.diario = nao: " sem-trava" | sim: nada><memoria.git ou memoria.commit_automatico = nao: " sem-commit" | senão: nada>; R=$?; else M=\"<pasta da memória no hook>\"; mkdir -p \"$M\" && echo \"$(date '+%F %T') commit_memoria.sh não encontrado (nem no projeto nem em ~/.claude/hooks)\" > \"$M/ERRO_COMMIT\"; fi; [ \"$R\" = 2 ] && exit 2; true"
 ---
 
 # <Nome legível do agente>
@@ -81,7 +81,7 @@ Sua pasta de memória: `<pasta da memória>`. Pasta comum do projeto, lida por t
 
 ## Modo teste
 Palavras que indicam teste: <"testar", "só ver", "experimenta", "rascunho", "POC", ...>.
-Em teste: trabalhe em <teste.local = branch: `git switch -c teste/<tema>` | worktree: `git worktree add ../<repo>-teste-<tema> -b teste/<tema>` (fora do repo; ao fim, o usuário decide: `git worktree remove` sem `--force`) | pasta: `sandbox/<tema>/`>; não refatore, não mude convenções, não crie regra. Registre em `experimentos.md` com status `teste`. Só promova se o usuário disser.
+Em teste: trabalhe <teste.local = branch: numa branch própria (`git switch -c teste/<tema>`) | worktree: numa worktree própria: `git worktree add ../<repo>-teste-<tema> -b teste/<tema>` (fora do repo; ao fim, o usuário decide: `git worktree remove` sem `--force`) | pasta: na pasta `sandbox/<tema>/`>; não refatore, não mude convenções, não crie regra. Registre em `experimentos.md` com status `teste`. Só promova se o usuário disser.
 
 ## Como validar
 <comandos/checagens que provam que o trabalho está certo, ex.: `uv run pytest -q`, `npm run lint`>

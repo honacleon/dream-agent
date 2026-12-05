@@ -128,6 +128,8 @@ def _validar(args: list[str]) -> None:
         raise Recusa(2, "quadro: chave só com a-z, 0-9 e '-', até 60")
     if coluna not in COLUNAS:
         raise Recusa(2, f"quadro: coluna é uma de {', '.join(COLUNAS)}")
+    if coluna == AGUARDANDO:
+        raise Recusa(2, f"quadro: `{AGUARDANDO}` é para onde o card vai sozinho quando o dono comenta; ao responder, escolha outra coluna")
     if not AGENTE.fullmatch(agente):
         raise Recusa(2, "quadro: agente é o nome do agente (letras, números, '-', '_', '.')")
     if not HASH.fullmatch(esperado):
@@ -136,7 +138,7 @@ def _validar(args: list[str]) -> None:
         raise Recusa(2, "quadro: título de 1 a 120 caracteres, uma linha, sem '-' no início")
     if not situacao or situacao.startswith("-") or len(situacao) > 1500:
         raise Recusa(2, "quadro: situação de 1 a 1500 caracteres, sem '-' no início")
-    if not linha or (linha.startswith("-") and not linha.startswith("- ")) or len(linha) > 6000:
+    if not linha.strip() or (linha.lstrip().startswith("-") and not re.match(r"- \S", linha.lstrip())) or len(linha) > 6000:
         raise Recusa(2, "quadro: linha de hoje de 1 a 6000 caracteres; pode começar por lista (`- item`), não por `-opção`")
     if voce != "-" and (not voce or voce.startswith("-") or "\n" in voce or len(voce) > 300):
         raise Recusa(2, "quadro: você é `-` ou de 1 a 300 caracteres, uma linha")
@@ -280,6 +282,8 @@ class Quadro:
         dias = conf.get("arquivar_dias", 14)
         if isinstance(dias, bool) or not isinstance(dias, int) or dias < 0:
             raise Recusa(3, "quadro: `arquivar_dias` no quadro.json precisa ser um número inteiro de dias (0 ou mais)")
+        if conf.get("memoria", "user") not in ("user", "project", "local"):
+            raise Recusa(3, "quadro: `memoria` no quadro.json é `user`, `project` ou `local`")
         if not isinstance(conf.get("despacho", False), bool):
             raise Recusa(3, "quadro: `despacho` no quadro.json precisa ser true ou false")
         self.titulo, self.dias = conf["projeto"], dias
@@ -306,8 +310,21 @@ class Quadro:
         arq = self.pasta / f"{chave}.json"
         if not CHAVE.fullmatch(str(chave)) or not arq.is_file():
             return None
-        card = json.loads(arq.read_text(encoding="utf-8"))
+        try:
+            card = json.loads(arq.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
         return card if _card_ok(card, chave) else None
+
+    def quebrados(self) -> list[str]:
+        """Cards cujo arquivo existe e não dá para ler: ficam fora do quadro, então o dono precisa saber."""
+        bons = {c["chave"] for c in self.cards()}
+        return sorted(f.stem for f in self.pasta.glob("*.json") if f.stem not in bons)
+
+    def _inteiro(self, chave: str) -> None:
+        if CHAVE.fullmatch(str(chave)) and (self.pasta / f"{chave}.json").is_file() and self._ler(chave) is None:
+            raise Recusa(3, f"quadro: o arquivo do card [{chave}] existe mas está ilegível ({self.pasta / (chave + '.json')}). "
+                            "Conserte ou apague o arquivo; nada foi escrito.")
 
     def _salvar(self, card: dict) -> None:
         if not CHAVE.fullmatch(str(card.get("chave"))):
@@ -322,6 +339,7 @@ class Quadro:
 
     def card(self, chave: str, coluna: str, agente: str, esperado: str, titulo: str,
              voce: str, situacao: str, linha: str) -> None:  # fmt: skip
+        self._inteiro(chave)
         atual = self._ler(chave)
         h = _hash(atual) if atual else "novo"
         if esperado != h:
@@ -337,6 +355,7 @@ class Quadro:
         print(f"card {'atualizado' if atual else 'criado'}: [{chave}] {titulo} [{coluna}]")
 
     def comentar(self, chave: str, texto: str, calado: bool = False, autoriza: bool = False) -> None:
+        self._inteiro(chave)
         card = self._ler(chave)
         if not card:
             raise Recusa(2, f"quadro: não existe o card [{chave}]")
@@ -359,7 +378,8 @@ class Quadro:
         wt = Path((card.get("execucao") or {}).get("worktree") or "")
         pasta = wt if wt.is_dir() and str(wt) != "." else self.origem
         script = ".claude/quadro.py" if (self.origem / ".claude" / "quadro.py").is_file() else os.path.abspath(__file__)
-        registro = f"cd {shlex.quote(str(self.origem))} && python3 {script} comentar {chave} \"<o que foi feito>\""
+        py = "python3" if shutil.which("python3") or not shutil.which("python") else "python"
+        registro = f"cd {shlex.quote(str(self.origem))} && {py} {script} comentar {chave} \"<o que foi feito>\""
         prompt = (f"Vou resolver com você o card [{chave}] do quadro: “{card.get('titulo', '')}” (agente {card.get('agente') or '-'}). "
                   f"Leia a conversa inteira em {self.pasta / (chave + '.json')} e me diga o que falta antes de mexer. "
                   f"Ao terminar, registre o que foi feito com:\n{registro}\n(o agente lê isso ao acordar e anota na memória dele).")
@@ -687,6 +707,8 @@ class Quadro:
         print(f"faxina: {len(velhos)} card(s) arquivado(s)")
 
     def ver(self) -> None:
+        if self.quebrados():
+            print(f"ATENÇÃO: card(s) com arquivo ilegível, fora do quadro: {', '.join(self.quebrados())} (em {self.pasta}). Avise o dono.\n---")
         for c in self.cards():
             pedidos = _pedidos(c)
             datas = f"desde {c.get('desde', '-')[:10]} · atualizado {c.get('atualizado', '-')[:10]}"
@@ -762,7 +784,9 @@ def _checkouts(raiz: Path) -> list[Path]:
 def _arquivos_agentes(raiz: Path) -> dict[str, Path]:
     """Agente → arquivo, olhando a checkout principal e todas as worktrees: há projeto em que os agentes vivem só numa branch.
     Vale o da principal; sem ele, o mexido por último."""
-    arquivos = [f for pasta in _checkouts(raiz) for f in (pasta / ".claude" / "agents").glob("*.md") if f.is_file()]
+    tarefas = raiz / ".claude" / "worktrees"
+    arquivos = [f for pasta in _checkouts(raiz) if tarefas not in pasta.parents
+                for f in (pasta / ".claude" / "agents").glob("*.md") if f.is_file()]
     achados: dict[str, Path] = {}
     for f in sorted(arquivos, key=lambda f: (f.parents[2] != raiz, -f.stat().st_mtime)):
         achados.setdefault(f.stem, f)
@@ -969,12 +993,14 @@ class Painel:
             if not raiz or raiz in vistas:
                 continue
             vistas.add(raiz)
-            quadro = None  # projeto com agentes e sem quadro local: aparece nos filtros e nas sessões, sem cards
+            quadro, erro_quadro = None, ""  # projeto com agentes e sem quadro local: aparece nos filtros e nas sessões, sem cards
             for checkout in _checkouts(raiz):  # o quadro.json pode viver só numa branch, como os agentes
                 try:
                     quadro = Quadro(checkout, criar=False)
                     break
-                except (Recusa, OSError, ValueError):
+                except (Recusa, OSError, ValueError) as erro:
+                    if (checkout / ".claude" / "quadro.json").is_file():  # o arquivo existe e não abriu: isso o dono precisa saber
+                        erro_quadro = str(erro)
                     continue
             nome = base = quadro.titulo if quadro else raiz.name
             n = 1
@@ -982,7 +1008,8 @@ class Painel:
                 n += 1
                 nome = f"{base} ({n})"
             arquivos = _arquivos_agentes(raiz)
-            self.projetos[nome] = {"raiz": raiz, "quadro": quadro, "agentes": list(arquivos), "arquivos": arquivos}
+            self.projetos[nome] = {"raiz": raiz, "quadro": quadro, "agentes": list(arquivos), "arquivos": arquivos,
+                                   "erro_quadro": "" if quadro else erro_quadro}
         globais = {f.stem: f for f in sorted((_config() / "agents").glob("*.md"))}
         if globais:  # os agentes da pasta do usuário valem em todo projeto: entram como um projeto à parte
             self.projetos[GLOBAIS] = {"raiz": _config(), "quadro": None, "agentes": list(globais), "arquivos": globais}
@@ -1011,6 +1038,10 @@ class Painel:
             raise Recusa(3, "painel: alinhar precisa do kit; ligue o painel pelo `scripts/quadro_local.py` da pasta do kit")
         if self.alinhamento(projeto, agente).get("estado") == "rodando":
             raise Recusa(2, "painel: este agente já está sendo alinhado")
+        sujos = [f.name for f in (arq, arq.parents[1] / "hooks" / "guarda_config.json")
+                 if f.is_file() and _onde(f).startswith("commit") and _git(f.parent, "diff", "--quiet", "HEAD", "--", str(f))[0] == 1]
+        if sujos:  # o alinhamento commita só o que ele muda: a edição pendente ficaria de fora do commit, e o dono acharia que entrou
+            raise Recusa(5, f"painel: {' e '.join(sujos)} tem alterações sem commit. Faça o commit delas (ou descarte) e alinhe de novo.")
         estado = self._arq_alinhar(projeto, agente)
         agora = lambda: datetime.now().strftime("%Y-%m-%d %H:%M")  # noqa: E731
         _gravar(estado, json.dumps({"estado": "rodando", "quando": agora()}))
@@ -1148,7 +1179,7 @@ button{flex:none;font:inherit;font-weight:600;padding:7px 15px;border:0;border-r
 button:hover{background:var(--ac2)}button:focus-visible,summary:focus-visible{outline:2px solid var(--ac2);outline-offset:2px}
 .balao>:first-child{margin-top:0}.balao>:last-child{margin-bottom:0}
 .balao p,.balao ul,.balao ol,.balao pre,.balao table,.balao blockquote{margin:0 0 8px}
-.balao h4{font-size:14.5px;font-weight:650;margin:12px 0 5px}.balao ul,.balao ol{padding-left:20px}.balao li.r{margin-left:18px}
+.balao h4{font-size:14.5px;font-weight:650;margin:12px 0 5px}.balao ul,.balao ol{padding-left:20px}.balao li.r{margin-left:18px}.balao li.r2{margin-left:36px}.balao li.r3{margin-left:54px}
 .balao code{font:12.5px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:rgba(214,232,255,.09);padding:1px 5px;border-radius:5px}
 .balao pre{overflow-x:auto;padding:10px 12px;border-radius:9px;background:rgba(0,0,0,.45);border:1px solid var(--lin)}.balao pre code{background:none;padding:0}
 .balao table{display:block;overflow-x:auto;border-collapse:collapse;font-size:13px}.balao th,.balao td{border:1px solid var(--lin);padding:4px 8px;text-align:left}
@@ -1309,14 +1340,15 @@ backdrop-filter:blur(14px) saturate(1.2);-webkit-backdrop-filter:blur(14px) satu
 .pn .ags{grid-template-columns:minmax(0,1fr);gap:8px;max-width:980px}
 .toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);z-index:9;max-width:min(580px,92vw);padding:11px 18px;border-radius:12px;
 background:#10141c;border:1px solid var(--lin);box-shadow:0 18px 50px -10px #000;font-size:13.5px;color:var(--tx)}.toast.ruim{border-color:var(--voce)}
+dialog .toast{top:14px;bottom:auto}
 #dlg-h{margin:0;padding:8px 18px;font-size:12.5px;color:var(--mut);border-top:1px solid var(--lin)}
 .antigas{justify-self:center;font-size:12px;color:var(--mut);padding:4px 12px;border:1px dashed var(--lin);border-radius:99px}
 .balao{overflow-wrap:anywhere}ol>li.b{list-style:disc}
 body:has(#dlg) .card .sit{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:14;overflow:hidden}
-.quadro{grid-auto-columns:minmax(190px,1fr)}
+.quadro{grid-auto-columns:minmax(165px,1fr)}
 .gaveta .rol{grid-template-columns:minmax(0,1fr)}.gaveta .nada{padding:10px;color:var(--fraco);font-size:13px}
 @media (max-width:720px){#lado .lista,#lado .cartao>.rot{display:none}#lado .abas{margin-bottom:6px}#dlg-f textarea{flex:1 1 100%}}
-.alerta{margin:0 0 24px;padding:14px 18px;border:1px solid color-mix(in srgb,var(--voce) 55%,transparent);border-radius:14px;background:color-mix(in srgb,var(--voce) 9%,transparent);max-width:980px}
+.alerta{margin:0 0 24px;padding:14px 18px;border:1px solid color-mix(in srgb,var(--voce) 55%,transparent);border-radius:14px;background:color-mix(in srgb,var(--voce) 9%,transparent);max-width:980px;overflow-wrap:anywhere}
 .alerta b{display:block;color:var(--voce);margin-bottom:4px}
 .pn .ags{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:14px;max-width:none}
 .pn .agc{display:flex;flex-direction:column;gap:10px;padding:18px 20px;min-height:100%}
@@ -1462,13 +1494,15 @@ def _md(texto: str) -> str:
                 corpo.append("<tr>" + "".join(f"<{tag}>{_md_linha(x)}</{tag}>" for x in celulas) + "</tr>")
             saida.append("<table>" + "".join(corpo) + "</table>")
         elif m := re.match(r"([-*+]|(\d+)[.)])\s+(.*)", l):
-            tipo, rec = "ol" if m[2] else "ul", len(bruta) - len(bruta.lstrip()) >= 2
+            nivel = min((len(bruta) - len(bruta.lstrip())) // 2, 3)
+            tipo, rec = "ol" if m[2] else "ul", nivel >= 1
             if par or not lista or (lista != tipo and not rec):
                 fecha()
                 saida.append(f"<{tipo}>")
                 lista = tipo
             # value: a numeração do agente sobrevive a uma linha em branco no meio da lista
-            classe = ' class="r b"' if rec and lista == "ol" and not m[2] else " class=r" if rec else ""
+            fundo = f" r{nivel}" if nivel > 1 else ""  # 2º nível em diante recua mais
+            classe = f' class="r b{fundo}"' if rec and lista == "ol" and not m[2] else f' class="r{fundo}"' if fundo else " class=r" if rec else ""
             saida.append(f'<li{classe}{f" value={int(m[2])}" if m[2] and lista == "ol" else ""}>{_md_linha(m[3])}</li>')
         elif l.startswith(">"):
             fecha()
@@ -1609,13 +1643,26 @@ def _lado(painel: "Painel", projeto: str, visao: str, agente: str) -> str:
         f'<h2 class="rot">Agentes</h2><div class="lista">{agentes or "<div class=nada>Nenhum agente</div>"}</div></div>'
     )
 
+def _aviso_ruins(q: "Quadro | None") -> str:
+    ruins = q.quebrados() if q else []
+    if not ruins:
+        return ""
+    return (f'<div class="alerta"><b>{len(ruins)} card{"s" if len(ruins) > 1 else ""} com arquivo ilegível, fora do quadro.</b> '
+            f'{html.escape(", ".join(ruins))}: conserte ou apague em {html.escape(str(q.pasta))}.</div>')
+
+
 def _tela(painel: "Painel", f: dict[str, str]) -> dict:
     """O que a página do painel mostra para um endereço: a barra lateral, o miolo e o projeto que acabou valendo."""
     p, v, a = f.get("p", ""), f.get("v", "status"), f.get("a", "")
+    if GLOBAIS not in painel.projetos and any((_config() / "agents").glob("*.md")):  # o primeiro agente global criado com o painel ligado
+        painel.projetos[GLOBAIS] = {"raiz": _config(), "quadro": None, "agentes": [], "arquivos": {}}
     if not painel.projetos:
         return {"p": "", "lado": "", "miolo": '<div class="vazio">Nenhum projeto com agentes ou quadro foi encontrado. Crie um agente pelo kit no terminal e religue o painel.</div>'}
     if p not in painel.projetos:
         p = _ordem(painel)[0]  # o painel nunca fica sem projeto: abre no primeiro
+    # antes de montar a tela: agente novo, renomeado ou apagado aparece já neste pedido
+    arqs = {f.stem: f for f in sorted((_config() / "agents").glob("*.md"))} if p == GLOBAIS else _arquivos_agentes(painel.projetos[p]["raiz"])
+    painel.projetos[p].update(arquivos=arqs, agentes=list(arqs))
     if v == "quadro":
         miolo = _colunas(painel.cards(p), True) if painel.projetos[p]["quadro"] else '<h1 class="pg">Quadro</h1><div class="vazio">Este projeto não usa o quadro local</div>'
     elif v == "agentes":
@@ -1624,6 +1671,11 @@ def _tela(painel: "Painel", f: dict[str, str]) -> dict:
         v, miolo = "status", '<h1 class="pg">Status</h1>' + _visao_status(painel, p)
     arqs = painel.projetos[p]["arquivos"]
     onde = next(iter(arqs.values())).parents[2] if arqs and p != GLOBAIS else None  # a pasta de onde os agentes rodam
+    if painel.projetos[p].get("erro_quadro"):
+        miolo = (f'<div class="alerta"><b>O quadro deste projeto não abriu.</b> {html.escape(painel.projetos[p]["erro_quadro"].rstrip(".") + ".")} '
+                 "Conserte o arquivo e religue o painel.</div>") + miolo
+    if v == "quadro":
+        miolo = _aviso_ruins(painel.projetos[p]["quadro"]) + miolo
     if onde and _confiavel(onde) is False:
         miolo = f'<div class="alerta"><b>Guarda desligada neste projeto.</b> {_md_linha("A" + SEM_CONFIANCA.format(pasta=onde)[1:])}</div>' + miolo
     a = a if v == "agentes" and a in painel.projetos[p]["arquivos"] else ""
@@ -1799,7 +1851,7 @@ def _colunas(cards: list[dict], interativo: bool = False) -> str:
         blocos = []
         for c in (c for c in cards if c.get("coluna") == nome):
             pend, agente, chave = _pedidos(c), c.get("agente") or "-", e(c.get("chave", ""))
-            sigla = e((agente.split("-", 1)[-1] or agente)[:2].upper())
+            sigla = e(agente[:1].upper())
             matiz = int(hashlib.sha256(agente.encode()).hexdigest()[:4], 16) % 360
             conversa = "".join(
                 f'<div class="msg {"dono" if ev["quem"] == "dono" else "agente"}{" aut" if ev.get("autoriza") or ev.get("terminal") or ev.get("resolvido") else ""}"><div class="quem">'
@@ -1879,9 +1931,9 @@ const endereco = () => '?t=' + encodeURIComponent(t) + consulta();
 const mostra = empurra => atualizar(empurra);
 addEventListener('popstate', () => {
   if (!lado) return;
-  const q = new URLSearchParams(location.search);
+  const q = new URLSearchParams(location.search), era = {...est};
   est.p = q.get('p') || ''; est.v = q.get('v') || 'status'; est.a = q.get('a') || '';
-  atualizar();
+  atualizar().then(ok => { if (!ok) { Object.assign(est, era); history.pushState(null, '', endereco()); } });
 });
 document.addEventListener('click', ev => {  // toda navegação do painel: projeto, tela e agente
   const b = ev.target.closest('button[data-nav]');
@@ -2062,7 +2114,12 @@ if (novo) novo.addEventListener('submit', async ev => {
   d.plano = novo.plano.checked; d.env = novo.env.checked; d.teto = d.teto === '' ? null : parseFloat(d.teto) || 0;
   uma(async () => {
     const r = await envia('/pedir', d);
-    if (r.ok) { novo.titulo.value = ''; novo.texto.value = ''; novo.closest('details').open = false; avisar('Pedido criado: acompanhe no card.'); await atualizar(); }
+    if (r.ok) {  // tudo volta ao padrão: "acesso ao .env" marcado não pode sobrar para o pedido seguinte
+      const pj = np ? np.value : null;
+      novo.reset();
+      if (np) { np.value = pj; enche(); }
+      novo.closest('details').open = false; avisar('Pedido criado: acompanhe no card.'); await atualizar();
+    }
     else await falhou(r);
   });
 });
@@ -2201,7 +2258,7 @@ def _servidor(quadro: "Quadro | Painel", porta: int) -> ThreadingHTTPServer:
                 return self._responde(200, json.dumps(_tela(painel, f), ensure_ascii=False), "application/json")
             cards = painel.cards(f.get("p", ""), f.get("a", "")) if painel else quadro.cards()
             if caminho == "/cards":
-                return self._responde(200, _colunas(cards, True), "text/html")
+                return self._responde(200, ("" if painel else _aviso_ruins(quadro)) + _colunas(cards, True), "text/html")
             if caminho == "/":
                 nonce = secrets.token_urlsafe(12)
                 csp = f"default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-{nonce}'; connect-src 'self'; base-uri 'none'; form-action 'none'"
@@ -2213,10 +2270,12 @@ def _servidor(quadro: "Quadro | Painel", porta: int) -> ThreadingHTTPServer:
         def do_POST(self):
             if not self._permitido(self.headers.get("X-Quadro-Token", "")):
                 return self._responde(403, "recusado")
+            if self.path not in ("/alinhar", "/editar", "/previa", "/gravar", "/pedir", "/responder", "/aprovar", "/terminal", "/comentar"):
+                return self._responde(404, "não existe")
             try:
                 tamanho = int(self.headers.get("Content-Length", "0"))
                 if tamanho > 200000:
-                    return self._responde(413, "texto grande demais: o limite é de 200 mil caracteres por envio")
+                    return self._responde(413, "texto grande demais: o limite é de 200 KB por envio (cerca de 200 mil letras)")
                 if tamanho <= 0:
                     raise ValueError
                 dados = json.loads(self.rfile.read(tamanho))
@@ -2237,7 +2296,8 @@ def _servidor(quadro: "Quadro | Painel", porta: int) -> ThreadingHTTPServer:
                     if self.path == "/gravar":
                         if novo == inteiro:
                             return self._responde(400, "nada muda")
-                        return self._responde(200, _gravar_commit(arq, inteiro, novo, f"painel: {ag or dados.get('projeto')}: edita {onde[2:].partition(chr(9))[0]}"))
+                        qual = onde[2:].replace("\t", " (") + (")" if "\t" in onde else "")  # seção de título repetido: "Regras (2)"
+                        return self._responde(200, _gravar_commit(arq, inteiro, novo, f"painel: {ag or dados.get('projeto')}: edita {qual}"))
                     diff = "".join(
                         f'<span class="{"mais" if x[:1] == "+" else "menos" if x[:1] == "-" else "trecho" if x[:1] == "@" else ""}">{html.escape(x)}</span>\n'
                         for x in list(difflib.unified_diff(inteiro.split("\n"), novo.split("\n"), lineterm="", n=2))[2:])
@@ -2265,6 +2325,10 @@ def _servidor(quadro: "Quadro | Painel", porta: int) -> ThreadingHTTPServer:
                 return self._responde(400, str(r))
             except UnicodeDecodeError:
                 return self._responde(400, "o arquivo não está em UTF-8: converta antes de editar pelo painel")
+            except TimeoutError:
+                return self._responde(408, "o corpo do pedido não chegou")
+            except FileNotFoundError:
+                return self._responde(400, "o arquivo não existe mais (apagado ou renomeado): recarregue a página")
             except (ValueError, TypeError, AttributeError):
                 return self._responde(400, "pedido inválido")
             except Exception as erro:
@@ -2624,6 +2688,14 @@ def _autoteste() -> int:
                     assert "2026-13-45-x" in _visao_agente(Painel([so_ag]), "so-agentes", "dup")
                     shutil.rmtree(mem_d)
                 dup.unlink()
+                # quadro.json que existe e não abre: o painel avisa o motivo
+                qj = so_ag / ".claude" / "quadro.json"
+                qj.write_text("{quebrado", encoding="utf-8")
+                pq = Painel([so_ag])
+                nome_q = next(n for n in pq.projetos if n != GLOBAIS)
+                assert pq.projetos[nome_q]["quadro"] is None and "não abriu" in _tela(pq, {"p": nome_q})["miolo"] and "JSON válido" in _tela(pq, {"p": nome_q})["miolo"]
+                qj.unlink()
+                assert "não abriu" not in _tela(Painel([so_ag]), {"p": "so-agentes"})["miolo"]
                 t_inv = _tela(pn, {"p": "so-agentes", "v": "lixo", "a": "nao-existe"})
                 assert t_inv["v"] == "status" and t_inv["a"] == "" and _tela(pn, {"p": "so-agentes", "v": "agentes", "a": "x"})["a"] == "x"
                 lig = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=5)
@@ -2646,6 +2718,29 @@ def _autoteste() -> int:
                 cj.write_text(json.dumps({"projects": {str(so_ag.resolve().parent): {"hasTrustDialogAccepted": True}}}), encoding="utf-8")
                 assert _confiavel(so_ag) is True and "Guarda desligada" not in tela(p="so-agentes", v="agentes")["miolo"]  # confiar na pasta de cima vale
                 cj.unlink()
+                # agentes globais: novo e apagado aparecem sem religar o painel
+                ag_g = Path(os.environ["CLAUDE_CONFIG_DIR"]) / "agents"
+                ag_g.mkdir(parents=True, exist_ok=True)
+                (ag_g / "glob-a.md").write_text("---\nname: glob-a\n---\n# G\n", encoding="utf-8")
+                pg = Painel([so_ag])
+                (ag_g / "glob-b.md").write_text("---\nname: glob-b\n---\n# G\n", encoding="utf-8")
+                (ag_g / "glob-a.md").unlink()
+                _tela(pg, {"p": GLOBAIS, "v": "agentes"})
+                assert pg.projetos[GLOBAIS]["agentes"] == ["glob-b"], pg.projetos[GLOBAIS]["agentes"]
+                (ag_g / "glob-b.md").unlink()
+                del pg.projetos[GLOBAIS]  # painel ligado sem nenhum global: o primeiro criado depois entra sozinho
+                (ag_g / "glob-c.md").write_text("---\nname: glob-c\n---\n# G\n", encoding="utf-8")
+                assert GLOBAIS in _tela(pg, {"p": "so-agentes"})["lado"] and _tela(pg, {"p": GLOBAIS, "v": "agentes"})["p"] == GLOBAIS
+                assert pg.projetos[GLOBAIS]["agentes"] == ["glob-c"]
+                (ag_g / "glob-c.md").unlink()
+                # agente apagado com a página ainda aberta: recusa em português, não erro interno
+                some = so_ag / ".claude" / "agents" / "some.md"
+                some.write_text("---\nname: some\n---\n# S\n\n## Autonomia\nx\n", encoding="utf-8")
+                tela(p="so-agentes", v="agentes")
+                some.unlink()
+                r_some = pede("POST", "/editar", {"projeto": "so-agentes", "agente": "some", "alvo": "s:Autonomia"}, tk)
+                assert r_some[0] == 400 and "não existe mais" in r_some[1], r_some
+                tela(p="so-agentes", v="agentes")
                 # alinhar: roda a manutenção do kit na pasta do agente, com teto, e guarda a resposta para a tela
                 assert pede("POST", "/alinhar", {"projeto": GLOBAIS, "agente": "x"}, tk)[0] == 400 and 'id="alinhar"' in _visao_agente(pn, "so-agentes", "x")
                 if (Path(__file__).resolve().parent.parent / "SKILL.md").is_file():  # copiado para um projeto, o quadro não tem o kit ao lado
@@ -2719,7 +2814,7 @@ def _autoteste() -> int:
             alvo_f = _alvo_edicao(pn, "p", "", "f:formato do relatório")
             assert alvo_f[1] == MODELO_STATUS and alvo_f[2] == MODELO_STATUS and alvo_f[3]("## Coleta por segmento") == "## Coleta por segmento\n"
             # quadro.json ruim: recusa com mensagem, sem traceback; nome de projeto não pode sair da pasta da memória
-            for n_ruim, ruim in enumerate(('{quebrado', '[1]', '{"projeto": "../../fora"}', '{"projeto": "ok", "arquivar_dias": "abc"}')):
+            for n_ruim, ruim in enumerate(('{quebrado', '[1]', '{"projeto": "../../fora"}', '{"projeto": "ok", "arquivar_dias": "abc"}', '{"projeto": "ok", "memoria": "xx"}')):
                 pr = Path(tmp) / f"ruim{n_ruim}"
                 (pr / ".claude").mkdir(parents=True)
                 (pr / ".claude" / "quadro.json").write_text(ruim, encoding="utf-8")
@@ -2755,6 +2850,37 @@ def _autoteste() -> int:
             # "Precisa de você" antigo não aparece em card que saiu dessa coluna
             resp = {"chave": "resp", "coluna": AGUARDANDO, "titulo": "t", "voce": "decidir algo", "eventos": []}
             assert "decidir algo" not in _colunas([resp], True) and "decidir algo" in _colunas([{**resp, "coluna": COLUNAS[0]}], True)
+            for linha_ruim in ("- ", "-", "-opcao", "  - ", "  -x", "   "):
+                try:
+                    _validar(["card", "a", "Feito", "rev", "novo", "t", "-", "s", linha_ruim])
+                    raise AssertionError(f"aceitou linha de hoje {linha_ruim!r}")
+                except Recusa:
+                    pass
+            ml = _md("- a\n  - b\n    - c\n      - d")
+            assert "<li>a</li><li class=r>b</li>" in ml and '<li class="r r2">c</li><li class="r r3">d</li>' in ml, ml
+            try:
+                _validar(["card", "a", AGUARDANDO, "rev", "novo", "t", "-", "s", "linha"])
+                raise AssertionError("agente escolheu a coluna do dono")
+            except Recusa:
+                pass
+            # card com arquivo ilegível: fica fora do quadro, o `ver` e o painel avisam, e `card`/`comentar` recusam sem sobrescrever
+            (q.pasta / "ruim.json").write_text("{quebr", encoding="utf-8")
+            (q.pasta / "lista.json").write_text("[1]", encoding="utf-8")
+            assert q.quebrados() == ["lista", "ruim"] and q._ler("ruim") is None
+            with contextlib.redirect_stdout(io.StringIO()) as visto:
+                q.ver()
+            assert "arquivo ilegível" in visto.getvalue() and "lista, ruim" in visto.getvalue()
+            assert "lista, ruim" in _aviso_ruins(q) and _aviso_ruins(None) == ""
+            for tenta in (lambda: q.card("lista", "Feito", "p-dev", "novo", "t", "-", "s", "l"), lambda: q.comentar("ruim", "oi", calado=True)):
+                try:
+                    tenta()
+                    raise AssertionError("mexeu em card ilegível")
+                except Recusa as r:
+                    assert r.codigo == 3
+            assert (q.pasta / "lista.json").read_text(encoding="utf-8") == "[1]"
+            for nome_r in ("ruim", "lista"):
+                (q.pasta / f"{nome_r}.json").unlink()
+            assert q.quebrados() == []
             longo = {"chave": "longo", "coluna": "Feito", "titulo": "t", "eventos": [{"quem": "agente", "nome": "a", "quando": "2026-01-01 10:00", "texto": f"m{i}"} for i in range(105)]}
             assert "5 mensagens mais antigas" in _colunas([longo], True) and ">m5<" in _colunas([longo], True) and ">m4<" not in _colunas([longo], True)
             q.faxina()
@@ -2815,9 +2941,15 @@ def principal(args: list[str]) -> int:
             if os.environ.get("KIT_DESPACHO"):
                 raise Recusa(2, "quadro: `pedir` é do humano")
             resto, op = args[4:], {"modelo": "", "esforco": "", "teto": str(quadro.teto)}
-            for nome in op:
-                if f"--{nome}" in resto[:-1]:
-                    op[nome] = resto[resto.index(f"--{nome}") + 1]
+            i = 0
+            while i < len(resto):  # cada opção conferida: nome errado ou valor faltando recusa, em vez de sumir
+                nome = resto[i][2:]
+                if resto[i] in ("--env", "--sem-plano"):
+                    i += 1
+                elif resto[i].startswith("--") and nome in op and i + 1 < len(resto) and not resto[i + 1].startswith("--"):
+                    op[nome], i = resto[i + 1], i + 2
+                else:
+                    raise Recusa(2, f"quadro: opção de `pedir` desconhecida ou sem valor: {resto[i]} (aceitas: --modelo <m>, --esforco <e>, --teto <US$>, --env, --sem-plano)")
             try:
                 teto = float(op["teto"])
             except ValueError:

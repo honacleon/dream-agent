@@ -95,6 +95,8 @@ def main():
         falha(f"arquivo do agente não encontrado: {arq} (passe o caminho do .md, ex.: <projeto>/.claude/agents/<nome>.md)"); return fim()
     if a.kit and not (Path(a.kit) / "CONFIG.md").exists():
         falha(f"--kit: {a.kit} não é a pasta do kit (sem CONFIG.md)"); return fim()
+    if a.projeto is not None and not Path(a.projeto).is_dir():
+        falha(f"--projeto: a pasta não existe: {a.projeto or '(vazio)'}"); return fim()
     cfgdir = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude").resolve()
     if a.projeto:
         proj = Path(a.projeto).resolve()
@@ -312,6 +314,9 @@ def main():
         comum = memdir.parent / f"{slug}-comum"
         if slug not in ("", "auto"):
             (ok if (comum / "dreaming.json").exists() else falha)(f"pasta comum do projeto com dreaming.json ({comum})")
+            if not nome.startswith(slug + "-"):   # o commit da pasta comum e a lista de agentes do projeto acham o agente pelo prefixo
+                falha(f"o nome do agente não começa por '{slug}-': o mural e as regras comuns do projeto nunca seriam commitados "
+                      f"nem contados para este agente. Renomeie para {slug}-<função> (guia 09, renomear)")
             try:
                 ss = json.loads((proj / ".claude/settings.json").read_text(encoding="utf-8")).get("hooks", {}).get("SessionStart", [])
             except Exception:
@@ -348,10 +353,16 @@ def main():
         # o quadro do projeto é cópia de um dos dois do kit: quadro_local.py (níveis html e local) ou quadro.py (github)
         lf = lambda p: p.read_bytes().replace(b"\r\n", b"\n")
         q = next((d / "quadro.py" for d in (proj / ".claude", cfgdir) if (d / "quadro.py").exists()), None)
-        kq = [k for k in (Path(a.kit) / "scripts" / s for s in ("quadro_local.py", "quadro.py")) if k.exists()]
-        if q and kq and not any(lf(q) == lf(k) for k in kq):
-            aviso(f"{q} está diferente do quadro do kit (scripts/quadro_local.py; no nível github, scripts/quadro.py): "
-                  "kit atualizado ou script editado: recopie do kit")
+        # com qual comparar: o mesmo critério do atualizar.py (função quadro_github de lá: mudou lá, mude aqui). É do github se
+        # for igual ao quadro.py do kit ou, diferente dos dois, tiver mais linhas em comum com ele do que com o quadro_local.py
+        ln = lambda f: set(f.read_text(encoding="utf-8", errors="replace").splitlines()) if f.is_file() else set()
+        loc, gh = (Path(a.kit) / "scripts" / s for s in ("quadro_local.py", "quadro.py"))
+        if q:
+            lq = ln(q)
+            ref = gh if lq != ln(loc) and (lq == ln(gh) or len(lq & ln(gh)) > len(lq & ln(loc))) else loc
+            if ref.exists() and lf(q) != lf(ref):
+                aviso(f"{q} está diferente do quadro do kit (scripts/{ref.name}, o do nível {'github' if ref == gh else 'html/local'}): "
+                      "kit atualizado ou script editado: recopie do kit")
     # ── confiança da pasta: sem ela, hooks de agente de PROJETO não rodam (e a guarda some calada) ──
     if not usuario:
         cj = Path(os.environ["CLAUDE_CONFIG_DIR"]) / ".claude.json" if os.environ.get("CLAUDE_CONFIG_DIR") else Path.home() / ".claude.json"
@@ -406,8 +417,13 @@ def autoteste():
         assert "comentário do molde" not in saida and "Como escrever" not in saida, saida
         saida = valida(fm.format("   # remova o bloco cujo item do CONFIG estiver desligado (autonomia.guarda)", "sem a seção"))[1]
         assert "AVISO  comentário do molde sobrou" in saida and "AVISO  sem a seção '## Como escrever para o usuário'" in saida, saida
+        saida = valida(bom + "rode `memoria.py novidades p-dev outro user` ao começar\n")[1]
+        assert "não começa por 'outro-'" in saida, saida
+        assert "não começa por" not in valida(bom + "rode `memoria.py novidades p-dev p user` ao começar\n")[1]
         rc, saida = valida(bom, "--kit", str(Path(tmp) / "nao-existe"))
         assert rc == 1 and "FALHA  --kit" in saida, saida
+        rc, saida = valida(bom, "--projeto", str(Path(tmp) / "nao-existe"))
+        assert rc == 1 and "FALHA  --projeto: a pasta não existe" in saida, saida
         # confiança: sem .claude.json diz que não deu para conferir; com ele e sem o aceite, que a pasta não é confiável
         assert "não deu para conferir" in valida(bom)[1] and "ainda não marcada" not in valida(bom)[1]
         (Path(tmp) / "cfg").mkdir()
@@ -418,7 +434,11 @@ def autoteste():
         kit, q = Path(os.path.abspath(__file__)).parent.parent, ag.parent.parent / "quadro.py"
         if (kit / "CONFIG.md").exists():
             q.write_text("velho", encoding="utf-8")
-            assert "está diferente do quadro do kit" in valida(bom, "--kit", str(kit))[1]
+            assert "está diferente do quadro do kit (scripts/quadro_local.py" in valida(bom, "--kit", str(kit))[1]
+            for s in ("quadro_local.py", "quadro.py"):   # quadro velho: comparado com o do nível em que nasceu
+                if (kit / "scripts" / s).exists():
+                    q.write_text("\n".join((kit / "scripts" / s).read_text(encoding="utf-8").splitlines()[8:][::2]), encoding="utf-8")
+                    assert f"está diferente do quadro do kit (scripts/{s}" in valida(bom, "--kit", str(kit))[1], s
             for s in ("quadro_local.py", "quadro.py"):
                 if (kit / "scripts" / s).exists():
                     shutil.copy(kit / "scripts" / s, q)

@@ -35,13 +35,15 @@ def _igual(a: Path, b: Path) -> bool:
 
 
 def pastas(candidatas: list[Path]) -> list[Path]:
-    """Cada pasta (checkout ou worktree) com agente do kit, sem repetir: link para a mesma pasta conta uma vez."""
+    """Cada pasta (checkout ou worktree) com agente do kit, sem repetir: link para a mesma pasta conta uma vez.
+    As cópias de trabalho das tarefas do quadro (<projeto>/.claude/worktrees/<tarefa>) ficam de fora: guardam uma cópia
+    antiga dos agentes, somem com a tarefa e não são instalação a atualizar."""
     vistas, saida = set(), []
     for c in candidatas:
         raiz = ql._raiz_de(c, Path.home()) if c.is_dir() else None
         for p in ql._checkouts(raiz) if raiz else []:
             p = p.resolve()
-            if p in vistas or not p.is_dir():
+            if p in vistas or not p.is_dir() or (p.parent.name == "worktrees" and p.parent.parent.name == ".claude"):
                 continue
             vistas.add(p)
             if any(MARCA in f.read_text(encoding="utf-8", errors="replace") for f in (p / ".claude" / "agents").glob("*.md")):
@@ -49,9 +51,20 @@ def pastas(candidatas: list[Path]) -> list[Path]:
     return saida
 
 
+def quadro_github(arq: Path, gh: Path, loc: Path) -> bool:
+    """O quadro do projeto é o do nível github? É, se for igual ao `scripts/quadro.py` do kit ou, diferente dos dois, se tiver
+    mais linhas em comum com ele do que com o `scripts/quadro_local.py`: um quadro velho continua do nível em que nasceu.
+    (O validar_agente.py tem a mesma função: mudou aqui, mude lá.)"""
+    linhas = lambda f: set(f.read_text(encoding="utf-8", errors="replace").splitlines()) if f.is_file() else set()
+    a = linhas(arq)
+    if not a or a == linhas(loc):
+        return False
+    return a == linhas(gh) or len(a & linhas(gh)) > len(a & linhas(loc))
+
+
 def _fonte(p: Path, kit_nome: str, dest: str) -> Path:
     """O script do kit que mora em `dest`. O quadro tem dois: no nível github o projeto usa o `quadro.py`, não o local."""
-    if dest.endswith("quadro.py") and (p / dest).is_file() and "GitHub Projects" in (p / dest).read_text(encoding="utf-8", errors="replace")[:400]:
+    if dest.endswith("quadro.py") and quadro_github(p / dest, KIT / "scripts" / "quadro.py", KIT / "scripts" / "quadro_local.py"):
         return KIT / "scripts" / "quadro.py"
     return KIT / "scripts" / kit_nome
 
@@ -144,6 +157,10 @@ def autoteste() -> int:
         (tmp / "link").symlink_to(proj)
         achadas = pastas([proj, tmp / "link", tmp / "nao-existe"])
         assert achadas == [proj], achadas
+        tarefa = proj / ".claude" / "worktrees" / "t1"          # cópia de trabalho de uma tarefa do quadro: fica fora da lista
+        assert ql._git(proj, "worktree", "add", "-q", "-b", "t1", str(tarefa))[0] == 0 and (tarefa / ".claude" / "agents" / "p-dev.md").is_file()
+        assert pastas([proj]) == [proj], pastas([proj])
+        assert ql._git(proj, "worktree", "remove", "--force", str(tarefa))[0] == 0 and ql._git(proj, "branch", "-D", "t1")[0] == 0
         s = situacao(proj)
         assert s["agentes"] == ["p-dev"] and s["velhos"] == [".claude/hooks/guarda.py", ".claude/hooks/memoria.py"], s
         assert s["texto"] == {"p-dev": [PARTES["## Como escrever para o usuário"]]}, s["texto"]
@@ -166,7 +183,20 @@ def autoteste() -> int:
         assert situacao(proj)["velhos"] == [] and _fonte(proj, "quadro_local.py", ".claude/quadro.py").name == "quadro.py"
         shutil.copy2(KIT / "scripts" / "quadro_local.py", proj / ".claude" / "quadro.py")
         assert situacao(proj)["velhos"] == [] and _fonte(proj, "quadro_local.py", ".claude/quadro.py").name == "quadro_local.py"
-    print("autoteste do atualizar: tudo OK")
+        # quadro velho (sem a frase do topo e com linhas a menos): continua do nível em que nasceu, nunca é trocado pelo outro
+        q = proj / ".claude" / "quadro.py"
+        velho = lambda nome: "\n".join((KIT / "scripts" / nome).read_text(encoding="utf-8").splitlines()[8:][::2]) + "\n# versão antiga\n"
+        q.write_text(velho("quadro_local.py"), encoding="utf-8")
+        assert situacao(proj)["velhos"] == [".claude/quadro.py"] and _fonte(proj, "quadro_local.py", ".claude/quadro.py").name == "quadro_local.py"
+        q.write_text(velho("quadro.py"), encoding="utf-8")
+        assert "GitHub Projects" not in q.read_text(encoding="utf-8")[:400]
+        assert situacao(proj)["velhos"] == [".claude/quadro.py"] and _fonte(proj, "quadro_local.py", ".claude/quadro.py").name == "quadro.py"
+        assert ql._git(proj, "add", "-A")[0] == 0 and ql._git(proj, "commit", "-q", "-m", "quadro github velho")[0] == 0
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert aplicar(proj) == 0
+        assert _igual(q, KIT / "scripts" / "quadro.py") and not _igual(q, KIT / "scripts" / "quadro_local.py")
+        q.write_text("echo velho\n", encoding="utf-8")  # não se parece com nenhum dos dois: vale o do molde (local)
+        assert _fonte(proj, "quadro_local.py", ".claude/quadro.py").name == "quadro_local.py"
     return 0
 
 
@@ -175,8 +205,15 @@ def main() -> int:
     ap.add_argument("--aplicar", metavar="PASTA", help="recopia os scripts do kit nessa pasta, testa e commita")
     ap.add_argument("--autoteste", action="store_true")
     a = ap.parse_args()
+    if a.aplicar is not None and not a.aplicar.strip():
+        ap.error("--aplicar precisa da pasta (ex.: --aplicar /caminho/do/projeto)")
+    if a.aplicar and a.autoteste:
+        ap.error("--aplicar e --autoteste não combinam: use um de cada vez")
     if a.autoteste:
-        return autoteste()
+        with contextlib.redirect_stdout(io.StringIO()):         # as mensagens do aplicar de dentro do teste não são para o dono
+            autoteste()
+        print("autoteste do atualizar: tudo OK")
+        return 0
     if a.aplicar:
         return aplicar(Path(a.aplicar).resolve())
     print(relatorio([situacao(p) for p in pastas([*ql._pastas_conhecidas(), Path.cwd()])]))

@@ -51,14 +51,12 @@ Depois, em qualquer projeto, abra o Claude Code e peça:
 
 Sem instalar também funciona: "leia `<caminho desta pasta>/SKILL.md` e crie um agente para X".
 
-**Sem ninguém na frente** (`claude -p`): só `--permission-mode acceptEdits` não basta, porque a skill, os agentes e a memória ficam fora da pasta do projeto e a sessão não pode rodar comandos. Libere as três pastas e as ferramentas, e ponha as respostas da entrevista já no pedido (não há quem responda):
+**Sem ninguém na frente** (`claude -p`): primeiro, abra o `claude` na pasta do projeto uma vez e aceite o diálogo de confiança (item abaixo; sessão `-p` não conta). Sem isso o Claude Code nega a escrita em `.claude/` e nada é criado. Depois, só `--permission-mode acceptEdits` não basta, porque a skill, os agentes e a memória ficam fora da pasta do projeto e a sessão não pode rodar comandos. Libere as três pastas e as ferramentas, e ponha as respostas da entrevista já no pedido (não há quem responda):
 ```bash
 claude -p "crie um agente para X. Respostas da entrevista: ..." \
   --add-dir ~/.claude/skills/criar-agente --add-dir ~/.claude/agents --add-dir ~/.claude/agent-memory \
   --allowedTools Bash Read Write Edit Glob Grep Skill Agent --permission-mode acceptEdits
 ```
-Antes, abra o Claude Code na pasta uma vez e aceite a confiança (item abaixo): sessão `-p` não conta.
-
 Recomendado (uma vez por máquina), no `settings.json` da pasta de configuração do Claude Code (`~/.claude/`, ou `$CLAUDE_CONFIG_DIR` se você usa essa variável): `"cleanupPeriodDays": 3650` (valor de `mineracao.reter_historico_dias` no `CONFIG.md`). O padrão do Claude Code apaga o histórico de sessões com mais de 30 dias, e o histórico é a matéria-prima do kit.
 
 ## O que o kit não faz por você

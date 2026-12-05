@@ -457,8 +457,8 @@ def autoteste():
         # commit da memória: segredo (pelo nome do arquivo ou pelo conteúdo) trava o commit inteiro e o ERRO_COMMIT diz qual
         sh = Path(os.path.abspath(__file__)).parent / "commit_memoria.sh"
         if sh.exists() and shutil.which("bash"):
-            def commita():
-                subprocess.run(["bash", str(sh), mem.name, "user"], stdin=subprocess.DEVNULL, timeout=120)
+            def commita(env=None):
+                subprocess.run(["bash", str(sh), mem.name, "user"], stdin=subprocess.DEVNULL, timeout=120, env=env)
                 return git(["rev-list", "--count", "HEAD"], cfg / "agent-memory")[1].strip(), (mem / "ERRO_COMMIT").read_text(encoding="utf-8") if (mem / "ERRO_COMMIT").exists() else ""
             for arq, texto in ((".env", "API=1"), ("nota.md", "token sk-ant-api03-" + "a" * 30),
                                ("nota.md", "Authorization: Bearer " + "abcd1234" * 3), ("nota.md", "jwt eyJ" + "a" * 12 + "." + "b" * 12 + "." + "c" * 8),
@@ -479,6 +479,33 @@ def autoteste():
             confere("commit da memória: .env já versionado é acusado, com o que fazer", n4 == n3 and "JÁ está no histórico" in erro and "rm --cached" in erro)
             git(["rm", "-q", "--cached", str(mem / ".env")], cfg / "agent-memory"); (mem / ".env").unlink()
             confere("commit da memória: tirado o .env do git, volta a commitar", int(commita()[0]) == int(n4) + 1)
+            # certificado público não é segredo; chave privada é. Senha com dois-pontos ou com espaços em volta do sinal também barra
+            for arq, texto, barra in (("cert.pem", "x", False), ("fullchain.pem", "x", False), ("public_key.pem", "x", False),
+                                      ("chave.pem", "x", True), ("server.key", "x", True), ("id_rsa", "x", True),
+                                      ("cert.pem", "-----BEGIN RSA PRIVATE " + "KEY-----", True),
+                                      ("nota.md", "senha: " + "Abc12345xyz", True), ("nota.md", "password = \"" + "Abc12345xyz\"", True),
+                                      ("nota.md", "api_key: " + "sk_live_abcdef123456", True), ("nota.md", "- **Senha**: `" + "Abc12345xyz`", True),
+                                      ("nota.md", "senha: guardada no 1Password", False), ("nota.md", "senha: veja o cofre", False),
+                                      ("nota.md", "def f(password: str, token: int = 0):", False), ("nota.md", "token: obrigatório", False),
+                                      ("nota.md", "password = input()  # token = get_token()", False)):
+                n0 = commita()[0]
+                (mem / arq).write_text(texto + "\n", encoding="utf-8")
+                n1, erro = commita()
+                confere(f"commit da memória: {arq} ({texto[:12]}…) {'é barrado' if barra else 'é commitado'}",
+                        (n1 == n0 and arq in erro and "segredo" in erro) if barra else (int(n1) == int(n0) + 1 and not erro))
+                (mem / arq).unlink()
+            commita()   # commita a remoção do último arquivo de teste
+            # identidade: sem user.name/email no git config, vale a do ambiente (GIT_AUTHOR_* e GIT_COMMITTER_*); sem nenhuma, acusa
+            git(["config", "--unset", "user.name"], cfg / "agent-memory"); git(["config", "--unset", "user.email"], cfg / "agent-memory")
+            limpo = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_AUTHOR_", "GIT_COMMITTER_"))}
+            limpo.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+            (mem / "nota.md").write_text("- nota sem identidade\n", encoding="utf-8")
+            n5, erro = commita(limpo)
+            confere("commit da memória: sem identidade nenhuma, acusa e não commita", "git sem identidade" in erro)
+            ident = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+            n6, erro = commita({**limpo, **ident})
+            confere("commit da memória: identidade só pelo ambiente (GIT_AUTHOR_*/GIT_COMMITTER_*) commita", int(n6) == int(n5) + 1 and not erro)
+            git(["config", "user.email", "t@t"], cfg / "agent-memory"); git(["config", "user.name", "t"], cfg / "agent-memory")
             for args, trecho in (([], "uso:"), (["--help"], "uso:"), ([mem.name, "errado"], "escopo inválido")):
                 r = subprocess.run(["bash", str(sh)] + args, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
                 confere(f"commit da memória: chamado com {args or 'nada'} explica o erro e sai com 0", r.returncode == 0 and trecho in r.stderr)
@@ -497,6 +524,8 @@ def autoteste():
         antes = (comum / "mural.md").read_text(encoding="utf-8")
         r = eu("mural", "p-b", "p", "user", "src/api.py", "  ")
         confere("mural com texto vazio: recusa e não grava linha (1)", r.returncode == 1 and "vazio" in r.stderr and (comum / "mural.md").read_text(encoding="utf-8") == antes)
+        r = eu("mural", "p-b", "p", "user", " ", "mudei o contrato")
+        confere("mural com área vazia: recusa e não grava linha (1)", r.returncode == 1 and "vazia" in r.stderr and (comum / "mural.md").read_text(encoding="utf-8") == antes)
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             rc_s, rc_c = snapshot("naoexiste", "user"), consolidado("naoexiste", "user", "+0 ~0 -0")
@@ -533,6 +562,9 @@ def main():
         elif cmd == "mural":
             if not a[5].strip():
                 print("memoria.py mural: o texto (o que mudou; por quê) veio vazio. Nada gravado.", file=sys.stderr)
+                return 1
+            if not a[4].strip():
+                print("memoria.py mural: a área/arquivo (onde mudou) veio vazia. Nada gravado.", file=sys.stderr)
                 return 1
             mural(a[1], a[2], a[3], a[4], a[5])
         elif cmd == "status": print(situacao(a[1], a[2])[1])

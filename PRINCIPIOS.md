@@ -4,7 +4,7 @@
 > Origem: 3+ anos usando Claude e 2+ anos de Claude Code. São as dores que mais custaram tempo e dinheiro.
 
 ## 1. Não esquecer
-- A memória é atualizada **durante** a sessão, no momento em que algo é aprendido (correção, regra, decisão, erro resolvido). Não no final, nem "depois".
+- A memória é atualizada **durante** a sessão, no momento em que algo é aprendido (correção, regra, decisão, erro resolvido). Não no final, nem "depois" (se a configuração disser `memoria.quando_gravar` = `fim_da_tarefa`, grava-se tudo antes do resumo final: nada aprendido fica de fora).
 - A memória vive num lugar compartilhado por **todas as worktrees e sessões** do projeto (ver `guias/05-memoria.md`).
 - Antes de começar qualquer tarefa, o agente consulta a memória sobre o assunto. Perguntar ao humano algo que já está na memória é falha.
 

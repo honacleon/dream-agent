@@ -1409,6 +1409,7 @@ def autoteste(projeto=None):
     global PROTEGER_ESCRITA, PROIBIR_EXECUTAR
     os.environ.pop("CLAUDE_PROJECT_DIR", None)
     os.environ.pop("KIT_DREAMING", None)
+    os.environ.pop("KIT_DESPACHO", None)   # rodado de dentro de uma tarefa do quadro, o autoteste testa a guarda, não a tarefa
     real_p, real_x = list(PROTEGER_ESCRITA), list(PROIBIR_EXECUTAR)
     falhas, total = 0, 0
 

@@ -354,19 +354,21 @@ class Quadro:
     @contextlib.contextmanager
     def _trava(self):
         """Quem lê um card para mudar e gravar segura o quadro: sem isto, dois comentários ao mesmo tempo viram um só (medido).
-        A pasta `.exec-_escrita.lock` vale entre processos (agente pela linha de comando, painel, despachante)."""
+        A pasta `.exec-+escrita.lock` vale entre processos (agente pela linha de comando, painel, despachante)."""
         local = _TRAVADO.__dict__.setdefault("n", {})
         if local.get(self.pasta):  # já é nosso (um método travado chamou outro)
             yield
             return
-        trava, fim = self.pasta / ".exec-_escrita.lock", time.monotonic() + 20
+        # nome com `+`: nenhum agente pode se chamar assim, então não colide com a trava de execução dele (.exec-<agente>.lock)
+        trava, fim = self.pasta / ".exec-+escrita.lock", time.monotonic() + 20
+        self.pasta.mkdir(parents=True, exist_ok=True)  # primeiro pedido de um projeto pelo painel: a pasta dos cards ainda não existe
         while True:
             try:
                 trava.mkdir()
                 break
             except FileExistsError:
                 try:
-                    if time.time() - trava.stat().st_mtime > 30:  # quem segurava morreu no meio: nenhuma escrita leva isso
+                    if time.time() - trava.stat().st_mtime > 8:  # quem segurava morreu no meio: nenhuma escrita leva isso, e quem espera (20 s) ainda consegue
                         trava.rmdir()
                         continue
                 except OSError:
@@ -1400,7 +1402,7 @@ backdrop-filter:blur(14px) saturate(1.2);-webkit-backdrop-filter:blur(14px) satu
 .pn .proj{max-width:none;margin:0}.pn .proj>.editar{float:right;margin-top:-64px}
 .esperam{list-style:none;margin:0;padding:0;display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(min(100%,440px),1fr))}
 .esperam li{display:grid;gap:2px;padding:12px 16px;border:1px solid color-mix(in srgb,var(--voce) 34%,var(--lin));border-radius:12px;background:color-mix(in srgb,var(--voce) 7%,transparent)}
-.esperam small{color:var(--mut);font-size:13px}.esperam .elo{overflow-wrap:anywhere;min-width:0;justify-self:start;text-align:left;font-weight:600;font-size:15px;color:var(--tx);text-decoration-color:rgba(206,228,255,.35)}
+.esperam small{color:var(--mut);font-size:13px}.voce,.esperam>*,.esperam small{overflow-wrap:anywhere;min-width:0}.esperam .elo{overflow-wrap:anywhere;min-width:0;justify-self:start;text-align:left;font-weight:600;font-size:15px;color:var(--tx);text-decoration-color:rgba(206,228,255,.35)}
 .rels{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,440px),1fr));gap:14px;align-items:start;margin-bottom:14px}
 .pn .rel{max-width:none;padding:18px 20px;margin:0}
 .rel h3 i{display:grid;place-items:center;width:28px;height:28px;border-radius:8px;background:var(--gelo2);font-style:normal;font-size:13px;font-weight:700;color:var(--ac2)}
@@ -2945,12 +2947,19 @@ def _autoteste() -> int:
             for campo, valor in (("titulo", None), ("titulo", 5), ("situacao", None), ("agente", 5), ("atualizado", None), ("voce", [])):
                 assert not _card_ok({**bom, campo: valor}, "tipo"), campo
             assert not _card_ok({**bom, "eventos": [{"quem": "dono", "texto": None}]}, "tipo") and not _card_ok({k: v for k, v in bom.items() if k != "titulo"}, "tipo")
+            # a trava funciona antes de existir a pasta dos cards (primeiro pedido de um projeto pelo painel)
+            import copy
+            q_novo = copy.copy(q)
+            q_novo.pasta = q.pasta / "ainda-nao-existe"
+            with q_novo._trava():
+                assert q_novo.pasta.is_dir()
+            shutil.rmtree(q_novo.pasta)
             # 30 comentários ao mesmo tempo no mesmo card: nenhum se perde
             q.card("junto", "Fazendo", "p-dev", "novo", "t", "-", "s", "linha")
             linhas = [threading.Thread(target=q.comentar, args=("junto", f"c{i}"), kwargs={"calado": True}) for i in range(30)]
             [t.start() for t in linhas]
             [t.join() for t in linhas]
-            assert len([e for e in q._ler("junto")["eventos"] if e["quem"] == "dono"]) == 30 and not (q.pasta / ".exec-_escrita.lock").exists()
+            assert len([e for e in q._ler("junto")["eventos"] if e["quem"] == "dono"]) == 30 and not (q.pasta / ".exec-+escrita.lock").exists()
             with contextlib.redirect_stdout(io.StringIO()) as visto:
                 q.ver()
             assert "arquivo ilegível" in visto.getvalue() and "lista, ruim" in visto.getvalue()

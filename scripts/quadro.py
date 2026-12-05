@@ -121,7 +121,7 @@ def _config() -> dict:
         arq = pasta / ".claude" / "quadro.json"
         if arq.is_file():
             try:   # arquivo vazio, cortado ou sem leitura: recusa com frase, como a versão local
-                conf = json.loads(arq.read_text(encoding="utf-8"))
+                conf = json.loads(arq.read_text(encoding="utf-8-sig"))
             except (OSError, ValueError) as erro:
                 raise Recusa(3, f"quadro: {arq} não é um JSON válido ({erro}). Conserte o arquivo (guia 07, passo do quadro).") from None
             if not isinstance(conf, dict):

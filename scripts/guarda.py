@@ -155,7 +155,9 @@ def protecoes_sistema():
     """Pasta de configuração do Claude Code (CLAUDE_CONFIG_DIR ou ~/.claude): agentes, hooks, settings."""
     bases = {os.environ.get("CLAUDE_CONFIG_DIR"), os.path.expanduser("~/.claude")}
     out = [rf"^{re.escape(os.path.expanduser('~'))}/\.claude\.json$"]
-    if not os.environ.get("KIT_DREAMING"):         # o dreaming roda com KIT_DREAMING=1 (memoria.py); o agente propõe pelo mural
+    # o dreaming roda com KIT_DREAMING=1 (memoria.py); o agente propõe pelo mural. A tarefa despachada pelo quadro também
+    # leva KIT_DREAMING (para não disparar o dreaming de dentro dela), mas vem com KIT_DESPACHO: para ela a trava vale
+    if not os.environ.get("KIT_DREAMING") or os.environ.get("KIT_DESPACHO"):
         out.append(REGRAS_COMUNS + "$")
     for b in filter(None, bases):
         for v in {os.path.normpath(os.path.abspath(os.path.expanduser(b))), os.path.realpath(os.path.expanduser(b))}:
@@ -1455,6 +1457,9 @@ def autoteste(projeto=None):
         SO_PROJETO[0] = False
         os.environ["KIT_DREAMING"] = "1"                       # o dreaming é quem muda as regras comuns
         roda([("Edit", "/home/u/.claude/agent-memory/loja-comum/regras.md", 0), ("Edit", ".claude/hooks/guarda.py", 2)], "dreaming", "/home/u/proj")
+        os.environ["KIT_DESPACHO"] = "1"                       # tarefa do quadro: leva KIT_DREAMING mas não é o dreaming
+        roda([("Edit", "/home/u/.claude/agent-memory/loja-comum/regras.md", 2), ("Edit", "/home/u/.claude/agent-memory/loja-comum/mural.md", 0)], "despacho", "/home/u/proj")
+        os.environ.pop("KIT_DESPACHO")
         os.environ.pop("KIT_DREAMING")
         cfg_ant = os.environ.get("CLAUDE_CONFIG_DIR")
         os.environ["CLAUDE_CONFIG_DIR"] = "/home/u/.claude-trabalho"

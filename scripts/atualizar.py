@@ -49,10 +49,17 @@ def pastas(candidatas: list[Path]) -> list[Path]:
     return saida
 
 
+def _fonte(p: Path, kit_nome: str, dest: str) -> Path:
+    """O script do kit que mora em `dest`. O quadro tem dois: no nível github o projeto usa o `quadro.py`, não o local."""
+    if dest.endswith("quadro.py") and (p / dest).is_file() and "GitHub Projects" in (p / dest).read_text(encoding="utf-8", errors="replace")[:400]:
+        return KIT / "scripts" / "quadro.py"
+    return KIT / "scripts" / kit_nome
+
+
 def situacao(p: Path) -> dict:
     agentes = {f.stem: f.read_text(encoding="utf-8", errors="replace") for f in sorted((p / ".claude" / "agents").glob("*.md"))}
     agentes = {n: t for n, t in agentes.items() if MARCA in t}
-    velhos = [dest for s, dest in COPIAS.items() if (p / dest).is_file() and not _igual(p / dest, KIT / "scripts" / s)]
+    velhos = [dest for s, dest in COPIAS.items() if (p / dest).is_file() and not _igual(p / dest, _fonte(p, s, dest))]
     texto = {n: [o for trecho, o in PARTES.items() if trecho not in t] for n, t in agentes.items()}
     rc, branch = ql._git(p, "symbolic-ref", "-q", "--short", "HEAD")
     rc_w, lista = ql._git(p, "worktree", "list", "--porcelain")
@@ -97,7 +104,7 @@ def aplicar(p: Path) -> int:
     guarda_antes = {d: (p / d).read_bytes() for d in s["velhos"]}
     for kit_nome, dest in COPIAS.items():
         if dest in s["velhos"]:
-            shutil.copy2(KIT / "scripts" / kit_nome, p / dest)
+            shutil.copy2(_fonte(p, kit_nome, dest), p / dest)
     testes = [[sys.executable, str(p / d), "--autoteste"] + (["--projeto", str(p)] if d.endswith("guarda.py") else [])
               for d in s["velhos"] if d.endswith(".py")]
     for t in testes:
@@ -154,6 +161,11 @@ def autoteste() -> int:
         assert aplicar(proj) == 0 and _igual(proj / ".claude" / "hooks" / "memoria.py", KIT / "scripts" / "memoria.py")
         assert ql._git(proj, "status", "--porcelain")[1].strip() == "" and "scripts do kit" in ql._git(proj, "log", "-1", "--format=%s")[1]
         assert situacao(proj)["velhos"] == [] and aplicar(proj) == 0
+        # quadro do nível github: é comparado com o `quadro.py` do kit, não com o local (senão o --aplicar o trocaria pelo local)
+        shutil.copy2(KIT / "scripts" / "quadro.py", proj / ".claude" / "quadro.py")
+        assert situacao(proj)["velhos"] == [] and _fonte(proj, "quadro_local.py", ".claude/quadro.py").name == "quadro.py"
+        shutil.copy2(KIT / "scripts" / "quadro_local.py", proj / ".claude" / "quadro.py")
+        assert situacao(proj)["velhos"] == [] and _fonte(proj, "quadro_local.py", ".claude/quadro.py").name == "quadro_local.py"
     print("autoteste do atualizar: tudo OK")
     return 0
 

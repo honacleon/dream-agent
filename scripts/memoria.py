@@ -500,7 +500,7 @@ def autoteste():
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             rc_s, rc_c = snapshot("naoexiste", "user"), consolidado("naoexiste", "user", "+0 ~0 -0")
-        confere("snapshot de projeto que não existe: falha, sem 'ok'", rc_s == 1 and "ok" not in buf.getvalue() and "FALHOU" in buf.getvalue())
+        confere("snapshot de projeto que não existe: falha, sem 'ok'", rc_s == 1 and ": ok" not in buf.getvalue() and "FALHOU" in buf.getvalue())   # ": ok", não "ok": o caminho temporário do teste pode ter essas letras
         confere("consolidado de projeto que não existe: falha sem criar a pasta", rc_c == 1 and not (cfg / "agent-memory/naoexiste-comum").exists())
         # minerar: sem sessão nova não é falha nem anuncia digests que não existem
         kit = tmp / "kit"; (kit / "scripts").mkdir(parents=True)

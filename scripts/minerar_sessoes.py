@@ -459,7 +459,10 @@ def main():
 
     nome = "todos-projetos" if a.todos else (re.sub(r"[^a-z0-9]+", "-", repo.name.lower()).strip("-") or "projeto")
     out = Path(a.saida) if a.saida else Path(tempfile.mkdtemp(prefix=f"criar-agente-{nome}-"))
-    out.mkdir(parents=True, exist_ok=True)
+    try:
+        out.mkdir(parents=True, exist_ok=True)
+    except OSError as e:                                        # /dev/null, arquivo no lugar da pasta, pasta sem permissão
+        sys.exit(f"--saida: não deu para usar {out} como pasta de saída ({e.strerror or e}).")
     for padrao in ("digest-*.md", "resumo.md") + ((f"agente-{re.sub(r'[^a-zA-Z0-9_-]+', '-', a.agente)}.md",) if a.agente else ()):   # sobras de uma execução anterior na mesma pasta
         for old in out.glob(padrao):
             old.unlink()
@@ -537,6 +540,8 @@ def autoteste():
         r = eu("--desde", "2999-01-01")
         assert r.returncode == 3 and "--desde" in r.stderr, r   # nada novo desde a data: avisa o motivo, não é erro
         assert eu("--desde", "nunca").returncode == 0
+        r = eu("--saida", tmp + "/projects/x/s.jsonl")          # arquivo no lugar da pasta: mensagem curta, sem traceback
+        assert r.returncode == 1 and "--saida" in r.stderr and "Traceback" not in r.stderr, r
         r = subprocess.run([sys.executable, os.path.abspath(__file__), "--repo", tmp, "--sem-clones", "--saida", tmp + "/out2"],
                            capture_output=True, text=True, env=dict(os.environ, CLAUDE_CONFIG_DIR="", HOME=tmp + "/casa", USERPROFILE=tmp + "/casa"))
         assert os.path.join(tmp, "casa", ".claude", "projects") in r.stderr, r   # CLAUDE_CONFIG_DIR vazio vale como não definido: procura em ~/.claude

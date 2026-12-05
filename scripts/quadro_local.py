@@ -1721,13 +1721,13 @@ def _agora(painel: "Painel", projeto: str, agente: str, mem: Path | None) -> str
     diario = sorted((mem / "diario").glob("*.md"), reverse=True) if mem else []
     if diario:
         m = re.match(r"(\d{4}-\d{2}-\d{2})(?:-(\d{2})(\d{2}))?-?(.*)", diario[0].stem)
-        feito = datetime.fromtimestamp(diario[0].stat().st_mtime)
-        hora = feito.strftime("%H:%M") if m and feito.strftime("%Y-%m-%d") == m[1] else f"{m[2]}:{m[3]}" if m and m[2] else ""
-        quando = (dia(m[1]) + (f" · {hora}" if hora else "")) if m else diario[0].stem
         try:
             date.fromisoformat(m[1]) if m else None
         except ValueError:
-            quando = diario[0].stem
+            m = None  # data impossível no nome do arquivo: mostra o nome como está, sem derrubar a tela
+        feito = datetime.fromtimestamp(diario[0].stat().st_mtime)
+        hora = feito.strftime("%H:%M") if m and feito.strftime("%Y-%m-%d") == m[1] else f"{m[2]}:{m[3]}" if m and m[2] else ""
+        quando = (dia(m[1]) + (f" · {hora}" if hora else "")) if m else diario[0].stem
         tiles.append(("Última atividade", quando, f"<li>{e((m[4] if m else '').replace('-', ' ') or diario[0].stem)}</li>", ""))
     if mem:
         conta = {n: sum(1 for x in _ler_texto(mem / n).splitlines() if x.lstrip().startswith("- ")) for n in ("regras.md", "erros-conhecidos.md")}
@@ -1749,7 +1749,7 @@ def _visao_agente(painel: "Painel", projeto: str, agente: str) -> str:
     paineis, vistos = [], {}
     for i, (titulo, ini, fim) in enumerate(_secoes(inteiro)):
         texto = "\n".join(x for x in linhas[ini:fim] if i or not x.startswith("# ")).strip()  # o `# Nome` do topo já está no cabeçalho da tela
-        vistos[titulo] = vistos.get(titulo, 0) + 1
+        vistos[titulo] = vistos.get(titulo, 0) + (1 if i else 0)  # o topo (i == 0) se chama "Apresentação" mas não é seção `##`: não conta
         if texto:
             alvo = f"s:{titulo}" + (f"\t{vistos[titulo]}" if vistos[titulo] > 1 else "")  # título repetido: a 2ª em diante leva o número
             paineis.append((titulo, (editar(alvo) if i else "") + f'<div class="balao">{_md(texto)}</div>'))
@@ -2612,6 +2612,17 @@ def _autoteste() -> int:
                     _, trecho_d, inteiro_d, monta_d = _alvo_edicao(pd, "so-agentes", "dup", alvo_d)
                     assert trecho_d == esperado and monta_d(trecho_d) == inteiro_d, (alvo_d, trecho_d)
                 assert "- DOIS" in _alvo_edicao(pd, "so-agentes", "dup", "s:Regras\t2")[3]("- DOIS") and "- um" in _alvo_edicao(pd, "so-agentes", "dup", "s:Regras\t2")[3]("- DOIS")
+                # `## Apresentação` no corpo tem o nome do topo, mas é a 1ª seção com esse título: o Editar dela abre
+                dup.write_text("---\nname: dup\n---\nTopo.\n\n## Apresentação\n- corpo\n", encoding="utf-8")
+                pd = Painel([so_ag])
+                assert 'data-ed="s:Apresentação"' in _visao_agente(pd, "so-agentes", "dup") and _alvo_edicao(pd, "so-agentes", "dup", "s:Apresentação")[1] == "- corpo"
+                # diário com data impossível no nome não derruba a tela do agente
+                mem_d = _memoria_de(dup, "dup")
+                if mem_d:
+                    (mem_d / "diario").mkdir(parents=True, exist_ok=True)
+                    (mem_d / "diario" / "2026-13-45-x.md").write_text("nota", encoding="utf-8")
+                    assert "2026-13-45-x" in _visao_agente(Painel([so_ag]), "so-agentes", "dup")
+                    shutil.rmtree(mem_d)
                 dup.unlink()
                 t_inv = _tela(pn, {"p": "so-agentes", "v": "lixo", "a": "nao-existe"})
                 assert t_inv["v"] == "status" and t_inv["a"] == "" and _tela(pn, {"p": "so-agentes", "v": "agentes", "a": "x"})["a"] == "x"

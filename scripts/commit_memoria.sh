@@ -6,8 +6,11 @@
 #   em-teste → (só project) commita também em branch teste/*, test/*, sandbox/* (CONFIG memoria.commit_em_branch_teste = sim)
 #   user    → repo ~/.claude/agent-memory (pasta <nome>/)
 #   project → repo do projeto ($CLAUDE_PROJECT_DIR), pasta .claude/agent-memory/<nome>/
+# Depois da memória do agente, commita também a pasta comum do projeto dele (<projeto>-comum/: mural, regras, quadro),
+# num commit separado ("auto: pasta comum <projeto>"), com as mesmas travas. Um não impede nem desfaz o outro.
 # Nunca falha calado: qualquer falha vira o arquivo <pasta da memória>/ERRO_COMMIT (data + erro do git),
-# que o agente lê ao começar e reporta. Um commit que dá certo apaga o ERRO_COMMIT.
+# que o agente lê ao começar e reporta (falha da pasta comum também vai para o do agente, dizendo que foi ela).
+# Um commit que dá certo apaga o ERRO_COMMIT.
 # Sai sempre com 0, menos num caso: com `hook`, se o agente editou algo e não gravou o diário, sai com 2 uma vez
 # (o Claude Code devolve o agente para gravar; na segunda chamada passa).
 nome="$1"; escopo="${2:-user}"; em_teste=""; hook=""; sem_trava=""
@@ -35,17 +38,30 @@ if [ ! -d "$pasta" ]; then   # sem pasta não há onde gravar o ERRO_COMMIT: avi
 fi
 erro="$pasta/ERRO_COMMIT"
 rm -f "$erro"   # o erro antigo sai antes do git add (se for ignorado pelo .gitignore, o add com exclusão falharia); falha nova grava outro
-falha() { { date '+%Y-%m-%d %H:%M:%S'; printf '%s\n' "$1"; } > "$erro"; exit 0; }
+de=""   # prefixo do erro: vazio na memória do agente; na pasta comum, diz que foi ela
+# acrescenta (>>): a falha da pasta comum não apaga a da memória do agente, gravada na mesma execução
+falha() { { date '+%Y-%m-%d %H:%M:%S'; printf '%s\n' "$de$1"; } >> "$erro"; exit 0; }
 
 git -C "$repo" rev-parse --git-dir >/dev/null 2>&1 \
   || falha "$repo não é um repositório git. Rode: git -C \"$repo\" init"
 if [ "$escopo" != "project" ] && [ "$(cd "$repo" && pwd -P)" != "$(cd "$(git -C "$repo" rev-parse --show-toplevel)" && pwd -P)" ]; then
   falha "$repo está dentro de outro repositório git ($(git -C "$repo" rev-parse --show-toplevel)). Rode: git -C \"$repo\" init"
 fi
-git -C "$repo" check-ignore -q -- "$spec/MEMORY.md" \
+
+# Da pasta comum fica de fora o que é volátil ou não é dado: a página gerada a cada escrita do quadro, travas, temporários,
+# rascunho do dreaming e a pasta do painel. Exclusão no pathspec, sem mexer no .gitignore de ninguém.
+volateis() {
+  excl=(":(exclude)$1/quadro/quadro.html" ":(exclude)$1/quadro/.token" ":(exclude)$1/.dreaming.lock" ":(exclude)$1/.rascunho"
+        ":(exclude)$1/painel" ":(exclude)$1/ERRO_COMMIT" ":(exclude,glob)$1/quadro/.exec-*.lock/**"
+        ":(exclude,glob)$1/**/.tmp-*" ":(exclude,glob)$1/**/.tmp-*/**")
+}
+# Commita uma pasta ($spec, menos $excl) com a mensagem $msg. Roda num subshell: `falha` e os `exit 0` encerram só esta pasta.
+commita() {
+ps=("$spec" "${excl[@]}")
+git -C "$repo" check-ignore -q -- "$spec/$sonda" \
   && falha "$spec está no .gitignore de $repo: a memória NÃO está sendo versionada. Tire a regra do .gitignore (ou use o escopo local)."
 # nada mudou na memória → nada a commitar, e nenhum alarme (mesmo em branch de teste ou HEAD destacado)
-[ -z "$(git -C "$repo" status --porcelain --untracked-files=all -- "$spec" 2>/dev/null)" ] && exit 0
+[ -z "$(git -C "$repo" status --porcelain --untracked-files=all -- "${ps[@]}" 2>/dev/null)" ] && exit 0
 # identidade: a do git config ou, na falta dela, a do ambiente (GIT_AUTHOR_* e GIT_COMMITTER_*), que o git commit também aceita
 tem_id() { [ -n "$(git -C "$repo" config "user.$1")" ] || { [ -n "$2" ] && [ -n "$3" ]; }; }
 if ! tem_id name "$GIT_AUTHOR_NAME" "$GIT_COMMITTER_NAME" || ! tem_id email "$GIT_AUTHOR_EMAIL" "$GIT_COMMITTER_EMAIL"; then
@@ -82,7 +98,7 @@ suspeitos=""
 while IFS= read -r -d '' f; do   # commitado antes da trava existir: sem isto passaria calado para sempre
   [ -f "$repo/$f" ] && nome_de_segredo "$f" \
     && suspeitos="$suspeitos"$'\n'"  $f (arquivo de segredo que JÁ está no histórico do git. Rode: git -C \"$repo\" rm --cached \"$f\", tire o arquivo da pasta e troque o segredo, que continua nos commits antigos)"
-done < <(git -C "$repo" ls-files -z -- "$spec" 2>/dev/null)
+done < <(git -C "$repo" ls-files -z -- "${ps[@]}" 2>/dev/null)
 while IFS= read -r -d '' f; do
   [ -f "$repo/$f" ] || continue
   if nome_de_segredo "$f"; then
@@ -102,18 +118,38 @@ while IFS= read -r -d '' f; do
        | grep -E '[=:].*[0-9]' | grep -Eq '[=:].*[A-Za-z]'; then
     suspeitos="$suspeitos"$'\n'"  $f (parece conter uma senha ou chave com valor)"
   fi
-done < <(git -C "$repo" ls-files -z --others --modified --exclude-standard -- "$spec" 2>/dev/null)
+done < <(git -C "$repo" ls-files -z --others --modified --exclude-standard -- "${ps[@]}" 2>/dev/null)
 [ -n "$suspeitos" ] && falha "segredo na memória: NADA foi commitado. Tire o arquivo da pasta ou apague o trecho (na memória anota-se ONDE o segredo fica, nunca o valor) e avise o usuário:$suspeitos"
 
-saida="$(git -C "$repo" add -A -- "$spec" 2>&1)" || { git -C "$repo" reset -q -- "$spec" 2>/dev/null; falha "git add falhou: $saida"; }
-if git -C "$repo" diff --cached --quiet -- "$spec"; then rm -f "$erro"; exit 0; fi
+saida="$(git -C "$repo" add -A -- "${ps[@]}" 2>&1)" || { git -C "$repo" reset -q -- "$spec" 2>/dev/null; falha "git add falhou: $saida"; }
+if git -C "$repo" diff --cached --quiet -- "${ps[@]}"; then [ -n "$de" ] || rm -f "$erro"; exit 0; fi
 for tentativa in 1 2 3; do   # outra sessão commitando ao mesmo tempo (index.lock) → espera e tenta de novo
-  saida="$(git -C "$repo" commit -q -m "auto: memória $nome" -- "$spec" 2>&1)" && break
+  saida="$(git -C "$repo" commit -q -m "$msg" -- "${ps[@]}" 2>&1)" && break
   case "$saida" in *index.lock*) sleep 2 ;; *) break ;; esac
 done
-if ! git -C "$repo" diff --cached --quiet -- "$spec"; then
+if ! git -C "$repo" diff --cached --quiet -- "${ps[@]}"; then
   git -C "$repo" reset -q -- "$spec" 2>/dev/null   # não deixa a memória "staged" no índice do usuário
   falha "git commit falhou: ${saida:-sem mensagem do git (um hook pre-commit do projeto recusou?)}"
 fi
-rm -f "$erro"
+[ -n "$de" ] || rm -f "$erro"
+exit 0
+}
+
+msg="auto: memória $nome"; sonda="MEMORY.md"; excl=()
+case "$nome" in *-comum) volateis "$spec" ;; esac   # o snapshot do dreaming chama com a própria pasta comum
+( commita )
+case "$nome" in *-comum) exit 0 ;; esac
+
+# Pasta comum do projeto: o agente é <projeto>-<função> e o projeto pode ter hífen; entre as pastas <X>-comum ao lado,
+# vale a de maior X em que o nome do agente começa por "<X>-" (a mesma conta de `agentes` no memoria.py). Sem nenhuma, nada.
+proj=""
+for d in "$(dirname "$pasta")"/*-comum; do
+  [ -d "$d" ] || continue
+  x="$(basename "$d")"; x="${x%-comum}"
+  case "$nome" in "$x"-*) [ ${#x} -gt ${#proj} ] && proj="$x" ;; esac
+done
+[ -n "$proj" ] || exit 0
+spec="${spec%"$nome"}$proj-comum"; msg="auto: pasta comum $proj"; sonda="mural.md"; volateis "$spec"
+de="pasta comum $spec (a memória do agente não foi afetada): "
+( commita )
 exit 0

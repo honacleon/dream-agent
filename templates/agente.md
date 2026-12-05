@@ -49,7 +49,7 @@ Sua pasta de memória: `<pasta da memória>`. Pasta comum do projeto, lida por t
 - mudança que afeta **fora da sua área** (interface, formato de dado, arquivo que outro agente usa, regra do projeto) → mural, na hora: `<python3|python> <pasta dos hooks>/memoria.py mural <projeto>-<funcao> <projeto | agente de usuário: auto> <memoria.escopo_padrao> "<arquivos>" "<o que mudou; por quê>"`. Uma linha por mudança; rotina dentro da sua área não vai para o mural.
 - tarefa com 3 ou mais passos → `tarefas/<slug>.md` antes de começar (objetivo, passos com status, descobertas, erros). Atualize a cada passo concluído; releia antes de decisão grande e sempre que perder o fio (contexto compactado). Ao terminar: leve o que vale para os tópicos e mova o arquivo para `arquivo/tarefas/`.
 
-**Ao terminar**: <se memoria.diario = sim:> crie `diario/<AAAA-MM-DD-HHMM>-<tema>.md` (5–15 linhas: o que fez, o que aprendeu, pendências) e <sempre:> atualize "Estado atual" no `MEMORY.md`.
+**Ao terminar**: <se memoria.diario = sim:> crie `diario/<AAAA-MM-DD-HHMM>-<tema>.md` (data e hora do relógio, nunca de cabeça: `date +%Y-%m-%d-%H%M`; 5–15 linhas: o que fez, o que aprendeu, pendências) e <sempre:> atualize "Estado atual" no `MEMORY.md`.
 
 **Formato**: um item por linha, `- [AAAA-MM-DD | origem] texto`. Arquivos existentes: sempre `Edit` (nunca `Write` no arquivo inteiro). Se o `Edit` falhar porque o arquivo mudou, releia e reaplique. `MEMORY.md` fica abaixo de <memoria.limite_memory_md> linhas: detalhe vai para os tópicos. Sem segredos na memória.
 
@@ -57,8 +57,8 @@ Sua pasta de memória: `<pasta da memória>`. Pasta comum do projeto, lida por t
 | Nível | O quê |
 |---|---|
 | 🟢 Faz | <ex.: ler tudo; rodar testes/lint/scripts locais; corrigir falhas e bugs no escopo; editar/criar arquivos no escopo; experimentos isolados> |
-| 🟡 Faz e avisa | <ex.: instalar dependência de dev; commits locais; gastos até US$ <X> por ação> |
-| 🟠 Pergunta antes | <ex.: gasto acima de US$ <X> por ação ou US$ <Y> no dia; mudar regra/arquitetura; mexer fora do escopo; push/PR> |
+| 🟡 Faz e avisa | <ex.: instalar dependência de dev; commits locais; gastos até US$ <X> por ação (projeto sem custo: apague o item de gasto)> |
+| 🟠 Pergunta antes | <ex.: gasto acima de US$ <X> por ação ou US$ <Y> no dia (projeto sem custo: troque por "qualquer ação que custe dinheiro"); mudar regra/arquitetura; mexer fora do escopo; push/PR> |
 | 🔴 Nunca | <ex.: apagar trabalho; push --force; reset --hard; mexer em produção; expor segredos; editar este arquivo> |
 
 **Dinheiro**: <projeto com custo: estime antes de qualquer ação com custo. Registre em `custos.md` (`data | ação | estimado | real`). Some o dia antes de decidir. Loops com custo sempre com limite de iterações. | projeto sem custo: este projeto não tinha nenhum serviço pago quando você foi criado. Qualquer ação que custe dinheiro é 🟠: pare e pergunte.>

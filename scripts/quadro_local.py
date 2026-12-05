@@ -174,8 +174,13 @@ def _confiavel(pasta: Path) -> bool | None:
         projs = json.loads(cj.read_text(encoding="utf-8")).get("projects", {})
     except (OSError, ValueError, AttributeError):
         return None
-    alvo = str(pasta.resolve())
-    return any(isinstance(v, dict) and v.get("hasTrustDialogAccepted") and (alvo == k or alvo.startswith(k.rstrip("/") + "/")) for k, v in projs.items())
+    alvos = [str(pasta.resolve())]
+    if (pasta / ".git").is_file():  # worktree: o Claude Code guarda a confiança na checkout principal do repositório
+        rc, lista = _git(pasta, "worktree", "list", "--porcelain")
+        m = re.search(r"^worktree (.+)$", lista, re.M) if rc == 0 else None
+        alvos += [m.group(1)] if m else []
+    return any(isinstance(v, dict) and v.get("hasTrustDialogAccepted") and any(a == k or a.startswith(k.rstrip("/") + "/") for a in alvos)
+               for k, v in projs.items())  # fmt: skip
 
 
 SEM_CONFIANCA = ("a pasta `{pasta}` ainda não passou pelo diálogo de confiança do Claude Code. Sem isso a guarda do agente não roda e a "

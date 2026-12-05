@@ -11,3 +11,4 @@ agent-memory/
 *.zip
 .DS_Store
 Thumbs.db
+.claude/worktrees/

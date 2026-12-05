@@ -1348,7 +1348,7 @@ body:has(#dlg) .card .sit{display:-webkit-box;-webkit-box-orient:vertical;-webki
 .quadro{grid-auto-columns:minmax(165px,1fr)}
 .gaveta .rol{grid-template-columns:minmax(0,1fr)}.gaveta .nada{padding:10px;color:var(--fraco);font-size:13px}
 @media (max-width:720px){#lado .lista,#lado .cartao>.rot{display:none}#lado .abas{margin-bottom:6px}#dlg-f textarea{flex:1 1 100%}}
-.alerta{margin:0 0 24px;padding:14px 18px;border:1px solid color-mix(in srgb,var(--voce) 55%,transparent);border-radius:14px;background:color-mix(in srgb,var(--voce) 9%,transparent);max-width:980px}
+.alerta{margin:0 0 24px;padding:14px 18px;border:1px solid color-mix(in srgb,var(--voce) 55%,transparent);border-radius:14px;background:color-mix(in srgb,var(--voce) 9%,transparent);max-width:980px;overflow-wrap:anywhere}
 .alerta b{display:block;color:var(--voce);margin-bottom:4px}
 .pn .ags{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:14px;max-width:none}
 .pn .agc{display:flex;flex-direction:column;gap:10px;padding:18px 20px;min-height:100%}
@@ -1643,6 +1643,14 @@ def _lado(painel: "Painel", projeto: str, visao: str, agente: str) -> str:
         f'<h2 class="rot">Agentes</h2><div class="lista">{agentes or "<div class=nada>Nenhum agente</div>"}</div></div>'
     )
 
+def _aviso_ruins(q: "Quadro | None") -> str:
+    ruins = q.quebrados() if q else []
+    if not ruins:
+        return ""
+    return (f'<div class="alerta"><b>{len(ruins)} card{"s" if len(ruins) > 1 else ""} com arquivo ilegível, fora do quadro.</b> '
+            f'{html.escape(", ".join(ruins))}: conserte ou apague em {html.escape(str(q.pasta))}.</div>')
+
+
 def _tela(painel: "Painel", f: dict[str, str]) -> dict:
     """O que a página do painel mostra para um endereço: a barra lateral, o miolo e o projeto que acabou valendo."""
     p, v, a = f.get("p", ""), f.get("v", "status"), f.get("a", "")
@@ -1650,24 +1658,22 @@ def _tela(painel: "Painel", f: dict[str, str]) -> dict:
         return {"p": "", "lado": "", "miolo": '<div class="vazio">Nenhum projeto com agentes ou quadro foi encontrado. Crie um agente pelo kit no terminal e religue o painel.</div>'}
     if p not in painel.projetos:
         p = _ordem(painel)[0]  # o painel nunca fica sem projeto: abre no primeiro
+    if p != GLOBAIS:  # antes de montar a tela: agente novo, renomeado ou apagado aparece já neste pedido
+        arqs = _arquivos_agentes(painel.projetos[p]["raiz"])
+        painel.projetos[p].update(arquivos=arqs, agentes=list(arqs))
     if v == "quadro":
         miolo = _colunas(painel.cards(p), True) if painel.projetos[p]["quadro"] else '<h1 class="pg">Quadro</h1><div class="vazio">Este projeto não usa o quadro local</div>'
     elif v == "agentes":
         miolo = _visao_agente(painel, p, a) if a in painel.projetos[p]["arquivos"] else '<h1 class="pg">Agentes</h1>' + _visao_projetos(painel, p)
     else:
         v, miolo = "status", '<h1 class="pg">Status</h1>' + _visao_status(painel, p)
-    if p != GLOBAIS:
-        arqs = _arquivos_agentes(painel.projetos[p]["raiz"])
-        painel.projetos[p].update(arquivos=arqs, agentes=list(arqs))
     arqs = painel.projetos[p]["arquivos"]
     onde = next(iter(arqs.values())).parents[2] if arqs and p != GLOBAIS else None  # a pasta de onde os agentes rodam
     if painel.projetos[p].get("erro_quadro"):
         miolo = (f'<div class="alerta"><b>O quadro deste projeto não abriu.</b> {html.escape(painel.projetos[p]["erro_quadro"].rstrip(".") + ".")} '
                  "Conserte o arquivo e religue o painel.</div>") + miolo
-    ruins = painel.projetos[p]["quadro"].quebrados() if v == "quadro" and painel.projetos[p]["quadro"] else []
-    if ruins:
-        miolo = (f'<div class="alerta"><b>{len(ruins)} card{"s" if len(ruins) > 1 else ""} com arquivo ilegível, fora do quadro.</b> '
-                 f'{html.escape(", ".join(ruins))}: conserte ou apague em {html.escape(str(painel.projetos[p]["quadro"].pasta))}.</div>') + miolo
+    if v == "quadro":
+        miolo = _aviso_ruins(painel.projetos[p]["quadro"]) + miolo
     if onde and _confiavel(onde) is False:
         miolo = f'<div class="alerta"><b>Guarda desligada neste projeto.</b> {_md_linha("A" + SEM_CONFIANCA.format(pasta=onde)[1:])}</div>' + miolo
     a = a if v == "agentes" and a in painel.projetos[p]["arquivos"] else ""
@@ -2250,7 +2256,7 @@ def _servidor(quadro: "Quadro | Painel", porta: int) -> ThreadingHTTPServer:
                 return self._responde(200, json.dumps(_tela(painel, f), ensure_ascii=False), "application/json")
             cards = painel.cards(f.get("p", ""), f.get("a", "")) if painel else quadro.cards()
             if caminho == "/cards":
-                return self._responde(200, _colunas(cards, True), "text/html")
+                return self._responde(200, ("" if painel else _aviso_ruins(quadro)) + _colunas(cards, True), "text/html")
             if caminho == "/":
                 nonce = secrets.token_urlsafe(12)
                 csp = f"default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-{nonce}'; connect-src 'self'; base-uri 'none'; form-action 'none'"
@@ -2837,6 +2843,7 @@ def _autoteste() -> int:
             with contextlib.redirect_stdout(io.StringIO()) as visto:
                 q.ver()
             assert "arquivo ilegível" in visto.getvalue() and "lista, ruim" in visto.getvalue()
+            assert "lista, ruim" in _aviso_ruins(q) and _aviso_ruins(None) == ""
             for tenta in (lambda: q.card("lista", "Feito", "p-dev", "novo", "t", "-", "s", "l"), lambda: q.comentar("ruim", "oi", calado=True)):
                 try:
                     tenta()

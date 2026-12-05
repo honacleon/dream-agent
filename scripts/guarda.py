@@ -45,6 +45,19 @@ Limites conhecidos (o que ela NÃO pega):
     por executor de pacote com duas palavras (`pnpm dlx shx rm -rf src`, `yarn dlx del-cli src`) ou por glob entre aspas (`del-cli 'src/**'`).
   - copiar ou ler segredo por código (`copyFileSync('.env', ...)`, `shutil.copy('.env', ...)`, `"cat .env" | getline` no awk).
   - `git rm -r pasta` sem `-f`: o git recusa se houver alteração não commitada, e o que foi commitado volta com `git restore`.
+  - comando rodado de dentro de outro programa que a guarda não abre (`vim -c '!...'`, `less +'!...'`, `man -P`, `lua -e`,
+    `tclsh`, `sqlite3 ".shell ..."`, `qx()`/`%x()` de perl e ruby, `chroot`, `parallel ... ::: nome`, `alias` do shell).
+  - comando rodado dentro de container ou pod (`docker run -v $PWD:/w ... rm -rf /w/src`, `docker exec`, `kubectl exec`).
+  - outros jeitos de sumir com arquivo sem `rm -r`: `trash`, `gio trash`, `srm`, `wipe`, `shred`, `rmdir`, `mount`/`umount`
+    por cima, `chmod -R 000`, `rsync --remove-source-files`, `crontab -r`.
+  - git que mexe em objetos ou referências sem passar pelo que está barrado: `git gc --prune=now`, `git prune`,
+    `git update-ref`, `git tag -d`, `git fetch --force origin main:main`; e branch protegida escrita com outra caixa (`HEAD:Main`).
+  - variável de ambiente dentro do caminho das ferramentas Edit/Write/Read (`$CLAUDE_CONFIG_DIR/settings.json`): ali não há
+    shell para expandir, o nome fica literal.
+  - no Linux, `PRINCIPIOS.md` e os padrões de `proteger_escrita` do projeto valem com a caixa exata (`principios.md` é outro
+    arquivo); `.claude/...` e os nomes de segredo valem em qualquer caixa em todo sistema.
+  - link simbólico para segredo só é seguido em quem lê ou edita (Read, Edit, `cat link`, `< link`); `.[e]nv` e `.e?v` (curinga
+    no nome) só são vistos quando o arquivo existe no disco.
 
 Dois modos:
   guarda.py               → modo agente (hook no frontmatter do agente): tudo acima.
@@ -56,17 +69,20 @@ Quando o usuário quer mesmo fazer algo bloqueado: ele roda `! <comando>` (hooks
 
 Autoteste:  python3 guarda.py --autoteste [--projeto <pasta do projeto>]
 """
-import glob, json, os, re, shlex, subprocess, sys, tempfile
+import base64, fnmatch, glob, json, os, re, shlex, subprocess, sys, tempfile
 
 # ═══════════════ PADRÕES DO KIT (o projeto acrescenta no guarda_config.json) ═══════════════
 # Arquivos que o agente NÃO pode escrever/apagar (regex sobre o caminho absoluto). Ler continua livre.
 # A guarda, os agentes, as settings e a pasta .claude em si já vêm protegidos: o agente não se desarma.
+# `(?i)`: em macOS e Windows `.CLAUDE/settings.json` é o mesmo arquivo (no Linux, só barra a mais um nome que ninguém usa).
 PROTEGER_ESCRITA = [
-    r"(^|/)\.claude$",
-    r"(^|/)\.claude/(agents|hooks)(/|$)",
-    r"(^|/)\.claude/settings(\.local)?\.json$",
+    r"(?i)(^|/)\.claude$",
+    r"(?i)(^|/)\.claude/(agents|hooks)(/|$)",
+    r"(?i)(^|/)\.claude/settings(\.local)?\.json$",
     r"(^|/)PRINCIPIOS\.md$",
 ]
+# PRINCIPIOS.md e os padrões do projeto só perdem a caixa onde o disco não a diferencia: no Linux `notes/principios.md` é outro arquivo
+SEM_CAIXA = re.I if sys.platform in ("darwin", "win32") else 0
 N_PROT_KIT = len(PROTEGER_ESCRITA)        # o que vier depois disto na lista é do projeto, não do kit
 PROIBIR_EXECUTAR = []                    # regex sobre o nome do script/módulo; ler/grep continua livre
 BRANCHES_PROTEGIDAS = ["main", "master", "production", "prod"]
@@ -83,15 +99,17 @@ LIXO_GLOB = ["*.pyc", "*.pyo", "*.egg-info", ".DS_Store", "*~", "*.orig", "*.rej
 BLOQUEAR_EXTRA = []                      # [(regex sobre o comando Bash inteiro, motivo)]
 # ════════════════════════════════════════════════════════════════════════════════════════════
 
-SEGREDO_RX = re.compile(r"(^|/)(\.env(\.(?!(example|sample|template|dist|md|txt)$)[\w.-]+)?|"
+# `.env.local.example` também é modelo (o sufixo de exemplo vale no fim, com qualquer coisa no meio). Sem diferenciar
+# maiúsculas: em macOS e Windows `.ENV` é o mesmo arquivo que `.env`.
+SEGREDO_RX = re.compile(r"(^|/)(\.env(\.(?!(md|txt)$)(?!([\w.-]*\.)?(example|sample|template|dist)$)[\w.-]+)?|"
                         r"(?!(cert|ca|chain|fullchain|pub|public)[\w.-]*\.pem$)[\w.-]+\.pem|"
                         r"id_(rsa|ed25519|ecdsa)|\.?credentials\.json|[\w-]+\.env|\.netrc|\.pgpass|\.aws/credentials|"
-                        r"secrets?\.(ya?ml|json|toml)|"
+                        r"secrets?\.(ya?ml|json|toml)|[\w.-]+\.(p12|pfx|jks|key)|kubeconfig|"   # os mesmos nomes do commit_memoria.sh
                         r"\.git-credentials|\.pypirc|\.kube/config|\.docker/config\.json|gh/hosts\.yml|service-account[\w.-]*\.json|"
-                        r"\.token)$")   # .token: a chave da página do quadro/painel; com ela o agente agiria como o dono
+                        r"\.token)$", re.I)   # .token: a chave da página do quadro/painel; com ela o agente agiria como o dono
 
 # Só a LEITURA é barrada (têm token dentro, mas o projeto escreve neles): .npmrc (token do registro), quadro.token
-SEGREDO_LER_RX = re.compile(r"(^|/)(\.npmrc|[\w-]+\.token)$")
+SEGREDO_LER_RX = re.compile(r"(^|/)(\.npmrc|[\w-]+\.token)$", re.I)
 
 # Regras por comando: (regex do nome do comando, regex sobre o segmento, motivo).
 # Só valem quando o comando É a ferramenta: `grep 'terraform apply' docs/` não bloqueia.
@@ -99,6 +117,7 @@ REGRAS = [
     (r"psql|mysql|mariadb|sqlite3|duckdb|sqlcmd|clickhouse(-client)?|bq|snowsql|cqlsh|mongosh?",
      r"(?i)\b(DROP\s+(TABLE|DATABASE|SCHEMA|INDEX|VIEW|COLLECTION)\s+(?!(IF\s+EXISTS\s+)?(tmp|temp)_)|TRUNCATE\b|"
      r"DELETE\s+FROM\s+[\w.\"`]+(?![^;'\"]*\bWHERE\b)|\.drop\(|dropDatabase)", "SQL destrutivo"),
+    (r"redis-cli", r"(?i)\sflush(all|db)\b", "apaga o banco inteiro (redis)"),
     (r"terraform", r"\s(destroy|apply)\b", "infraestrutura (terraform)"),
     (r"kubectl", r"\sdelete\b", "infraestrutura (kubectl delete)"),
     (r"helm", r"\s(uninstall|delete)\b", "infraestrutura (helm)"),
@@ -112,26 +131,29 @@ REGRAS = [
     (r"dd", r"\bof=/dev/", "escrita direta em disco"),
     (r"chmod|chown", r"\s-R\s+\S+\s+/(\s|$)", "permissão em massa na raiz"),
 ]
-SHELLS = re.compile(r"^(bash|sh|zsh|dash|ksh|source|\.)$")
+SHELLS = re.compile(r"^(bash|sh|zsh|dash|ksh|fish|source|\.)$")
 # `echo '<comando>' | sh`: o texto do echo/printf é o que o shell vai rodar
 # (também `| /bin/sh`, `| env sh`, `| tee x.sh | sh`; com `| python3` ou `| node` o texto é código: grupo interp)
 _SH = r"(?:(?:/[\w./-]*/)?env\s+)?(?:/[\w./-]*/)?(?:bash|sh|zsh|dash|ksh)"
-ECO_SHELL = re.compile(r"(?:^|[;&|(]\s*)(echo|printf)\s+((?:'[^']*'|\"(?:[^\"\\]|\\.)*\"|[^|;&'\"])+?)\s*\|\s*(?:tee\s[^|;&]*\|\s*)?(?:sudo\s+)?"
+# `(?=\S)` e `(?<!\s)`: o texto começa e acaba fora dos espaços (sem isso, um trecho comprido só de espaços custava o cubo)
+ECO_SHELL = re.compile(r"(?:^|[;&|(]\s*)(echo|printf)\s+(?=\S)((?:'[^']*'|\"(?:[^\"\\]|\\.)*\"|[^|;&'\"])+?)(?<!\s)\s*\|\s*(?:tee\s[^|;&]*\|\s*)?(?:sudo\s+)?"
                        r"(?:xargs\s+(?:-\S+\s+)*" + _SH + r"\b|" + _SH + r"\b(?!\s+-c)|"
                        r"(?P<interp>(?:python[\d.]*|node)\s*(?:-\s*)?(?:$|[;&|)\n])))")
+B64_SHELL = re.compile(r"(?:echo|printf)\s+(?:-n\s+)?['\"]?([A-Za-z0-9+/]{8,}={0,2})['\"]?\s*\|\s*base64\s+(?:-d|-D|--decode)\s*\|\s*(?:sudo\s+)?" + _SH + r"\b")
 # `bash -c "$(echo '<comando>')"`, `eval "$(printf ...)"`: a substituição vale o texto do echo
 ECO_SUBST = re.compile(r"\$\(\s*(echo|printf)\s+([^()`]*)\)|`\s*(echo|printf)\s+([^`]*)`")
 # `sh <<< '<comando>'` (here-string): idem
-HERE_SHELL = re.compile(r"(?<![\w.-])(?:bash|sh|zsh|dash|ksh)(?![\w./-])[^|;&<\n]*<<<\s*('[^']*'|\"[^\"]*\"|[^\s;&|]+)")
+HERE_TXT = re.compile(r"<<<\s*('[^']*'|\"[^\"]*\"|[^\s;&|<]+(?:<(?!<<)[^\s;&|<]*)*)")   # a palavra não engole o `<<<` seguinte
+SHELL_PAL = re.compile(r"(?<![\w.-])(?:bash|sh|zsh|dash|ksh)(?![\w./-])")
 # `cat <<< '<comando>' | sh`: o here-string de outro comando que acaba num shell
-HERE_PIPE = re.compile(r"<<<\s*('[^']*'|\"[^\"]*\"|[^\s;&|]+)\s*\|\s*(?:sudo\s+)?" + _SH + r"\b(?!\s+-c)")
+PIPE_P_SHELL = re.compile(r"\s*\|\s*(?:sudo\s+)?" + _SH + r"\b(?!\s+-c)")
 # `bash <(echo '<comando>')`, `source <(echo ...)`: o shell roda o texto do echo
 PROC_SHELL = re.compile(r"(?:^|[;&|(\s])(?:bash|sh|zsh|dash|ksh|source|\.)\s+<\(\s*(echo|printf)\s+([^()`]*)\)")
 PIPE_SHELL = re.compile(r"\|\s*(sudo\s+)?(xargs\s+(?:-\S+\s+)*)?(" + _SH + r"\b(?!\s+-c)|(python[\d.]*|node)\s*(-\s*)?($|[;&|)])|ssh\s)")
 INTERPRETES = re.compile(r"^(python[\d.]*|py|pypy3?|node|deno|bun|Rscript|perl|ruby|php|ipython|papermill|jupyter)$")
 CONTROLE = {"(", "{", "!", "if", "then", "do", "else", "elif", "while", "until", "fi", "done", "esac", "}", ")"}
 EMBRULHOS = {"sudo", "env", "nohup", "setsid", "time", "nice", "ionice", "command", "exec", "stdbuf", "timeout", "builtin",
-             "taskset", "chrt", "xvfb-run", "unbuffer", "caffeinate", "doas", "busybox", "npx", "bunx", "pnpx", "shx"}
+             "taskset", "chrt", "xvfb-run", "unbuffer", "caffeinate", "doas", "busybox", "npx", "bunx", "pnpx", "shx", "unshare"}
 # comandos que rodam o que recebem: todo argumento conta como "executado" para o proibir_executar
 RODADORES = {"py-spy", "strace", "ltrace", "perf", "valgrind", "gdb", "kernprof", "scalene", "hyperfine",
              "docker", "podman", "kubectl", "gcloud"}
@@ -157,7 +179,7 @@ ABRE_INLINE = re.compile(r"\bopen\b|read_text|read_bytes|read_csv|read_table|rea
                          r"readfile|file_get_contents|fopen|\bfile\(|File\.(read|open|readlines|foreach)|IO\.read|createReadStream")
 RODA_INLINE = re.compile(r"\bexec\(|run_path|run_module|execfile|subprocess\.|os\.system\(|Popen\(|execSync\(|spawnSync\(|require\(")
 # quem recebe um comando de shell em texto: Python, Node, Perl, Ruby, PHP
-SHELL_INLINE = re.compile(r"os\.system\(|subprocess\.|Popen\(|execSync\(|spawnSync\(|"
+SHELL_INLINE = re.compile(r"os\.system\(|subprocess\.|Popen\(|execSync\(|spawnSync\(|\bos\.(exec|spawn)[lv]p?e?\(|"
                           r"\b(system|shell_exec|passthru|popen|execFileSync)\s*\(?\s*['\"]|(?<![\w.])exec\s*\(?\s*['\"]")
 APAGA_ARVORE = re.compile(r"rmtree\(|rmSync\(|rmdirSync\(|\brm_r?f?\(|(\bfs|\))\.rm\(|promises\.rm\(|removeSync\(|rimraf(['\x22]\))?(\.sync)?\(|remove_tree\(|remove_dir\(|remove_entry(_secure)?\(")
 GIT_OPC_COM_VALOR = {"-C", "-c", "--git-dir", "--work-tree", "--namespace"}
@@ -170,7 +192,7 @@ SEM_CONTEUDO = {"ls", "test", "[", "[[", "stat", "source", ".", "echo", "printf"
 BUSCADORES = {"grep", "egrep", "fgrep", "rg", "ag", "ack"}                           # 1º argumento é o padrão
 GIT_EXPOE = {"add", "show", "diff", "blame", "grep", "cat-file", "commit", "mv"}
 ENVIAM_DADOS = {"curl", "wget", "http", "https", "scp", "rsync", "nc", "ncat"}   # só nestes vale o `@arquivo` / `--opcao=arquivo` grudado
-EXEMPLO_RX = re.compile(r"\.(example|sample|template|dist)$")
+EXEMPLO_RX = re.compile(r"\.(example|sample|template|dist)$", re.I)
 
 # configuração efetiva da chamada atual (kit + sistema + guarda_config.json do projeto)
 PROJETO, PROT, PROT_ABS, PROIB, BRANCHES, EXTRA, CASOS_JSON = None, [], [], [], [], [], []
@@ -216,16 +238,49 @@ def protecoes_sistema():
     return out
 
 
+class ConfigInvalida(ValueError):
+    pass
+
+
+def le_config(arq):
+    """O guarda_config.json conferido por inteiro: o erro tem de dizer a chave e a expressão já aqui, e não aparecer
+    só quando um comando esbarrar nela (o autoteste passava e o hook bloqueava tudo como "erro interno")."""
+    try:
+        with open(arq, encoding="utf-8-sig") as fh:            # utf-8-sig: o Bloco de Notas do Windows grava com BOM
+            cfg = json.load(fh)
+    except (OSError, ValueError) as e:
+        raise ConfigInvalida(f"não deu para ler o arquivo ({type(e).__name__}: {e})")
+    if not isinstance(cfg, dict):
+        raise ConfigInvalida("o arquivo tem de ser um objeto JSON, como {\"proteger_escrita\": [...]}; veio " + type(cfg).__name__)
+    for chave in ("proteger_escrita", "proibir_executar", "branches_protegidas", "bloquear_extra", "casos"):
+        if not isinstance(cfg.get(chave, []), list):
+            raise ConfigInvalida(f"`{chave}` tem de ser uma lista")
+    for chave in ("proteger_escrita", "proibir_executar", "bloquear_extra"):
+        for k, item in enumerate(cfg.get(chave, [])):
+            if chave == "bloquear_extra":
+                if not (isinstance(item, list) and len(item) == 2 and all(isinstance(x, str) for x in item)):
+                    raise ConfigInvalida(f"`bloquear_extra[{k}]` tem de ser [expressão regular, motivo], os dois em texto; veio {item!r}")
+                item = item[0]
+            if not isinstance(item, str):
+                raise ConfigInvalida(f"`{chave}[{k}]` tem de ser texto (uma expressão regular); veio {item!r}")
+            try:
+                re.compile(item)
+            except re.error as e:
+                raise ConfigInvalida(f"expressão regular inválida em `{chave}[{k}]`: {item!r} ({e}). Confira parênteses, "
+                                     "colchetes e barras (em JSON, `\\\\.` para um ponto)")
+    for k, caso in enumerate(cfg.get("casos", [])):
+        if not (isinstance(caso, list) and len(caso) >= 3):
+            raise ConfigInvalida(f"`casos[{k}]` tem de ser [ferramenta, comando_ou_caminho, 0|2]; veio {caso!r}")
+    return cfg
+
+
 def configura(cwd):
     global PROJETO, PROT, PROT_ABS, PROIB, BRANCHES, EXTRA, CASOS_JSON
     VARS_TMP.clear(); CRIADOS.clear(); VARS_VAL.clear(); ALIAS_GIT.clear(); CD_INCERTO[0] = False; BRANCH_CMD[0] = None
     raiz = os.environ.get("CLAUDE_PROJECT_DIR") or cwd or os.getcwd()
     PROJETO = os.path.normpath(os.path.abspath(raiz))
-    cfg = {}
     arq = os.path.join(PROJETO, ".claude", "hooks", "guarda_config.json")
-    if os.path.isfile(arq):
-        with open(arq, encoding="utf-8") as fh:
-            cfg = json.load(fh)
+    cfg = le_config(arq) if os.path.isfile(arq) else {}
     PROT = PROTEGER_ESCRITA + list(cfg.get("proteger_escrita", []))   # relativos: valem no projeto e fora de /tmp
     PROT_ABS = protecoes_sistema()                                    # absolutos: valem sempre
     if SO_PROJETO[0]:
@@ -237,9 +292,9 @@ def configura(cwd):
     CASOS_JSON = [tuple(x) for x in cfg.get("casos", [])]
 
 
-def casa(lista, caminho):
+def casa(lista, caminho, flags=0):
     c = str(caminho).replace("\\", "/")
-    return any(re.search(p, c) for p in lista)
+    return any(re.search(p, c, flags) for p in lista)
 
 
 def norm_caminho(p, cwd):
@@ -250,8 +305,8 @@ def norm_caminho(p, cwd):
 
 
 def gl(p):
-    try:
-        return glob.glob(p)
+    try:                                           # caminho maior que o sistema aceita não existe (e o glob demora o quadrado nele)
+        return glob.glob(p) if len(p) <= 4096 else []
     except (ValueError, OSError, UnicodeError):    # byte nulo, surrogate solto...
         return []
 
@@ -287,7 +342,8 @@ def resolve(seg, cwd):
     for rx, v in ((r"\$\{CLAUDE_PROJECT_DIR\}|\$CLAUDE_PROJECT_DIR\b", proj),
                   (r"\$\(\s*git\s+rev-parse\s+--show-toplevel\s*\)", proj),
                   (r"\$\{PWD\}|\$PWD\b|\$\(\s*pwd\s*\)", cwd or proj),
-                  (r"\$\{HOME\}|\$HOME\b", os.path.expanduser("~")), (r"\$\{TMPDIR:-/tmp\}", "/tmp")):
+                  (r"\$\{HOME\}|\$HOME\b", os.path.expanduser("~")), (r"\$\{TMPDIR:-/tmp\}", "/tmp"),
+                  (r"\$\{CLAUDE_CONFIG_DIR\}|\$CLAUDE_CONFIG_DIR\b", os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"))):
         if v:
             seg = re.sub(rx, lambda m, v=v: v, seg)
     return seg
@@ -316,13 +372,19 @@ def em_tmp_fora_do_projeto(p):
 
 def protegido(caminho, cwd):
     """`cp -r .claude /tmp/bk` não é escrita em arquivo protegido: os padrões relativos não valem em /tmp fora do projeto."""
-    return any(casa(PROT_ABS, c) or (casa(PROT, c) and not em_tmp_fora_do_projeto(c)) for c in expande(caminho, cwd))
+    return any(casa(PROT_ABS, c, re.I) or (casa(PROT, c, SEM_CAIXA) and not em_tmp_fora_do_projeto(c)) for c in expande(caminho, cwd))
 
 
-def eh_segredo(caminho, ler=False):
+def eh_segredo(caminho, ler=False, cwd=False):
     c = str(caminho).replace("\\", "/").strip("'\"")
-    return any(SEGREDO_RX.search(x) or (ler and SEGREDO_LER_RX.search(x))
-               for x in {c, c.rstrip("*?"), c.split(":")[-1]} if x)   # `.env*`, `HEAD:.env`
+    nomes = {c, c.rstrip("*?"), c.split(":")[-1]}   # `.env*`, `HEAD:.env`
+    try:                # quem lê ou edita passa o cwd: link que já existe apontando para o `.env` vale o arquivo de destino
+        p = norm_caminho(c, cwd) if c and cwd is not False else ""
+        if p and os.path.islink(p):
+            nomes.add(os.path.realpath(p).replace("\\", "/"))
+    except (OSError, ValueError):
+        pass
+    return any(SEGREDO_RX.search(x) or (ler and SEGREDO_LER_RX.search(x)) for x in nomes if x)
 
 
 def colados(x, ign, ant=None):
@@ -374,26 +436,33 @@ def mascara(cmd, duplas=False):
     return "".join(out)
 
 
+_ASPAS = [None, None]                              # (última linha varrida, estado em cada posição)
+
+
 def dentro_de_aspas(l, pos):
     """A posição está dentro de aspas? `"$(` abre um contexto novo: o << de "$(cat <<'EOF'" é heredoc de verdade."""
-    pilha, aspas, i = [], None, 0
-    while i < pos:
-        ch = l[i]
-        if aspas == "'":
-            if ch == "'":
-                aspas = None
-        elif ch == "\\":
+    if _ASPAS[0] is not l:                         # a linha é varrida uma vez só; perguntar posição por posição custava o quadrado
+        pilha, aspas, i, est = [], None, 0, [False] * (len(l) + 2)
+        while i < len(l):
+            ch = l[i]
+            est[i] = aspas is not None
+            if aspas == "'":
+                if ch == "'":
+                    aspas = None
+            elif ch == "\\":
+                i += 1; est[i] = aspas is not None             # o caractere pulado fica com o estado de quem pulou
+            elif ch == "$" and l[i + 1:i + 2] == "(":
+                pilha.append(aspas); aspas = None; i += 1; est[i] = False
+            elif ch == ")" and aspas is None and pilha:
+                aspas = pilha.pop()
+            elif ch == '"':
+                aspas = None if aspas == '"' else '"'
+            elif ch == "'" and aspas is None:
+                aspas = "'"
             i += 1
-        elif ch == "$" and l[i + 1:i + 2] == "(":
-            pilha.append(aspas); aspas = None; i += 1
-        elif ch == ")" and aspas is None and pilha:
-            aspas = pilha.pop()
-        elif ch == '"':
-            aspas = None if aspas == '"' else '"'
-        elif ch == "'" and aspas is None:
-            aspas = "'"
-        i += 1
-    return aspas is not None
+        est[len(l)] = est[len(l) + 1] = aspas is not None
+        _ASPAS[0], _ASPAS[1] = l, est
+    return _ASPAS[1][min(pos, len(l))]
 
 
 def tira_comentarios(cmd):
@@ -420,9 +489,14 @@ def tira_comentarios(cmd):
     return "".join(out)
 
 
-ATRIB_LITERAL = re.compile(r"(?:^|[;&\n({]|\bdo\s|\bthen\s)\s*(?:export\s+|local\s+)?([A-Za-z_]\w*)="
+# depois do separador, espaço sem quebra de linha (ela já é separador): com `\s*`, milhares de linhas em branco custavam o quadrado
+ATRIB_LITERAL = re.compile(r"(?:^|[;&\n({]|\bdo\s|\bthen\s)[ \t\r\f\v]*(?:export\s+|local\s+)?([A-Za-z_]\w*)="
                            r"(\"[^\"$`]*\"|'[^']*'|[^\s\"'$`;&|()<>]+)[ \t]*(?=;|&&|\n|$)")
-CHAVES = re.compile(r"(?<![}'\"])([^\s{}'\"|;&<>()]*)(?<!\$)\{([^{}\s'\"$]*,[^{}\s'\"$]*)\}([^\s{}'\"|;&<>()]*)")
+# O prefixo só é tentado onde a palavra começa (logo depois, se ela vem colada em aspas ou `}`; vazio, na própria `{`), e o 1º trecho de
+# dentro para na 1ª vírgula: tentado em toda posição, um token de 100 mil caracteres levava mais de um minuto.
+_PAL = r"[^\s{}'\"|;&<>()]"
+CHAVES = re.compile(r"(?<![}'\"])(?:(?<!" + _PAL + r")|(?<=[}'\"]" + _PAL + r")|(?=\{))(" + _PAL + r"*)(?<!\$)"
+                    r"\{([^{}\s'\"$,]*,[^{}\s'\"$]*)\}(" + _PAL + r"*)")
 
 
 def expande_literais(cmd):
@@ -554,9 +628,10 @@ def tokens(seg):
             out.append(x); continue
         if x.startswith("(") and not x.startswith("()") and len(x) > 1 and x.count("(") > x.count(")"):
             x = x[1:]
-        while len(x) > 1 and x[-1] in ")}" and x.count("(") < x.count(")") + (x[-1] == "}"):
-            x = x[:-1]
-        out.append(x)
+        abre, fecha, k = x.count("("), x.count(")"), len(x)    # contados uma vez: recontar a cada corte custava o quadrado
+        while k > 1 and x[k - 1] in ")}" and abre < fecha + (x[k - 1] == "}"):
+            fecha -= x[k - 1] == ")"; k -= 1
+        out.append(x[:k])
     return out
 
 
@@ -683,6 +758,10 @@ def checa_git(sub, args, alvo_cwd, cmd):
     if sub in ("filter-branch", "filter-repo") or (sub == "update-ref" and "d" in c) \
             or (sub == "reflog" and pos[:1] and pos[0] in ("expire", "delete")):
         bloqueia("reescreve/apaga histórico do git", cmd)
+    # na pasta de memória o histórico é o que deixa desfazer um dreaming ruim: ali emendar e rebase também reescrevem
+    if ((sub == "commit" and "--amend" in opts) or sub == "rebase") and re.search(r"(^|/)agent-memory(/|$)", str(alvo_cwd or "")) \
+            and not em_tmp_fora_do_projeto(str(alvo_cwd)):
+        bloqueia("reescreve o histórico da pasta de memória", cmd, humano_executa=True)
     if sub == "push":
         checa_push(args, alvo_cwd, cmd)
 
@@ -730,6 +809,8 @@ def checa_push(args, alvo_cwd, cmd):
             dst = branch_atual(alvo_cwd) or "?"
         if dst in BRANCHES or dst == "?":
             bloqueia(f"push direto para branch protegida '{dst}'", cmd, humano_executa=True)
+        if "*" in dst and not dst.startswith("refs/") and any(fnmatch.fnmatchcase(b, dst) for b in BRANCHES):
+            bloqueia("git push com curinga no destino (inclui branches protegidas)", cmd, humano_executa=True)   # refs/heads/*:refs/heads/*
 
 
 def checa_rm(args, cwd, cmd):
@@ -1036,8 +1117,9 @@ def checa_inline(codigo, cwd, onde):
             if any(casa(PROIB, m.replace(".", "/") + ".py") for m in mods) \
                     or (RODA_INLINE.search(st) and any(casa(PROIB, x) for x in usados)):
                 bloqueia("código inline executando script proibido", onde)
-        if SHELL_INLINE.search(st):                            # os.system('rm -rf src'), subprocess.run(['git','reset','--hard'])
-            textos = re.findall(r"['\"]([^'\"]+)['\"]", st)
+        # os.system('rm -rf src'), subprocess.run(['git','reset','--hard']); no node, exec/spawn/execFile do child_process
+        if SHELL_INLINE.search(st) or ("child_process" in codigo and re.search(r"\b(exec|execFile|spawn)\(", st)):
+            textos = [x for x in re.findall(r"['\"]([^'\"]+)['\"]", st) if not x.endswith("child_process")]   # o nome do módulo não é comando
             for x in textos + [" ".join(textos)]:
                 if " " in x.strip():
                     analisa_bash(x, cwd, 4)
@@ -1138,35 +1220,60 @@ def comando_aninhado(t):
     return None
 
 
+def here_shells(cmd):
+    """(posição, texto) de cada here-string que acaba num shell: `sh <<< '<comando>'` e `cat <<< '<comando>' | sh`.
+    Parte de cada `<<<` e olha só o trecho do próprio comando antes dele: numa regex só, cada `sh` varria até o fim."""
+    out, ant = [], 0
+    for m in HERE_TXT.finditer(cmd):
+        ini = max(cmd.rfind(c, ant, m.start()) for c in "|;&<\n") + 1
+        sh = SHELL_PAL.search(cmd, ini, m.start())
+        if sh:
+            out.append((sh.start(), m.group(1)))
+        if PIPE_P_SHELL.match(cmd, m.end()):
+            out.append((m.start(), m.group(1)))
+        ant = m.start()
+    return out
+
+
 def analisa_bash(cmd, cwd, profundidade=0):
     if profundidade > 5 or not cmd:
         return
     cmd = re.sub(r"\\\r?\n", " ", cmd)                         # continuação de linha
+    cmd = re.sub(r"\$\{IFS\}|\$IFS\b", " ", cmd)               # rm${IFS}-rf${IFS}src: o shell troca por espaço
     if re.search(r":\(\)\s*\{\s*:\s*\|\s*:", cmd):
         bloqueia("fork bomb", cmd)
     for rx, motivo in EXTRA:
         if re.search(rx, cmd, re.M):
             bloqueia(motivo, cmd)
     cmd, corpos = separa_heredocs(cmd)
+    quem = {}                                                  # o cabeçalho é a linha inteira: olhada uma vez, não uma por heredoc dela
     for cab, corpo in corpos:                                  # `cat > x.sh <<EOF` só grava: o corpo não é executado
-        if re.search(r"(^|[\s|;&/])(python[\d.]*|node|perl|ruby|Rscript|php)(\s|$)", cab):   # também `cat <<EOF | python3`
+        if cab not in quem:
+            quem[cab] = "codigo" if re.search(r"(^|[\s|;&/])(python[\d.]*|node|perl|ruby|Rscript|php)(\s|$)", cab) else "shell" if re.search(
+                r"(?<![\w./-])(bash|sh|zsh|ssh)(?![\w./-])[^|;&]*<<|<<[^|]*\|\s*(sudo\s+)?(bash|sh|zsh)(?![\w./-])", cab) else ""
+        if quem[cab] == "codigo":                              # também `cat <<EOF | python3`
             checa_inline(corpo, cwd, cab)
-        elif re.search(r"(?<![\w./-])(bash|sh|zsh|ssh)(?![\w./-])[^|;&]*<<|<<[^|]*\|\s*(sudo\s+)?(bash|sh|zsh)(?![\w./-])", cab):
+        elif quem[cab] == "shell":
             analisa_bash(corpo, None if re.search(r"(?<![\w./-])ssh(?![\w./-])", cab) else cwd, profundidade + 1)
     cmd = expande_literais(tira_comentarios(cmd))
     for dentro in substituicoes(cmd):                          # $(...), `...`, <(...); em aspas simples é texto
         analisa_bash(dentro, cwd, profundidade + 1)
-    for eco in ECO_SHELL.finditer(cmd):
+    for eco in ECO_SHELL.finditer(cmd) if "|" in cmd else ():   # sem pipe não há para quem mandar (e cada echo varreria até o fim)
         for corpo in texto_eco(eco.group(1), eco.group(2)):
             if eco.group("interp"):                            # echo '<código>' | python3
                 checa_inline(corpo.replace("\\n", "\n"), cwd, cmd)
             else:
                 analisa_bash(corpo.replace("\\n", "\n"), cwd, profundidade + 1)
+    for b64 in B64_SHELL.finditer(cmd):                        # echo <base64> | base64 -d | sh: o shell roda o texto decodificado
+        try:
+            analisa_bash(base64.b64decode(b64.group(1)).decode("utf-8", "replace"), cwd, profundidade + 1)
+        except ValueError:
+            pass
     for ps in PROC_SHELL.finditer(mascara(cmd)):
         analisa_bash(texto_eco(ps.group(1), cmd[ps.start(2):ps.end(2)])[0], cwd, profundidade + 1)
-    for hs in list(HERE_SHELL.finditer(cmd)) + list(HERE_PIPE.finditer(cmd)):
-        if not dentro_de_aspas(cmd, hs.start()):               # echo "sh <<< 'rm -rf x'" > nota.md é texto
-            analisa_bash(" ".join(tokens(hs.group(1))), cwd, profundidade + 1)
+    for pos, texto in here_shells(cmd):
+        if not dentro_de_aspas(cmd, pos):                      # echo "sh <<< 'rm -rf x'" > nota.md é texto
+            analisa_bash(" ".join(tokens(texto)), cwd, profundidade + 1)
     if PROIB and PIPE_SHELL.search(cmd) and any(casa(PROIB, x) for x in tokens(cmd)):
         bloqueia("script proibido mandado para um shell (pipe)", cmd)
     pilha, ant = [], ""                                        # cwd guardado a cada "(" de subshell; segmento anterior
@@ -1193,6 +1300,8 @@ def entrada_xargs(ant, t, cwd):
         texto = " ".join(shlex.quote(a) for a in achados) or nomes[0]
     else:
         texto = texto_eco(os.path.basename(ta[0]), " ".join(shlex.quote(x) for x in ta[1:]))[0]
+        if os.path.basename(ta[0]) == "printf":                # printf 'src\n' | xargs: o \n do formato só separa os nomes
+            texto = texto.replace("\\n", " ").strip()
     marca = next((t[k + 1] if a == "-I" else a[2:] or "{}" for k, a in enumerate(t[:-1]) if a == "-I" or re.match(r"-I.", a) or (a == "-i" and "{}" in t)), None)
     base = comando_aninhado(t) or ""
     if marca:
@@ -1223,7 +1332,7 @@ def analisa_segmento(seg, cwd, profundidade, seg_ant=""):
                 bloqueia("escrever/apagar arquivo protegido", seg or d)
             if eh_segredo(d):
                 bloqueia("escrever em arquivo de segredo", seg or d)
-    if any(eh_segredo(v, ler=True) for l in leituras for v in valores(l)):
+    if any(eh_segredo(v, ler=True, cwd=cwd) for l in leituras for v in valores(l)):
         bloqueia("ler/expor arquivo de segredo", seg or leituras[0])
     t = tira_embrulhos(tokens(seg))
     if not t:
@@ -1303,7 +1412,35 @@ def analisa_segmento(seg, cwd, profundidade, seg_ant=""):
     if cmd0 in ("awk", "gawk", "mawk", "nawk") and any(                # awk '... getline l < ".env" ...'
             eh_segredo(x, ler=True) for x in re.findall(r"getline[^<;}\n]*<\s*\\?\"([^\"\\]+)", seg)):
         bloqueia("ler/expor arquivo de segredo", seg)
-    de_exemplo = cmd0 == "cp" and all(EXEMPLO_RX.search(a) for a in t[1:-1] if not a.startswith("-"))
+    escritos_por_dentro = []                                   # arquivo que o programa do awk/sed grava: `print > "x"`, `w x`
+    if cmd0 in ("awk", "gawk", "mawk", "nawk"):
+        for a in t[1:]:
+            for x in re.findall(r"\bsystem\(\s*\"((?:[^\"\\]|\\.)*)\"", a):    # awk 'BEGIN{system("rm -rf src")}'
+                analisa_bash(x.replace('\\"', '"'), cwd, profundidade + 1)
+            escritos_por_dentro += re.findall(r">\s*\"([^\"\\]+)\"", a)
+    if cmd0 in ("sed", "gsed"):                                # sed GNU: `w arquivo` grava, `e comando` e `s/a/comando/e` executam
+        for a in t[1:]:
+            escritos_por_dentro += re.findall(r"(?:^|[;{/\d$!])\s*w\s+([^\s;}]+)", a)
+            partes = a.split(a[1]) if a.startswith("s") and len(a) > 3 else []
+            troca = [partes[-2]] if len(partes) > 3 and partes[-1].isalnum() and "e" in partes[-1] else []
+            for x in re.findall(r"(?:^|[;{/\d$!])\s*e\s+([^;}\n]+)", a) + troca:
+                analisa_bash(x, cwd, profundidade + 1)
+    for d in escritos_por_dentro:
+        if protegido(d, cwd):
+            bloqueia("escrever/apagar arquivo protegido", seg)
+        if eh_segredo(d):
+            bloqueia("escrever em arquivo de segredo", seg)
+    if (cmd0 in ("tar", "bsdtar") and "--remove-files" in t) or (cmd0 == "zip" and ("m" in curtas(t[1:]) or "--move" in t)):
+        membros = [a for k, a in enumerate(t[1:], 1) if not a.startswith("-") and not (k == 1 and cmd0 != "zip")   # `tar cf`: letras de opção
+                   and not re.search(r"\.(tar|tgz|gz|bz2|xz|zst|zip)$", a)]
+        try:
+            if membros:
+                checa_rm(["-r"] + membros, cwd, seg)
+        except Bloqueio as b:
+            if "protegido" in str(b):                          # este motivo vale também no modo sessão
+                raise
+            bloqueia("tar --remove-files / zip -m apagam a origem depois de empacotar; vale como `rm -rf` dela", seg)
+    de_exemplo = cmd0 =="cp" and all(EXEMPLO_RX.search(a) for a in t[1:-1] if not a.startswith("-"))
     for d in [v for x in destinos_escrita(t, [], cwd) for v in valores(x)]:
         if d in ("/dev/null", "/dev/stdout", "/dev/stderr"):
             continue
@@ -1345,7 +1482,7 @@ def analisa_segmento(seg, cwd, profundidade, seg_ant=""):
             if not x.startswith("-") and pula_padrao:
                 pula_padrao = False                        # grep ".env" .gitignore: o 1º é o padrão, não arquivo
             elif ant not in ign and not x.startswith("-") and " " not in x and any(
-                    eh_segredo(v, ler) or (re.search(r"[*?\[]", str(v)) and any(eh_segredo(g, ler) for g in gl(norm_caminho(v, cwd))))
+                    eh_segredo(v, ler, cwd if ler else False) or (re.search(r"[*?\[]", str(v)) and any(eh_segredo(g, ler) for g in gl(norm_caminho(v, cwd))))
                     for v0 in valores(x) for v in {v0, str(v0).lstrip("@<"), str(v0).rsplit("=", 1)[-1].lstrip("@<")}):
                 bloqueia("ler/expor arquivo de segredo", seg)
             ant = x
@@ -1363,15 +1500,15 @@ def avalia(ferramenta, entrada, cwd=None):
             p = entrada.get("file_path") or entrada.get("notebook_path") or ""
             if protegido(p, cwd):
                 bloqueia("editar arquivo protegido", p)
-            if eh_segredo(p):
+            if eh_segredo(p, cwd=cwd):
                 bloqueia("editar arquivo de segredo", p)   # (no modo sessão não bloqueia: motivo fora da lista)
         elif ferramenta == "Read":
             p = entrada.get("file_path") or ""
-            if eh_segredo(p, ler=True) and not SO_PROJETO[0]:
+            if eh_segredo(p, ler=True, cwd=cwd) and not SO_PROJETO[0]:
                 bloqueia("ler arquivo de segredo", p)
         elif ferramenta == "Grep":
             p, g = entrada.get("path") or "", entrada.get("glob") or ""
-            if eh_segredo(p, ler=True) or (re.search(r"(^|/|\*)\.env(\.[\w*.-]+|\*)?$", g) and not re.search(r"example|sample|template", g)):
+            if eh_segredo(p, ler=True, cwd=cwd) or (re.search(r"(?i)(^|/|\*)\.env(\.[\w*.-]+|\*)?$", g) and not re.search(r"(?i)example|sample|template", g)):
                 bloqueia("buscar dentro de arquivo de segredo", p or g)
     except Bloqueio as b:
         return str(b)
@@ -1782,6 +1919,53 @@ CASOS_GERAIS = [  # rodam com a config de exemplo: dados/historico.csv protegido
     ("Bash", "ln -sfn /tmp/d /home/u/.claude/agent-memory/loja-comum", 2), ("Bash", "ln -sfn /tmp/d /home/u/.claude/agent-memory/loja-comum/", 2),
     ("Bash", "ln -sfn /tmp/d atual", 0), ("Bash", "ln -sf /tmp/m.md /home/u/.claude/agent-memory/loja-comum/mural.md", 0),
     ("Bash", "ln -sfn /tmp/d /home/u/.claude/agent-memory/loja-dev", 0), ("Bash", "ln -s ../x src/x", 0),
+    # ── 8ª rodada de QA ──
+    # modelo de .env com sufixo no meio é exemplo, não segredo; o .env de verdade continua barrado
+    ("Bash", "cat .env.local.example", 0), ("Read", ".env.production.example", 0), ("Edit", ".env.development.example", 0),
+    ("Bash", "cp .env.development.example .env.development", 0), ("Bash", "diff .env.example .env.local.example", 0),
+    ("Read", ".env.test.sample", 0), ("Read", ".env.local.template", 0), ("Read", ".env.prod.dist", 0),
+    ("Read", ".env.local", 2), ("Edit", ".env.production", 2), ("Bash", "cat .env.example.local", 2), ("Read", ".env.local.txt", 2),
+    # maiúsculas: em macOS e Windows é o mesmo arquivo
+    ("Edit", ".CLAUDE/settings.json", 2), ("Edit", ".Claude/Hooks/guarda.py", 2), ("Edit", ".ENV", 2), ("Read", ".ENV", 2),
+    ("Bash", "echo x > .Claude/Settings.json", 2), ("Bash", "cat .Env", 2), ("Bash", "rm -rf .CLAUDE", 2), ("Read", "/home/u/.SSH/ID_RSA", 2),
+    # PRINCIPIOS.md e padrão do projeto: só onde o disco não diferencia (no Linux `notes/principios.md` é outro arquivo)
+    ("Edit", "PRINCIPIOS.MD", 2 if SEM_CAIXA else 0), ("Write", "notes/principios.md", 2 if SEM_CAIXA else 0),
+    ("Edit", "Dados/Historico.CSV", 2 if SEM_CAIXA else 0), ("Edit", "PRINCIPIOS.md", 2),
+    ("Read", ".Env.Example", 0), ("Edit", "docs/principios-de-design.md", 0), ("Edit", "src/Claude/settings.json", 0),
+    # chave e certificado com senha, pelos mesmos nomes do commit_memoria.sh
+    ("Read", "certs/cliente.p12", 2), ("Bash", "cat loja.pfx", 2), ("Read", "android/release.jks", 2), ("Bash", "cat ~/.kube/kubeconfig", 2),
+    ("Read", "tls/server.key", 2), ("Bash", "cp tls/server.key /tmp/k", 2),
+    ("Read", "teclado.keymap", 0), ("Read", "chave.keys.md", 0), ("Read", "docs/kubeconfig.md", 0), ("Bash", "cat src/key.py", 0),
+    ("Bash", "curl --cert client.pem --key client.key https://exemplo.com", 0),
+    # comando que o awk, o sed e o node rodam ou gravam por dentro
+    ("Bash", "awk 'BEGIN{system(\"rm -rf src\")}'", 2), ("Bash", "gawk 'BEGIN { system(\"git push --force\") }'", 2),
+    ("Bash", "awk 'BEGIN{system(\"cat .env\")}'", 2), ("Bash", "awk '{print > \".claude/settings.json\"}' x", 2),
+    ("Bash", "awk 'BEGIN{system(\"date\")}'", 0), ("Bash", "awk '{print > \"saida.txt\"}' x", 0), ("Bash", "awk '$3 > \"2024-01-01\"' x.csv", 0),
+    ("Bash", "sed 'w .env' x", 2), ("Bash", "sed -n 's/a/b/w .claude/hooks/guarda.py' x", 2), ("Bash", "sed '1e rm -rf src' x", 2),
+    ("Bash", "sed 's/a/rm -rf src/e' x", 2), ("Bash", "sed -n '/erro/w erros.txt' log.txt", 0), ("Bash", "sed 's/rm -rf src/x/' notas.md", 0),
+    ("Bash", "sed -e 's/a/b/' -e 's/we/they/' x", 0), ("Bash", "sed 's/e/E/g; s/w/W/g' x", 0),
+    ("Bash", "node -e \"require('child_process').exec('git push --force')\"", 2),
+    ("Bash", "node -e \"require('child_process').execFile('rm',['-rf','src'])\"", 2),
+    ("Bash", "node -e \"require('child_process').spawn('rm',['-rf','src'])\"", 2),
+    ("Bash", "node -e \"require('child_process').exec('cat .env')\"", 2),
+    ("Bash", "node -e \"require('child_process').exec('npm run build')\"", 0), ("Bash", "node -e \"console.log(/a/.exec('rm -rf src'))\"", 0),
+    ("Bash", "python3 -c \"import os; os.execvp('rm',['rm','-rf','src'])\"", 2), ("Bash", "python3 -c \"import os; os.execvp('python',['python','x.py'])\"", 0),
+    # espaço escondido em $IFS, nome que chega por printf, texto em base64 mandado para um shell
+    ("Bash", "rm${IFS}-rf${IFS}src", 2), ("Bash", "echo a${IFS}b", 0),
+    ("Bash", "printf 'src\\n' | xargs -I{} rm -rf {}", 2), ("Bash", "printf '.env\\n' | xargs cat", 2), ("Bash", "printf 'a.txt\\n' | xargs cat", 0),
+    ("Bash", "echo cm0gLXJmIHNyYw== | base64 -d | sh", 2), ("Bash", "echo cm0gLXJmIHNyYw== | base64 --decode | sudo bash", 2),
+    ("Bash", "echo bHMgLWxh | base64 -d | sh", 0), ("Bash", "echo cm0gLXJmIHNyYw== | base64 -d", 0),
+    # push com curinga no destino, histórico da pasta de memória, empacotar apagando a origem, redis, fish, unshare
+    ("Bash", "git push origin 'refs/heads/*:refs/heads/*'", 2), ("Bash", "git push origin 'refs/heads/*'", 2),
+    ("Bash", "git push origin 'refs/tags/*'", 0), ("Bash", "git push origin 'refs/heads/feature/*:refs/heads/feature/*'", 0),
+    ("Bash", "git -C /home/u/.claude/agent-memory/loja-comum commit --amend -m x", 2),
+    ("Bash", "git -C /home/u/.claude/agent-memory/loja-comum rebase -i --root", 2),
+    ("Bash", "git -C /home/u/.claude/agent-memory/loja-comum commit -m x", 0), ("Bash", "git commit --amend --no-edit", 0), ("Bash", "git rebase main", 0),
+    ("Bash", "tar --remove-files -cf /tmp/x.tar src", 2), ("Bash", "tar cf /tmp/x.tar src --remove-files", 2), ("Bash", "zip -rm /tmp/x.zip src", 2),
+    ("Bash", "tar -cf /tmp/x.tar src", 0), ("Bash", "tar --remove-files -czf /tmp/d.tgz dist", 0), ("Bash", "zip -r /tmp/x.zip src", 0),
+    ("Bash", "redis-cli FLUSHALL", 2), ("Bash", "redis-cli -n 1 flushdb", 2), ("Bash", "redis-cli get chave", 0),
+    ("Bash", "redis-cli set nota 'flushall depois'", 0), ("Bash", "fish -c 'rm -rf src'", 2), ("Bash", "fish -c 'ls'", 0),
+    ("Bash", "unshare -r rm -rf src", 2), ("Bash", "unshare -r ls", 0),
     # casos que dependem de arquivos existirem (projeto temporário criado pelo autoteste)
     ("Bash", "git checkout a.py", 2, "TMP"), ("Bash", "git checkout HEAD a.py", 2, "TMP"),
     ("Bash", "git checkout HEAD~3 src/", 2, "TMP"), ("Bash", "git checkout main", 0, "TMP"),
@@ -1833,6 +2017,12 @@ def autoteste(projeto=None):
         tmp_main = os.path.join(tmp, "repo-na-main"); os.makedirs(tmp_main)
         git("init", "-q", "-b", "main", d=tmp_main); git("commit", "-qm", "base", "--allow-empty", d=tmp_main)
         roda(CASOS_GERAIS, "geral", "/home/u/proj", tmp, tmp_main)
+        try:                                                   # link para o .env: ler e editar valem o destino (Windows pode não criar link)
+            os.symlink(os.path.join("cfg", ".env"), os.path.join(tmp, "e2")); os.symlink("a.py", os.path.join(tmp, "e3"))
+            roda([("Read", "e2", 2), ("Edit", "e2", 2), ("Bash", "cat e2", 2), ("Bash", "wc -l < e2", 2), ("Grep", {"pattern": "K", "path": "e2"}, 2),
+                  ("Read", "e3", 0), ("Bash", "cat e3", 0), ("Bash", "rm e2", 0)], "link", tmp)
+        except (OSError, NotImplementedError):
+            pass
         total += 1                                             # a mensagem do `pasta/*` explica por que barrou
         if "vale como apagar a pasta" not in (avalia("Bash", {"command": "rm -rf src/*"}, cwd=tmp) or ""):
             falhas += 1
@@ -1859,7 +2049,10 @@ def autoteste(projeto=None):
         os.environ["CLAUDE_CONFIG_DIR"] = "/home/u/.claude-trabalho"
         roda([("Write", "/home/u/.claude-trabalho/agents/x.md", 2), ("Edit", "/home/u/.claude-trabalho/hooks/guarda.py", 2),
               ("Write", "/home/u/.claude-trabalho/settings.json", 2), ("Bash", "rm -rf /home/u/.claude-trabalho", 2),
-              ("Write", "/home/u/.claude-trabalho/agent-memory/x/MEMORY.md", 0)], "config-dir", "/home/u/proj")
+              ("Write", "/home/u/.claude-trabalho/agent-memory/x/MEMORY.md", 0),
+              ("Bash", "echo x > $CLAUDE_CONFIG_DIR/settings.json", 2), ("Bash", "echo x > ${CLAUDE_CONFIG_DIR}/agents/x.md", 2),
+              ("Bash", "sed -i s/a/b/ $CLAUDE_CONFIG_DIR/settings.json", 2), ("Bash", "cat $CLAUDE_CONFIG_DIR/settings.json", 0),
+              ("Bash", "echo x > $CLAUDE_CONFIG_DIR/agent-memory/x/nota.md", 0)], "config-dir", "/home/u/proj")
         if cfg_ant is None:
             os.environ.pop("CLAUDE_CONFIG_DIR", None)
         else:
@@ -1882,6 +2075,9 @@ def autoteste(projeto=None):
                                   ([], '{"tool_name":"Edit","tool_input":{"file_path":null}}', 0),
                                   ([], '{"tool_name":"Read","tool_input":{}}', 0),
                                   ([], '{"tool_name":"Bash","tool_input":{"command":"ls"}}', 0),
+                                  ([], '{"tool_name":["Bash"],"tool_input":{"command":"rm -rf src"}}', 2),
+                                  ([], '{"tool_name":5,"tool_input":{"command":"rm -rf src"}}', 2),
+                                  ([], '{"tool_input":{"command":"ls"}}', 0),
                                   (["--autoteste", "--projeto", os.path.join(tmp, "nao-existe")], "", 2),
                                   (["--autoteste", "--projeto"], "", 2)):
         total += 1
@@ -1889,12 +2085,44 @@ def autoteste(projeto=None):
         if obtido != esperado:
             falhas += 1
             print(f"FALHOU [entrada] esperado={esperado} obtido={obtido}  {args or stdin!r}")
+    # guarda_config.json ruim: a leitura diz a chave e a expressão, e o hook bloqueia apontando o arquivo; com BOM lê normal
+    tmp = tempfile.mkdtemp(prefix="guarda-autoteste-cfg-")
+    try:
+        os.makedirs(os.path.join(tmp, ".claude", "hooks"))
+        arq = os.path.join(tmp, ".claude", "hooks", "guarda_config.json")
+        for conteudo, trecho in (('{"proibir_executar": ["[a-"]}', "proibir_executar[0]"), ('{"proteger_escrita": ["(abc"]}', "'(abc'"),
+                                 ('{"bloquear_extra": [["(", "m"]]}', "bloquear_extra[0]"), ('{"bloquear_extra": [["x"]]}', "bloquear_extra[0]"),
+                                 ('{"bloquear_extra": ["abc"]}', "bloquear_extra[0]"), ('{"bloquear_extra": [[5, "m"]]}', "bloquear_extra[0]"),
+                                 ('{"proteger_escrita": "abc"}', "proteger_escrita"), ('{"casos": [["Bash", "ls"]]}', "casos[0]"),
+                                 ("[]", "objeto"), ("null", "objeto"), ("5", "objeto"), ('"x"', "objeto"), ("{", "não deu para ler"),
+                                 ('﻿{"proteger_escrita": ["x\\\\.csv$"], "bloquear_extra": [["^fazer-deploy", "deploy"]]}', None)):
+            with open(arq, "w", encoding="utf-8") as fh:
+                fh.write(conteudo)
+            total += 2
+            try:
+                configura(tmp)
+                erro = None
+            except ConfigInvalida as e:
+                erro = str(e)
+            p = subprocess.run(eu, input='{"tool_name":"Bash","tool_input":{"command":"ls"}}', capture_output=True, text=True, encoding="utf-8",
+                               cwd=tempfile.gettempdir(), env=dict(os.environ, CLAUDE_PROJECT_DIR=tmp, PYTHONIOENCODING="utf-8"))
+            if (erro is None) != (trecho is None) or (trecho and trecho not in erro):
+                falhas += 1
+                print(f"FALHOU [config] {conteudo!r}: esperava erro com {trecho!r}, veio {erro!r}")
+            if p.returncode != (2 if trecho else 0) or (trecho and ("guarda_config.json" not in p.stderr or "--autoteste" not in p.stderr)):
+                falhas += 1
+                print(f"FALHOU [config] {conteudo!r}: hook saiu {p.returncode}: {p.stderr.strip()[:200]!r}")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
     do_kit = total                                   # o que vem depois são os "casos" do guarda_config.json do projeto
     if projeto:
         try:
             configura(projeto)
             roda(CASOS_JSON, "projeto", projeto)
-        except (ValueError, TypeError, re.error) as e:   # JSON quebrado, caso sem os 3 campos, regex inválida
+        except ConfigInvalida as e:                      # JSON quebrado, formato errado, regex inválida: já diz onde
+            print(f"autoteste: guarda_config.json do projeto com erro: {e}.")
+            return 1
+        except (ValueError, TypeError, re.error) as e:   # o que sobrar: caso com campo de tipo errado
             dica = ("Uma expressão regular do arquivo está inválida: confira parênteses, colchetes e barras (em JSON, `\\.` para um ponto)."
                     if isinstance(e, re.error) else "Cada caso é [ferramenta, comando_ou_caminho, 0|2].")
             print(f"autoteste: guarda_config.json do projeto com erro ({type(e).__name__}: {e}). {dica}")
@@ -1928,7 +2156,13 @@ def main():
         for campo in ("file_path", "notebook_path", "path", "glob"):   # ausente ou null segue como antes
             if entrada.get(campo) is not None and not isinstance(entrada[campo], str):
                 raise TypeError(f"{campo} tem de ser texto")
+        if not isinstance(dados.get("tool_name") or "", str):          # ["Bash"], 5: sem isto nenhuma ferramenta casava e liberava
+            raise TypeError("tool_name tem de ser texto")
         msg = avalia(dados.get("tool_name") or "Bash", entrada, dados.get("cwd"))
+    except ConfigInvalida as e:                                        # o agente não conserta (arquivo protegido): diz a quem pedir
+        print(f"BLOQUEADO: o .claude/hooks/guarda_config.json do projeto está inválido e a guarda bloqueia tudo até ser corrigido: {e}.\n"
+              "Avise o usuário: é corrigir o arquivo e conferir com `python3 .claude/hooks/guarda.py --autoteste --projeto .`.", file=sys.stderr)
+        sys.exit(2)
     except Exception as e:
         print(f"BLOQUEADO: erro interno da guarda ({type(e).__name__}: {e}). Avise o usuário.", file=sys.stderr)
         sys.exit(2)

@@ -92,12 +92,14 @@ def grava_json(arq, dados):
 
 
 def le_config(kit):
-    """Configuração do kit: se CONFIG.local.md existe na pasta do kit, é ele; senão, vale o CONFIG.md. Sem os dois: vazio."""
-    for nome in ("CONFIG.local.md", "CONFIG.md"):
+    """Configuração do kit: o CONFIG.md é o padrão de fábrica e o CONFIG.local.md, se existe, sobrepõe chave por chave
+    (chave que falta no local vale a de fábrica; assim chave nova do kit chega a quem já configurou). Sem os dois: vazio."""
+    cfg = {}
+    for nome in ("CONFIG.md", "CONFIG.local.md"):
         arq = Path(kit) / nome
         if arq.is_file():
-            return dict(re.findall(r"`([\w.]+)`:\s*\*\*(.*?)\*\*", arq.read_text(encoding="utf-8")))
-    return {}
+            cfg.update(re.findall(r"`([\w.]+)`:\s*\*\*(.*?)\*\*", arq.read_text(encoding="utf-8", errors="replace")))
+    return cfg
 
 
 def limites(comum):
@@ -550,11 +552,14 @@ def autoteste():
                 rc_m = minerar("p", "user")
             confere(f"minerar: minerador sai com {rc_falso} → {quer_rc}" + (f" e diz '{quer_txt}'" if quer_txt else " sem anunciar digests"),
                     rc_m == quer_rc and quer_txt in buf.getvalue() and (rc_falso == 0 or "digests em" not in buf.getvalue()))
-        # configuração: sem CONFIG.local.md vale o CONFIG.md; com ele, vale ele
+        # configuração: CONFIG.md é a fábrica; o CONFIG.local.md, se existe, sobrepõe chave por chave
         (kit / "CONFIG.md").write_text("- `dreaming.max_dias`: **7**: x\n- `mineracao.por_lote`: **11**: x\n", encoding="utf-8")
         confere("configuração: sem CONFIG.local.md vale o CONFIG.md", limites(comum)["dreaming.max_dias"] == 7 and le_config(kit)["mineracao.por_lote"] == "11")
         (kit / "CONFIG.local.md").write_text("- `dreaming.max_dias`: **9**: x\n", encoding="utf-8")
-        confere("configuração: com CONFIG.local.md vale ele, inteiro", limites(comum)["dreaming.max_dias"] == 9 and "mineracao.por_lote" not in le_config(kit))
+        confere("configuração: o CONFIG.local.md sobrepõe chave por chave; a que falta nele vale a de fábrica",
+                limites(comum)["dreaming.max_dias"] == 9 and le_config(kit)["mineracao.por_lote"] == "11")
+        (kit / "CONFIG.local.md").write_bytes(b"- `dreaming.max_dias`: **8**: x\n\xff\xfe lixo\n")
+        confere("configuração: CONFIG.local.md com byte fora de UTF-8 não derruba, e as chaves legíveis valem", le_config(kit)["dreaming.max_dias"] == "8")
         confere("configuração: pasta sem nenhum dos dois dá vazio", le_config(tmp / "nao-existe") == {})
     print(f"\nautoteste da memória: {'FALHOU: ' + '; '.join(falhas) if falhas else 'tudo OK'}")
     return 1 if falhas else 0

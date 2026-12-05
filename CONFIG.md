@@ -1,6 +1,6 @@
 # Configuração do kit
 
-> **Padrão de fábrica do kit.** Não edite este arquivo: o kit nunca o altera, e atualizar o kit o substitui. As suas escolhas ficam no `CONFIG.local.md`, ao lado deste (mesmo formato, fora do git). Regra: se `CONFIG.local.md` existe na pasta do kit, ele é a configuração; senão, vale este arquivo. O Claude lê a configuração no início de toda execução do kit, e o valor dela vale mais do que qualquer número escrito nos guias.
+> **Padrão de fábrica do kit.** Não edite este arquivo: o kit nunca o altera, e atualizar o kit o substitui. As suas escolhas ficam no `CONFIG.local.md`, ao lado deste (mesmo formato, fora do git). Regra: o `CONFIG.local.md` sobrepõe este arquivo chave por chave: vale o que está lá, e a chave que faltar lá vale a daqui. O Claude lê a configuração no início de toda execução do kit, e o valor dela vale mais do que qualquer número escrito nos guias.
 > Formato: `chave`: **valor**, seguido do que a chave faz. Não renomeie as chaves.
 > Você não precisa editar à mão: na primeira vez, o Claude pergunta se você quer configurar (perguntas uma por uma, com explicação, só as que fazem sentido para o projeto) ou usar o padrão de fábrica (tabela no `guias/00-configuracao.md`), e grava no `CONFIG.local.md`. Depois disso ele usa o que está salvo sem perguntar. Para refazer, peça "revisar configuração".
 > O que muda na configuração afeta os **próximos** agentes e dreamings. Agentes já criados não mudam sozinhos: peça "aplique o CONFIG no agente X".

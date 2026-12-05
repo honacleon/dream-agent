@@ -16,7 +16,7 @@ Depois abra uma sessão nova do Claude Code no seu projeto e peça o primeiro ag
 git clone https://github.com/honacleon/dream-agent.git ~/Downloads/criar-agente
 cd ~/Downloads/criar-agente && git checkout "$(git describe --tags --abbrev=0 2>/dev/null || echo main)"   # a última versão publicada; sem nenhuma ainda, a main
 ```
-Para atualizar depois: `git fetch --tags` e `git checkout <versão>`; depois peça ao Claude Code "atualize os agentes" (ou rode `python3 <pasta do kit>/scripts/atualizar.py`) para ver quais agentes da máquina ficaram para trás e levar os scripts novos até eles; o que mudou em cada versão está nas [releases](https://github.com/honacleon/dream-agent/releases). Atualizar não apaga as suas escolhas: elas ficam no `CONFIG.local.md`, fora do git, e o `CONFIG.md` que vem com o kit é só o padrão de fábrica. Os comandos abaixo supõem o kit em `Downloads/criar-agente`; se pôs em outro lugar, troque o caminho.
+Para atualizar depois: `git fetch --tags` e `git checkout <versão>`; depois peça ao Claude Code "atualize os agentes" (ou rode `python3 <pasta do kit>/scripts/atualizar.py`) para ver quais agentes da máquina ficaram para trás e levar os scripts novos até eles; o que mudou em cada versão está nas [releases](https://github.com/honacleon/dream-agent/releases). Atualizar não apaga as suas escolhas: elas ficam no `CONFIG.local.md`, fora do git, e o `CONFIG.md` que vem com o kit é só o padrão de fábrica. Se você editou o `CONFIG.md` numa versão antiga do kit, o git vai reclamar na atualização: copie-o antes para `CONFIG.local.md` (na mesma pasta), rode `git checkout CONFIG.md` e atualize. Os comandos abaixo supõem o kit em `Downloads/criar-agente`; se pôs em outro lugar, troque o caminho.
 ```powershell
 # Windows (PowerShell)
 # junção (não precisa de admin): a skill aponta para esta pasta, então editar aqui já vale
@@ -72,7 +72,7 @@ O resto vira pergunta: nome e e-mail do git quando faltarem (`git.identidade_fal
 |---|---|---|
 | `SKILL.md` | Roteiro que o Claude segue: os modos (criar, diagnosticar, manutenção, sugerir, dreaming, configuração) e as 8 fases da criação (0 a 7) | humano |
 | `PRINCIPIOS.md` | Regras inegociáveis, herdadas por todo agente (edite para as suas) | **humano** |
-| `CONFIG.md` | Os botões no padrão de fábrica: modelos, nº de sessões, memória, dreaming, tetos de gasto, modo teste. As suas escolhas ficam ao lado, no `CONFIG.local.md` (fora do git), que vale no lugar dele quando existe | **humano** (o `CONFIG.local.md`) |
+| `CONFIG.md` | Os botões no padrão de fábrica: modelos, nº de sessões, memória, dreaming, tetos de gasto, modo teste. As suas escolhas ficam ao lado, no `CONFIG.local.md` (fora do git), que sobrepõe este chave por chave (o que faltar lá vale o daqui) | **humano** (o `CONFIG.local.md`) |
 | `guias/00..07` | Como criar: configuração, ler projeto, minerar, entrevistar, autonomia, memória, dreaming, checklist | humano |
 | `guias/08-diagnosticar.md` | Raio-x de qualquer agente (15 itens) e tunagem para o padrão do kit, preservando as regras de negócio | humano |
 | `guias/10-sugerir.md` | Descobre agentes que valem a pena a partir do seu histórico (ou responde que nada vale) | humano |

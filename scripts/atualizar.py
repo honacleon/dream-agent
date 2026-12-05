@@ -10,7 +10,7 @@ Não mexe no texto dos agentes: as partes novas do template entram pela manuten�
 "Sincronizar"), numa sessão do Claude Code na pasta. O relatório diz quais agentes precisam.
 Nunca commita na branch padrão (main/master) nem por cima de mudança não commitada.
 """
-import argparse, os, re, shutil, subprocess, sys, tempfile
+import argparse, contextlib, io, os, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
 KIT = Path(__file__).resolve().parent.parent
@@ -90,8 +90,9 @@ def aplicar(p: Path) -> int:
     if repo and s["branch"] in ("", "main", "master"):
         print(f"{p}: branch {s['branch'] or '(HEAD solto)'}: não commito aqui. Abra uma branch e rode de novo.")
         return 2
-    if repo and ql._git(p, "status", "--porcelain", "--", *s["velhos"])[1].strip():
-        print(f"{p}: {', '.join(s['velhos'])} com mudança não commitada; commite ou descarte antes.")
+    sujos = [d for d in s["velhos"] if repo and ql._git(p, "status", "--porcelain", "--", d)[1].strip()]
+    if sujos:
+        print(f"{p}: {', '.join(sujos)} com mudança não commitada; commite ou descarte antes.")
         return 2
     guarda_antes = {d: (p / d).read_bytes() for d in s["velhos"]}
     for kit_nome, dest in COPIAS.items():
@@ -129,6 +130,7 @@ def autoteste() -> int:
         (proj / ".claude" / "agents" / "p-dev.md").write_text("---\nname: p-dev\n---\nmemoria.py novidades\n<!-- criar-agente v1 | x -->\n", encoding="utf-8")
         (proj / ".claude" / "agents" / "outro.md").write_text("sem marca", encoding="utf-8")
         (proj / ".claude" / "hooks" / "memoria.py").write_text("velho", encoding="utf-8")
+        (proj / ".claude" / "hooks" / "guarda.py").write_text("velho", encoding="utf-8")
         shutil.copy2(KIT / "scripts" / "commit_memoria.sh", proj / ".claude" / "hooks" / "commit_memoria.sh")
         for cmd in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-q", "-m", "i"]):
             assert ql._git(proj, *cmd)[0] == 0, cmd
@@ -136,7 +138,7 @@ def autoteste() -> int:
         achadas = pastas([proj, tmp / "link", tmp / "nao-existe"])
         assert achadas == [proj], achadas
         s = situacao(proj)
-        assert s["agentes"] == ["p-dev"] and s["velhos"] == [".claude/hooks/memoria.py"], s
+        assert s["agentes"] == ["p-dev"] and s["velhos"] == [".claude/hooks/guarda.py", ".claude/hooks/memoria.py"], s
         assert s["texto"] == {"p-dev": [PARTES["## Como escrever para o usuário"]]}, s["texto"]
         assert s["principal"] == proj
         rel = relatorio([s])
@@ -144,7 +146,10 @@ def autoteste() -> int:
         assert aplicar(proj) == 2 and (proj / ".claude" / "hooks" / "memoria.py").read_text() == "velho"  # main: recusa
         assert ql._git(proj, "checkout", "-q", "-b", "agentes")[0] == 0
         (proj / ".claude" / "hooks" / "memoria.py").write_text("mexido", encoding="utf-8")
-        assert aplicar(proj) == 2  # mudança não commitada: recusa
+        saida = io.StringIO()
+        with contextlib.redirect_stdout(saida):
+            assert aplicar(proj) == 2  # mudança não commitada: recusa
+        assert "memoria.py com mudança" in saida.getvalue() and "guarda.py" not in saida.getvalue(), saida.getvalue()  # só o sujo
         assert ql._git(proj, "checkout", "-q", "--", ".")[0] == 0
         assert aplicar(proj) == 0 and _igual(proj / ".claude" / "hooks" / "memoria.py", KIT / "scripts" / "memoria.py")
         assert ql._git(proj, "status", "--porcelain")[1].strip() == "" and "scripts do kit" in ql._git(proj, "log", "-1", "--format=%s")[1]

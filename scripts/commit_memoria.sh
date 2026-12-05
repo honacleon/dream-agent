@@ -106,16 +106,27 @@ while IFS= read -r -d '' f; do
     continue
   fi
   # além dos tokens de formato conhecido, o que o minerar_sessoes.py remove: JWT, Bearer, URL com usuário e senha
-  if grep -Eq -e '-----BEGIN [A-Z ]*PRIVATE KEY-----' -e 'sk-ant-[A-Za-z0-9_-]{20,}' -e 'sk-[A-Za-z0-9]{32,}' -e 'gh[pousr]_[A-Za-z0-9]{30,}' \
+  # (Google OAuth, Stripe, SendGrid, npm, GitLab, Authorization: Basic, Token <40 hex>.) Na URL, senha que é palavra de
+  # exemplo (postgres://user:senha@host/db) não conta; marcador (<…>, ${…}, $VAR, ***) já fica de fora pelo primeiro caractere.
+  if grep -Eq -e '-----BEGIN [A-Z ]*PRIVATE KEY( BLOCK)?-----' -e 'sk-ant-[A-Za-z0-9_-]{20,}' -e 'sk-[A-Za-z0-9]{32,}' -e 'gh[pousr]_[A-Za-z0-9]{30,}' \
        -e 'github_pat_[A-Za-z0-9_]{30,}' -e 'AKIA[0-9A-Z]{16}' -e 'xox[baprs]-[A-Za-z0-9-]{10,}' -e 'AIza[0-9A-Za-z_-]{35}' \
        -e 'eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}' -e '[Bb]earer +[A-Za-z0-9._~+/-]{16,}' \
-       -e '://[^[:space:]/:@]+:[^][:space:]/@$<{*[][^[:space:]/@]*@' -- "$repo/$f" 2>/dev/null; then
+       -e 'ya29\.[A-Za-z0-9_-]{20,}' -e '[sr]k_live_[A-Za-z0-9]{10,}' -e 'SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}' \
+       -e 'npm_[A-Za-z0-9]{36}' -e 'glpat-[A-Za-z0-9_-]{20,}' -e '[Tt]oken +[0-9a-fA-F]{40}' \
+       -e '[Aa]uthorization[^[:alnum:]]{1,6}[Bb]asic +[A-Za-z0-9+/=]{16,}' -- "$repo/$f" 2>/dev/null \
+     || grep -Eo -e '://[^[:space:]/:@]*:[^][:space:]/@$<{*[][^[:space:]/@]*@' -- "$repo/$f" 2>/dev/null \
+       | grep -Eivq ':(senha|password|passwd|pass|pwd|secret|segredo|x{3,}|changeme|example|exemplo)@$'; then
     suspeitos="$suspeitos"$'\n'"  $f (parece conter um token ou chave)"
-  # shortcut: `senha=valor`, `senha: valor`, `senha = "valor"` só contam com valor colado (sem espaço) de 6+ caracteres que misture
-  # letra e número; assim "a senha fica no cofre", "senha: veja o cofre", `password: str`, max_tokens=4096 e api_key=settings.API_KEY
-  # passam, e senha só de letras também passa. Se vazar uma assim, apertar aqui.
-  elif grep -Eio "(senha|password|passwd|token|secret|segredo|api[_-]?key|access[_-]?key)[a-z0-9_.-]*[\"'*\`]*[[:space:]]*[=:][[:space:]]*[\"'\`]?[^][:space:]\"',;\$<{[][^[:space:]\"',;]{5,}" -- "$repo/$f" 2>/dev/null \
-       | grep -E '[=:].*[0-9]' | grep -Eq '[=:].*[A-Za-z]'; then
+  # shortcut: `senha=valor`, `senha: valor`, `senha = "valor"`, `senha do banco: valor` só contam com valor colado (sem espaço) de 6+
+  # caracteres que misture letra e número; assim "a senha fica no cofre", "senha: veja o cofre", `password: str`, max_tokens=4096 e
+  # api_key=settings.API_KEY passam, e senha só de letras também passa. `pwd` e `pass` só como palavra inteira (db_pass=, não bypass=).
+  # Valor que é caminho em minúsculas com número só no fim de cada pedaço (secret_ref: vault/kv/app1) é referência, não senha.
+  # Sem sinal (`the password is X`, `senha X`) o valor precisa de 8+. Se vazar uma fora disso, apertar aqui.
+  elif grep -Eio "((senha|password|passwd|token|secret|segredo|api[_-]?key|access[_-]?key)[a-z0-9_.-]*|(^|[^a-z0-9])(pwd|pass)([_.-][a-z0-9_.-]*)?)( +[^[:space:]=:]+){0,3}[\"'*\`]*[[:space:]]*[=:][[:space:]]*[\"'\`]?[^][:space:]\"',;\$<{[][^[:space:]\"',;]{5,}" -- "$repo/$f" 2>/dev/null \
+       | grep -Ev "^[^=:]*[=:][[:space:]]*[\"'\`]?/?[a-z_.-]+[0-9]*(/[a-z_.-]+[0-9]*)+/?[\"'\`.)]*\$" \
+       | grep -E '[=:].*[0-9]' | grep -Eq '[=:].*[A-Za-z]' \
+     || grep -Eio "(senha|password|passwd)( +(is|é|eh))? +[\"'\`]?[a-z0-9!@#%^&*+._-]{8,}" -- "$repo/$f" 2>/dev/null \
+       | grep -E '[0-9][^[:space:]]*$' | grep -Eq '[A-Za-z][^[:space:]]*$'; then
     suspeitos="$suspeitos"$'\n'"  $f (parece conter uma senha ou chave com valor)"
   fi
 done < <(git -C "$repo" ls-files -z --others --modified --exclude-standard -- "${ps[@]}" 2>/dev/null)

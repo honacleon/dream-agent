@@ -1,15 +1,17 @@
 # 00 · Configuração guiada
 
-O usuário decide como o kit vai trabalhar, **uma vez**. Regra: **só pergunte o que o projeto torna necessário.** Antes de ler o projeto vão só as duas perguntas que mudam a leitura; o resto vem depois da leitura, e o que o projeto não tem (custo, remote, experimentos, git) recebe um valor seguro sem pergunta (seção "O que o projeto dispensa"). Muita gente não sabe o que é "esforço", "escopo de memória" ou "dreaming", então **você explica cada item em linguagem simples, sugere um valor e pergunta uma coisa por vez**. As respostas são gravadas no `CONFIG.md`.
+O usuário decide como o kit vai trabalhar, **uma vez**. Regra: **só pergunte o que o projeto torna necessário.** Antes de ler o projeto vão só as duas perguntas que mudam a leitura; o resto vem depois da leitura, e o que o projeto não tem (custo, remote, experimentos, git) recebe um valor seguro sem pergunta (seção "O que o projeto dispensa"). Muita gente não sabe o que é "esforço", "escopo de memória" ou "dreaming", então **você explica cada item em linguagem simples, sugere um valor e pergunta uma coisa por vez**. As respostas são gravadas no `CONFIG.local.md`.
+
+**Onde a configuração mora.** Regra única: se `CONFIG.local.md` existe na pasta do kit, ele é a configuração; senão, vale o `CONFIG.md` (o padrão de fábrica). Toda leitura deste guia ("valor atual", `configuracao.feita`, configuração salva) segue essa regra. Toda gravação vai no `CONFIG.local.md`: se ele ainda não existe, crie-o copiando o `CONFIG.md` inteiro e só então mude os valores. **Nunca altere o `CONFIG.md`.**
 
 ## Como perguntar
 - **Uma pergunta por chamada** da ferramenta de perguntas (sem a ferramenta: uma pergunta em texto por vez, opções numeradas). Nunca agrupe.
 - O texto da pergunta já traz a explicação (2–3 frases, sem jargão; se usar um termo técnico, explique). O usuário pode estar vendo só a caixa da pergunta.
-- Opção recomendada primeiro, com "(Recomendado)" e o porquê em uma frase. O valor atual do `CONFIG.md` aparece marcado como "(atual)".
+- Opção recomendada primeiro, com "(Recomendado)" e o porquê em uma frase. O valor atual da configuração aparece marcado como "(atual)".
 - Use o projeto quando ajudar: "este projeto chama APIs pagas, então…".
 - Diga em que ponto está, contando só o que vai ser perguntado de fato: antes da leitura, "Pergunta 1 de 2 (antes de eu ler o projeto)"; depois, "Pergunta 3 de N", com N = essenciais que sobraram depois dos pulos ("ajustar tudo": some as avançadas do Passo 3).
 - Se o usuário responder "tanto faz" ou "não sei": aplique a recomendada e siga.
-- Grave cada resposta no `CONFIG.md` **na hora**, trocando só o valor em negrito da chave (exceto no modo "só para este agente": aí vai para a ficha).
+- Grave cada resposta no `CONFIG.local.md` **na hora**, trocando só o valor em negrito da chave (exceto no modo "só para este agente": aí vai para a ficha).
 
 ## Passo 1: primeira pergunta
 Quando esta pergunta roda: em qualquer modo, se `configuracao.feita` = `nao`; em "revisar configuração", sempre.
@@ -21,19 +23,19 @@ Antes de qualquer outra pergunta, uma única escolha. O texto da pergunta explic
 Opções, nesta ordem (em "revisar configuração" com `configuracao.feita` já com data: a opção 3 vem primeiro e só ela leva "(Recomendado)"; tire o rótulo da opção 1 e comece o texto da pergunta por "Você já tem uma configuração salva (resumo acima)."):
 1. **Configurar eu mesmo (Recomendado)**: o agente fica do seu jeito. Até 11 perguntas, uma por vez; as que o projeto não precisa são puladas. → Passo 2.
 2. **Usar o padrão**: mais rápido, bom para criar um agente agora e ajustar depois. → Passo 1b.
-3. **Usar minha configuração salva**: só aparece se `configuracao.feita` no `CONFIG.md` for diferente de `nao` (uma data, com ou sem "(padrão)"). Antes da pergunta, mostre um resumo de 6 linhas do que está salvo. → não grava nada, não repete o resumo e não pergunta do `cleanupPeriodDays`: vá direto ao fim do Passo 4 ("para onde ir").
+3. **Usar minha configuração salva**: só aparece se `configuracao.feita` na configuração for diferente de `nao` (uma data, com ou sem "(padrão)"). Antes da pergunta, mostre um resumo de 6 linhas do que está salvo. → não grava nada, não repete o resumo e não pergunta do `cleanupPeriodDays`: vá direto ao fim do Passo 4 ("para onde ir").
 4. **Ajustar tudo, incluindo as avançadas**: todas as chaves, cerca de 40 perguntas. → Passo 2 e depois Passo 3.
 
-Se o usuário disser em texto livre "só para este agente": a base é a configuração salva (na primeira vez, aplique antes o padrão de fábrica, Passo 1b). Pergunte em texto "o que você quer diferente neste agente?" (dê 4 ou 5 exemplos: onde fica a memória, modelo, tetos de gasto, agente de projeto ou global), ache as chaves correspondentes e pergunte só essas, uma por vez. Depois vá ao fim do Passo 4. As respostas valem só agora: anote-as na ficha, seção "Configuração desta execução"; elas têm precedência sobre o `CONFIG.md` até o fim desta criação, e o `CONFIG.md` não muda.
+Se o usuário disser em texto livre "só para este agente": a base é a configuração salva (na primeira vez, aplique antes o padrão de fábrica, Passo 1b). Pergunte em texto "o que você quer diferente neste agente?" (dê 4 ou 5 exemplos: onde fica a memória, modelo, tetos de gasto, agente de projeto ou global), ache as chaves correspondentes e pergunte só essas, uma por vez. Depois vá ao fim do Passo 4. As respostas valem só agora: anote-as na ficha, seção "Configuração desta execução"; elas têm precedência sobre a configuração salva até o fim desta criação, e a configuração salva não muda.
 
 ## Passo 1b: aplicar o padrão
-1. Grave no `CONFIG.md` os valores da tabela "Padrão de fábrica" abaixo, trocando só o valor em negrito de cada chave.
+1. Grave no `CONFIG.local.md` os valores da tabela "Padrão de fábrica" abaixo, trocando só o valor em negrito de cada chave.
 2. Grave `configuracao.feita`: **<data de hoje> (padrão)**.
-3. Mostre em 5 linhas o que ficou valendo e diga: "Para mudar depois, peça 'revisar configuração do criar-agente' ou edite o CONFIG.md."
+3. Mostre em 5 linhas o que ficou valendo e diga: "Para mudar depois, peça 'revisar configuração do criar-agente' ou edite o CONFIG.local.md."
 4. Vá para o Passo 4 (só a parte do `cleanupPeriodDays` e "para onde ir").
 
 ## Padrão de fábrica
-Valores usados quando o usuário escolhe "Usar o padrão". Esta tabela não muda quando o `CONFIG.md` muda: é a referência fixa. Quem escolhe o padrão quer rapidez, por isso a entrevista do agente fica só nas perguntas obrigatórias. Para mudar o padrão de fábrica, edite aqui.
+Valores usados quando o usuário escolhe "Usar o padrão". Esta tabela não muda quando a sua configuração muda: é a referência fixa, e o `CONFIG.md` do kit traz estes mesmos valores. Quem escolhe o padrão quer rapidez, por isso a entrevista do agente fica só nas perguntas obrigatórias. Para mudar o padrão de fábrica, edite aqui e no `CONFIG.md`.
 
 | Chave | Padrão |
 |---|---|
@@ -115,7 +117,7 @@ Quando perguntar cada uma:
 
 5. **Moeda e gasto por ação sem perguntar** (`autonomia.moeda` + `autonomia.teto_por_acao`)
    Explique: "Alguns agentes usam coisas pagas (APIs, nuvem, outros modelos). Até este valor por ação ele decide sozinho; acima, ele te pergunta antes."
-   Opções: US$ 10 (Recomendado) · US$ 1 · US$ 50 · Nunca gastar sem perguntar (0). A moeda fica como está no `CONFIG.md` (`autonomia.moeda`); se o usuário responder em outra moeda (ex.: "50 reais"), grave o número e a moeda dele. Se a resposta for 0: grave também `autonomia.teto_por_dia` = 0 e pule a pergunta 6.
+   Opções: US$ 10 (Recomendado) · US$ 1 · US$ 50 · Nunca gastar sem perguntar (0). A moeda fica como está na configuração (`autonomia.moeda`); se o usuário responder em outra moeda (ex.: "50 reais"), grave o número e a moeda dele. Se a resposta for 0: grave também `autonomia.teto_por_dia` = 0 e pule a pergunta 6.
 
 6. **Gasto máximo por dia sem perguntar** (`autonomia.teto_por_dia`)
    Explique: "Proteção contra muitas ações pequenas que somadas viram uma conta grande. Ao chegar neste total no dia, ele passa a perguntar."
@@ -151,7 +153,7 @@ Pergunta sobre algo que o projeto não tem é ruído. Levante quatro sinais, com
 
 Sondagem rápida (quando não houve fases 1 e 2): os dois comandos git, mais uma busca por SDKs e serviços pagos nos manifests e no `.env.example`. Experimentos ficam como "não".
 
-| Sinal | Pergunta que some | Grava no `CONFIG.md` (só na primeira configuração) | Vale para o agente (ficha, em toda criação) |
+| Sinal | Pergunta que some | Grava no `CONFIG.local.md` (só na primeira configuração) | Vale para o agente (ficha, em toda criação) |
 |---|---|---|---|
 | sem custo | 5 e 6; item 6 da entrevista | `autonomia.teto_por_acao` e `teto_por_dia` = 0 | teto 0 (mesmo que o CONFIG tenha outro valor), "Recursos com custo: nenhum", seção Dinheiro do agente em uma linha, sem `custos.md` |
 | sem remote | 7 | `autonomia.push_e_pr` = `pergunta` | push/PR fica 🟠, sem confirmar na entrevista |
@@ -164,17 +166,17 @@ Regras:
 - **Avise uma vez, sem ser pergunta**, na abertura da entrevista (ou no resumo do Passo 4): "Não encontrei serviços pagos nem remote neste projeto, então não perguntei sobre gasto nem push: gasto fica em 0 (ele sempre pergunta) e push pede sua confirmação. Se estiver errado, me diga." Se o usuário corrigir, faça a pergunta normalmente.
 
 ## Passo 3: avançadas (só se escolheu "Ajustar tudo")
-Uma por vez, mesmo formato, para as demais chaves do `CONFIG.md`: `modelo.julgamento`, `modelo.agente_padrao`, `esforco.agente_padrao`, `mineracao.por_lote`, `mineracao.corte_mensagem`, `mineracao.minimo_paralelo`, `mineracao.reter_historico_dias`, `sugestao.escopo`, `sugestao.sessoes`, `sugestao.minimo_sessoes`, `sugestao.nota_minima`, `sugestao.max`, `entrevista.perguntas_por_rodada`, `memoria.limite_memory_md`, `memoria.nunca_esquecer_max`, `memoria.promover_apos`, `memoria.diario`, `memoria.git`, `memoria.commit_automatico`, `memoria.commit_em_branch_teste`, `git.identidade_faltando`, `dreaming.max_sessoes`, `dreaming.aplicar_sozinho`, `autonomia.tentativas_erro`, `autonomia.guarda`, `autonomia.guarda_sessao`, `teste.palavras`, `agente.prefixo`, `agente.local`, `agente.prompt_max_linhas`, `agente.idioma`. Explique cada uma com base na descrição que está ao lado dela no `CONFIG.md`. Chave de número ou de lista: ofereça o valor atual e duas alternativas razoáveis (metade e dobro, ou a lista sem/com um item); o usuário pode digitar outro. Em qualquer pergunta, se o valor atual não estiver entre as opções, acrescente-o como opção "(atual)". A opção recomendada das avançadas é o valor atual do `CONFIG.md` (marque "(atual, Recomendado)"), exceto quando o projeto pedir outra coisa e você disser por quê.
+Uma por vez, mesmo formato, para as demais chaves do `CONFIG.md`: `modelo.julgamento`, `modelo.agente_padrao`, `esforco.agente_padrao`, `mineracao.por_lote`, `mineracao.corte_mensagem`, `mineracao.minimo_paralelo`, `mineracao.reter_historico_dias`, `sugestao.escopo`, `sugestao.sessoes`, `sugestao.minimo_sessoes`, `sugestao.nota_minima`, `sugestao.max`, `entrevista.perguntas_por_rodada`, `memoria.limite_memory_md`, `memoria.nunca_esquecer_max`, `memoria.promover_apos`, `memoria.diario`, `memoria.git`, `memoria.commit_automatico`, `memoria.commit_em_branch_teste`, `git.identidade_faltando`, `dreaming.max_sessoes`, `dreaming.aplicar_sozinho`, `autonomia.tentativas_erro`, `autonomia.guarda`, `autonomia.guarda_sessao`, `teste.palavras`, `agente.prefixo`, `agente.local`, `agente.prompt_max_linhas`, `agente.idioma`. Explique cada uma com base na descrição que está ao lado dela no `CONFIG.md`. Chave de número ou de lista: ofereça o valor atual e duas alternativas razoáveis (metade e dobro, ou a lista sem/com um item); o usuário pode digitar outro. Em qualquer pergunta, se o valor atual não estiver entre as opções, acrescente-o como opção "(atual)". A opção recomendada das avançadas é o valor atual da configuração (marque "(atual, Recomendado)"), exceto quando o projeto pedir outra coisa e você disser por quê.
 
 ## Passo 4: fechar
 - Grave `configuracao.feita`: **<data de hoje>** (não grave se a escolha foi "só para este agente" ou "usar minha configuração salva").
-- Mostre um resumo de 5–8 linhas do que ficou decidido (incluindo o que foi aplicado sem pergunta e por quê) e diga que dá para mudar depois pedindo "revisar configuração" ou editando o `CONFIG.md`.
+- Mostre um resumo de 5–8 linhas do que ficou decidido (incluindo o que foi aplicado sem pergunta e por quê) e diga que dá para mudar depois pedindo "revisar configuração" ou editando o `CONFIG.local.md`.
 - Se `cleanupPeriodDays` não está no `settings.json` da pasta de configuração **desta sessão** (`${CLAUDE_CONFIG_DIR:-~/.claude}/settings.json`; confira com `echo $CLAUDE_CONFIG_DIR`), pergunte (uma pergunta) se pode adicionar `"cleanupPeriodDays": <mineracao.reter_historico_dias>`. Explique: "O Claude Code apaga conversas com mais de 30 dias. Isso faz ele guardar por mais tempo, e o histórico é o que deixa os agentes bons."
-- **Onde acompanhar os agentes** (`quadro.usar`): no modo **criar**, se `quadro.usar` = `perguntar` **e o projeto ainda não tem quadro** (`<projeto>/.claude/quadro.json` não existe), faça esta pergunta, qualquer que tenha sido o caminho acima, e anote na ficha (vale para o projeto; o `CONFIG.md` não muda). Se o projeto já tem quadro, o agente novo herda: não pergunte. Explique: "Depois de criados, os agentes trabalham e você acompanha como um gerente: o que precisa de você, o que cada um está fazendo, o que vem a seguir e o que já ficou pronto. Onde você quer ver isso?" Opções, da mais simples para a mais completa:
+- **Onde acompanhar os agentes** (`quadro.usar`): no modo **criar**, se `quadro.usar` = `perguntar` **e o projeto ainda não tem quadro** (`<projeto>/.claude/quadro.json` não existe), faça esta pergunta, qualquer que tenha sido o caminho acima, e anote na ficha (vale para o projeto; a configuração não muda). Se o projeto já tem quadro, o agente novo herda: não pergunte. Explique: "Depois de criados, os agentes trabalham e você acompanha como um gerente: o que precisa de você, o que cada um está fazendo, o que vem a seguir e o que já ficou pronto. Onde você quer ver isso?" Opções, da mais simples para a mais completa:
   - **Uma página no meu computador (HTML)** (Recomendado quando não há `gh` logado): abre no navegador e se atualiza sozinha. Só leitura: para pedir algo você fala com o agente no Claude Code, como hoje. Sem conta, sem login.
   - **Página com pedidos (local)**: a mesma página, ligada por um comando no terminal, onde você também **pede tarefas, responde dúvidas e aprova o plano** do agente. Com ela ligada, um pedido seu faz o agente trabalhar sozinho numa cópia separada do projeto (nada chega à branch principal sem você). Gasta modelo a cada pedido: **ofereça só se o comando `claude` existe no terminal**, e pergunte em seguida o teto: "Quanto, no máximo, um pedido pode gastar sem você dizer outro valor?" Opções: US$ 5 (Recomendado) · US$ 2 · US$ 10 · outro valor. Anote na ficha como `quadro.teto_pedido`.
   - **Quadro no GitHub** (Recomendado quando há `gh` logado e você quer usar o celular): quadro privado na sua conta, com as mesmas colunas. Você comenta no card e o agente responde ali quando rodar. Cria um repositório privado só para guardar os cards (sem código). **Pule esta opção se `gh auth status` falhar** (guia 00, "O que o projeto dispensa": não ofereça o que o projeto não tem).
   - **Não, só o resumo no terminal.**
-  Com `html`, `local`, `github` ou `nao` no `CONFIG.md`, não pergunte: aplique (no `local`, o teto é o `quadro.teto_pedido` do `CONFIG.md`).
+  Com `html`, `local`, `github` ou `nao` na configuração, não pergunte: aplique (no `local`, o teto é o `quadro.teto_pedido` da configuração).
   Se a resposta for GitHub e `quadro.vigia` = `perguntar`, pergunte também (anote na ficha): "Quer que um vigia rode de 5 em 5 minutos (sem gastar Claude, só o `gh`) para mover o card para Aguardando agente assim que você comentar? Sem ele, o card só muda de coluna quando o agente começar a próxima sessão." Opções: Sim (Recomendado) · Não.
 - **Para onde ir**: pedido "revisar configuração" → pare aqui. Senão, sincronize o `kit-analista` (SKILL.md, passo 2) e volte ao que foi pedido: no modo criar, fase 1 se o projeto ainda não foi lido (caminho "usar o padrão"), senão fase 3; nos outros modos, o guia do modo (08, 09, 10 ou 06).

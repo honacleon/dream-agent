@@ -66,18 +66,37 @@ if [ "$escopo" = "project" ]; then
 fi
 
 # Segredo na memória não vai para o git (guia 05): com arquivo de segredo ou token colado numa nota, NADA é commitado e o
-# ERRO_COMMIT diz qual arquivo. Só olha o que mudou ou é novo; some o segredo, a memória volta a ser commitada sozinha.
+# ERRO_COMMIT diz qual arquivo. O conteúdo só é olhado no que mudou ou é novo; o nome, também no que já está versionado.
+# Some o segredo, a memória volta a ser commitada sozinha.
+nome_de_segredo() {
+  case "$(basename "$1")" in
+    .env.example|.env.sample|.env.template|.env.dist) return 1 ;;
+    .env|.env.*|*.env|id_rsa|id_ed25519|id_ecdsa|*.pem|*.key|.netrc|.pgpass|credentials.json|.credentials.json|.git-credentials|.token|secrets.json|secrets.yml|secrets.yaml|secrets.toml) return 0 ;;
+  esac
+  return 1
+}
 suspeitos=""
+while IFS= read -r -d '' f; do   # commitado antes da trava existir: sem isto passaria calado para sempre
+  [ -f "$repo/$f" ] && nome_de_segredo "$f" \
+    && suspeitos="$suspeitos"$'\n'"  $f (arquivo de segredo que JÁ está no histórico do git. Rode: git -C \"$repo\" rm --cached \"$f\", tire o arquivo da pasta e troque o segredo, que continua nos commits antigos)"
+done < <(git -C "$repo" ls-files -z -- "$spec" 2>/dev/null)
 while IFS= read -r -d '' f; do
   [ -f "$repo/$f" ] || continue
-  case "$(basename "$f")" in
-    .env.example|.env.sample|.env.template|.env.dist) ;;
-    .env|.env.*|*.env|id_rsa|id_ed25519|id_ecdsa|*.pem|*.key|.netrc|.pgpass|credentials.json|.credentials.json|.git-credentials|.token|secrets.json|secrets.yml|secrets.yaml|secrets.toml)
-      suspeitos="$suspeitos"$'\n'"  $f (nome de arquivo de segredo)"; continue ;;
-  esac
+  if nome_de_segredo "$f"; then
+    case "$suspeitos" in *"  $f ("*) ;; *) suspeitos="$suspeitos"$'\n'"  $f (nome de arquivo de segredo)" ;; esac
+    continue
+  fi
+  # além dos tokens de formato conhecido, o que o minerar_sessoes.py remove: JWT, Bearer, URL com usuário e senha
   if grep -Eq -e '-----BEGIN [A-Z ]*PRIVATE KEY-----' -e 'sk-ant-[A-Za-z0-9_-]{20,}' -e 'sk-[A-Za-z0-9]{32,}' -e 'gh[pousr]_[A-Za-z0-9]{30,}' \
-       -e 'github_pat_[A-Za-z0-9_]{30,}' -e 'AKIA[0-9A-Z]{16}' -e 'xox[baprs]-[A-Za-z0-9-]{10,}' -e 'AIza[0-9A-Za-z_-]{35}' -- "$repo/$f" 2>/dev/null; then
+       -e 'github_pat_[A-Za-z0-9_]{30,}' -e 'AKIA[0-9A-Z]{16}' -e 'xox[baprs]-[A-Za-z0-9-]{10,}' -e 'AIza[0-9A-Za-z_-]{35}' \
+       -e 'eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}' -e '[Bb]earer +[A-Za-z0-9._~+/-]{16,}' \
+       -e '://[^[:space:]/:@]+:[^][:space:]/@$<{*[][^[:space:]/@]*@' -- "$repo/$f" 2>/dev/null; then
     suspeitos="$suspeitos"$'\n'"  $f (parece conter um token ou chave)"
+  # shortcut: `senha=valor` só conta com `=` e valor de 6+ caracteres que misture letra e número; assim "a senha fica no cofre",
+  # max_tokens=4096 e api_key=settings.API_KEY passam, e senha só de letras também passa. Se vazar uma assim, apertar aqui.
+  elif grep -Eio "(senha|password|passwd|token|secret|segredo|api[_-]?key|access[_-]?key)[a-z0-9_.-]*[\"']?=[\"']?[^][:space:]\"',;\$<{[][^[:space:]\"',;]{5,}" -- "$repo/$f" 2>/dev/null \
+       | grep -E '=.*[0-9]' | grep -Eq '=.*[A-Za-z]'; then
+    suspeitos="$suspeitos"$'\n'"  $f (parece conter uma senha ou chave com valor)"
   fi
 done < <(git -C "$repo" ls-files -z --others --modified --exclude-standard -- "$spec" 2>/dev/null)
 [ -n "$suspeitos" ] && falha "segredo na memória: NADA foi commitado. Tire o arquivo da pasta ou apague o trecho (na memória anota-se ONDE o segredo fica, nunca o valor) e avise o usuário:$suspeitos"

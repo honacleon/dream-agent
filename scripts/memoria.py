@@ -460,15 +460,25 @@ def autoteste():
             def commita():
                 subprocess.run(["bash", str(sh), mem.name, "user"], stdin=subprocess.DEVNULL, timeout=120)
                 return git(["rev-list", "--count", "HEAD"], cfg / "agent-memory")[1].strip(), (mem / "ERRO_COMMIT").read_text(encoding="utf-8") if (mem / "ERRO_COMMIT").exists() else ""
-            for arq, texto in ((".env", "API=1"), ("nota.md", "token sk-ant-api03-" + "a" * 30)):
+            for arq, texto in ((".env", "API=1"), ("nota.md", "token sk-ant-api03-" + "a" * 30),
+                               ("nota.md", "Authorization: Bearer " + "abcd1234" * 3), ("nota.md", "jwt eyJ" + "a" * 12 + "." + "b" * 12 + "." + "c" * 8),
+                               ("nota.md", "banco: postgres://app:" + "s3nh4forte@db:5432/x"), ("nota.md", "senha=" + "hunter2abc")):
                 n0 = commita()[0]
                 (mem / arq).write_text(texto, encoding="utf-8")
                 n1, erro = commita()
-                confere(f"commit da memória: {arq} com segredo não é commitado", n1 == n0 and arq in erro and "segredo" in erro)
+                confere(f"commit da memória: {arq} com segredo ({texto[:14]}…) não é commitado", n1 == n0 and arq in erro and "segredo" in erro)
                 (mem / arq).unlink()
-            (mem / "nota.md").write_text("- a chave da API fica no .env do projeto\n", encoding="utf-8")
+            (mem / "nota.md").write_text("- a chave da API fica no .env do projeto\n- a senha fica no cofre; o token está no .env do projeto\n"
+                                         "- use max_tokens=4096; Foo(api_key=settings.API_KEY); postgres://app:$DB_PASS@db/x\n", encoding="utf-8")
             n2, erro = commita()
             confere("commit da memória: sem segredo volta a commitar e limpa o erro", int(n2) == int(n0) + 1 and not erro)
+            (mem / ".env").write_text("API=1", encoding="utf-8")   # .env commitado antes da trava existir
+            git(["add", "-f", str(mem / ".env")], cfg / "agent-memory"); git(["commit", "-q", "-m", "antigo"], cfg / "agent-memory")
+            (mem / "nota.md").write_text("- nota nova\n", encoding="utf-8")
+            n3, (n4, erro) = commita()[0], commita()
+            confere("commit da memória: .env já versionado é acusado, com o que fazer", n4 == n3 and "JÁ está no histórico" in erro and "rm --cached" in erro)
+            git(["rm", "-q", "--cached", str(mem / ".env")], cfg / "agent-memory"); (mem / ".env").unlink()
+            confere("commit da memória: tirado o .env do git, volta a commitar", int(commita()[0]) == int(n4) + 1)
             for args, trecho in (([], "uso:"), (["--help"], "uso:"), ([mem.name, "errado"], "escopo inválido")):
                 r = subprocess.run(["bash", str(sh)] + args, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
                 confere(f"commit da memória: chamado com {args or 'nada'} explica o erro e sai com 0", r.returncode == 0 and trecho in r.stderr)
@@ -480,6 +490,13 @@ def autoteste():
         confere("escopo inválido é recusado (1)", r.returncode == 1 and "escopo inválido" in r.stderr)
         confere("escopo inválido no hook não derruba a sessão (0)", eu("gatilho", "p", "errado").returncode == 0)
         confere("comando incompleto continua mostrando o uso (1)", eu("status", "p").returncode == 1)
+        antes = (comum / "dreaming.json").read_text(encoding="utf-8")
+        r = eu("consolidado", "p", "user")
+        confere("consolidado sem a contagem: mostra o uso e não grava nada (1)",
+                r.returncode == 1 and "consolidado <projeto>" in r.stderr and (comum / "dreaming.json").read_text(encoding="utf-8") == antes)
+        antes = (comum / "mural.md").read_text(encoding="utf-8")
+        r = eu("mural", "p-b", "p", "user", "src/api.py", "  ")
+        confere("mural com texto vazio: recusa e não grava linha (1)", r.returncode == 1 and "vazio" in r.stderr and (comum / "mural.md").read_text(encoding="utf-8") == antes)
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             rc_s, rc_c = snapshot("naoexiste", "user"), consolidado("naoexiste", "user", "+0 ~0 -0")
@@ -513,7 +530,11 @@ def main():
             print(f"memoria.py: escopo inválido: '{escopo}' (use user ou project)", file=sys.stderr)
             return 0 if cmd in ("parar", "gatilho") else 1
         if cmd == "novidades": novidades(a[1], a[2], a[3])
-        elif cmd == "mural": mural(a[1], a[2], a[3], a[4], a[5])
+        elif cmd == "mural":
+            if not a[5].strip():
+                print("memoria.py mural: o texto (o que mudou; por quê) veio vazio. Nada gravado.", file=sys.stderr)
+                return 1
+            mural(a[1], a[2], a[3], a[4], a[5])
         elif cmd == "status": print(situacao(a[1], a[2])[1])
         elif cmd == "parar": return parar(a[1], a[2], "sem-trava" in a[3:])
         elif cmd == "gatilho": gatilho(a[1], a[2])
@@ -522,7 +543,10 @@ def main():
         elif cmd == "codigo": codigo(a[1], a[2])
         elif cmd == "minerar": return minerar(a[1], a[2])
         elif cmd == "arquivar-diarios": arquivar_diarios(a[1], a[2])
-        elif cmd == "consolidado": return consolidado(a[1], a[2], a[3] if len(a) > 3 else "+0 ~0 -0")
+        elif cmd == "consolidado":
+            if not a[3].strip():                   # sem a contagem "+N ~M -K" (ou vazia) → uso, nada gravado
+                raise IndexError
+            return consolidado(a[1], a[2], a[3])
         else: raise IndexError
     except IndexError:
         print(__doc__.strip(), file=sys.stderr)

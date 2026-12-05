@@ -314,6 +314,9 @@ def main():
         comum = memdir.parent / f"{slug}-comum"
         if slug not in ("", "auto"):
             (ok if (comum / "dreaming.json").exists() else falha)(f"pasta comum do projeto com dreaming.json ({comum})")
+            if not nome.startswith(slug + "-"):   # o commit da pasta comum e a lista de agentes do projeto acham o agente pelo prefixo
+                falha(f"o nome do agente não começa por '{slug}-': o mural e as regras comuns do projeto nunca seriam commitados "
+                      f"nem contados para este agente. Renomeie para {slug}-<função> (guia 09, renomear)")
             try:
                 ss = json.loads((proj / ".claude/settings.json").read_text(encoding="utf-8")).get("hooks", {}).get("SessionStart", [])
             except Exception:
@@ -414,6 +417,9 @@ def autoteste():
         assert "comentário do molde" not in saida and "Como escrever" not in saida, saida
         saida = valida(fm.format("   # remova o bloco cujo item do CONFIG estiver desligado (autonomia.guarda)", "sem a seção"))[1]
         assert "AVISO  comentário do molde sobrou" in saida and "AVISO  sem a seção '## Como escrever para o usuário'" in saida, saida
+        saida = valida(bom + "rode `memoria.py novidades p-dev outro user` ao começar\n")[1]
+        assert "não começa por 'outro-'" in saida, saida
+        assert "não começa por" not in valida(bom + "rode `memoria.py novidades p-dev p user` ao começar\n")[1]
         rc, saida = valida(bom, "--kit", str(Path(tmp) / "nao-existe"))
         assert rc == 1 and "FALHA  --kit" in saida, saida
         rc, saida = valida(bom, "--projeto", str(Path(tmp) / "nao-existe"))

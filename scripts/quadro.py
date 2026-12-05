@@ -316,6 +316,12 @@ def principal(args: list[str]) -> int:
     if args == ["--autoteste"]:
         return _autoteste()
     try:
+        if args in (["--help"], ["-h"]):   # pedir a ajuda não é erro: mesma mensagem de uso, código 0
+            try:
+                _validar([])
+            except Recusa as r:
+                print(r)
+                return 0
         _validar(args)
         quadro = Quadro(criar=args[0] == "criar")
         if args[0] == "card":

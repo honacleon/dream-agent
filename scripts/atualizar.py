@@ -49,9 +49,20 @@ def pastas(candidatas: list[Path]) -> list[Path]:
     return saida
 
 
+def quadro_github(arq: Path, gh: Path, loc: Path) -> bool:
+    """O quadro do projeto é o do nível github? É, se for igual ao `scripts/quadro.py` do kit ou, diferente dos dois, se tiver
+    mais linhas em comum com ele do que com o `scripts/quadro_local.py`: um quadro velho continua do nível em que nasceu.
+    (O validar_agente.py tem a mesma função: mudou aqui, mude lá.)"""
+    linhas = lambda f: set(f.read_text(encoding="utf-8", errors="replace").splitlines()) if f.is_file() else set()
+    a = linhas(arq)
+    if not a or a == linhas(loc):
+        return False
+    return a == linhas(gh) or len(a & linhas(gh)) > len(a & linhas(loc))
+
+
 def _fonte(p: Path, kit_nome: str, dest: str) -> Path:
     """O script do kit que mora em `dest`. O quadro tem dois: no nível github o projeto usa o `quadro.py`, não o local."""
-    if dest.endswith("quadro.py") and (p / dest).is_file() and "GitHub Projects" in (p / dest).read_text(encoding="utf-8", errors="replace")[:400]:
+    if dest.endswith("quadro.py") and quadro_github(p / dest, KIT / "scripts" / "quadro.py", KIT / "scripts" / "quadro_local.py"):
         return KIT / "scripts" / "quadro.py"
     return KIT / "scripts" / kit_nome
 
@@ -166,6 +177,20 @@ def autoteste() -> int:
         assert situacao(proj)["velhos"] == [] and _fonte(proj, "quadro_local.py", ".claude/quadro.py").name == "quadro.py"
         shutil.copy2(KIT / "scripts" / "quadro_local.py", proj / ".claude" / "quadro.py")
         assert situacao(proj)["velhos"] == [] and _fonte(proj, "quadro_local.py", ".claude/quadro.py").name == "quadro_local.py"
+        # quadro velho (sem a frase do topo e com linhas a menos): continua do nível em que nasceu, nunca é trocado pelo outro
+        q = proj / ".claude" / "quadro.py"
+        velho = lambda nome: "\n".join((KIT / "scripts" / nome).read_text(encoding="utf-8").splitlines()[8:][::2]) + "\n# versão antiga\n"
+        q.write_text(velho("quadro_local.py"), encoding="utf-8")
+        assert situacao(proj)["velhos"] == [".claude/quadro.py"] and _fonte(proj, "quadro_local.py", ".claude/quadro.py").name == "quadro_local.py"
+        q.write_text(velho("quadro.py"), encoding="utf-8")
+        assert "GitHub Projects" not in q.read_text(encoding="utf-8")[:400]
+        assert situacao(proj)["velhos"] == [".claude/quadro.py"] and _fonte(proj, "quadro_local.py", ".claude/quadro.py").name == "quadro.py"
+        assert ql._git(proj, "add", "-A")[0] == 0 and ql._git(proj, "commit", "-q", "-m", "quadro github velho")[0] == 0
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert aplicar(proj) == 0
+        assert _igual(q, KIT / "scripts" / "quadro.py") and not _igual(q, KIT / "scripts" / "quadro_local.py")
+        q.write_text("echo velho\n", encoding="utf-8")  # não se parece com nenhum dos dois: vale o do molde (local)
+        assert _fonte(proj, "quadro_local.py", ".claude/quadro.py").name == "quadro_local.py"
     print("autoteste do atualizar: tudo OK")
     return 0
 

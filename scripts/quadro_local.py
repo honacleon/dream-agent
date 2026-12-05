@@ -1654,6 +1654,8 @@ def _aviso_ruins(q: "Quadro | None") -> str:
 def _tela(painel: "Painel", f: dict[str, str]) -> dict:
     """O que a página do painel mostra para um endereço: a barra lateral, o miolo e o projeto que acabou valendo."""
     p, v, a = f.get("p", ""), f.get("v", "status"), f.get("a", "")
+    if GLOBAIS not in painel.projetos and any((_config() / "agents").glob("*.md")):  # o primeiro agente global criado com o painel ligado
+        painel.projetos[GLOBAIS] = {"raiz": _config(), "quadro": None, "agentes": [], "arquivos": {}}
     if not painel.projetos:
         return {"p": "", "lado": "", "miolo": '<div class="vazio">Nenhum projeto com agentes ou quadro foi encontrado. Crie um agente pelo kit no terminal e religue o painel.</div>'}
     if p not in painel.projetos:
@@ -2726,6 +2728,11 @@ def _autoteste() -> int:
                 _tela(pg, {"p": GLOBAIS, "v": "agentes"})
                 assert pg.projetos[GLOBAIS]["agentes"] == ["glob-b"], pg.projetos[GLOBAIS]["agentes"]
                 (ag_g / "glob-b.md").unlink()
+                del pg.projetos[GLOBAIS]  # painel ligado sem nenhum global: o primeiro criado depois entra sozinho
+                (ag_g / "glob-c.md").write_text("---\nname: glob-c\n---\n# G\n", encoding="utf-8")
+                assert GLOBAIS in _tela(pg, {"p": "so-agentes"})["lado"] and _tela(pg, {"p": GLOBAIS, "v": "agentes"})["p"] == GLOBAIS
+                assert pg.projetos[GLOBAIS]["agentes"] == ["glob-c"]
+                (ag_g / "glob-c.md").unlink()
                 # agente apagado com a página ainda aberta: recusa em português, não erro interno
                 some = so_ag / ".claude" / "agents" / "some.md"
                 some.write_text("---\nname: some\n---\n# S\n\n## Autonomia\nx\n", encoding="utf-8")

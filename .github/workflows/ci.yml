@@ -7,11 +7,16 @@ permissions:
   contents: read
 jobs:
   testes:
-    runs-on: ubuntu-latest
+    name: testes (${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.9", "3.10", "3.13"]
+        python: ["3.10", "3.13"]
+        os: [ubuntu-latest]
+        include:
+          - python: "3.9"   # o runner mais novo já não oferece o 3.9 (é o Python que vem no macOS)
+            os: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

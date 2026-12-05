@@ -37,7 +37,7 @@ SINAIS = {
     "teste": r"\b(s[oó] (quero )?test\w*|test(e|ar|ando|ei|a)\b|experiment\w*|s[oó] pra ver|prova de conceito|poc\b|rascunho|n[aã]o (precisa )?(vira|virar|ser) regra|just (try|test))",
     "preferencia": r"\b(prefiro|gosto (mais )?de|fica melhor|do jeito que|formato|estilo|i prefer|i like)\b",
     "acerto": r"\b(perfeito|exatamente|isso mesmo|[oó]timo|funcionou|show|top|valeu|great|perfect|exactly)\b",
-    "custo": r"(\b(custo\w*|custa\w*|gast\w*|dinheiro|caro|barato|tokens?|cr[eé]ditos?|d[oó]lar\w*|cost\w*|budget|billing)\b|r\$\s?\d|\$\s?\d)",
+    "custo": r"(\b(custo\w*|custa\w*|gast\w*|dinheiro|caro|barato|tokens|cr[eé]ditos?|d[oó]lar\w*|cost\w*|budget|billing)\b|r\$\s?\d|\$\s?\d)",
 }
 SINAIS_RE = {k: re.compile(v, re.I) for k, v in SINAIS.items()}
 RUIDO = re.compile(r"^\s*<(command-|local-command|system-reminder|bash-|user-memory|task-notification|agent-message)|^Caveat:|^Another Claude session sent a message", re.I)
@@ -381,7 +381,7 @@ def main():
     repo = repos[0] if repos else Path.cwd()
     raizes |= {norm(os.path.abspath(x)) for x in a.incluir}
 
-    base = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude")) / "projects"
+    base = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "projects"   # definida mas vazia = não definida
     if not base.exists():
         sys.exit(f"Não achei {base}. Sem histórico local do Claude Code nesta máquina.")
 
@@ -522,6 +522,9 @@ def autoteste():
     assert sinais("Sempre rode os testes antes do commit") == {"regra"}   # "testes" é a suíte do projeto, não experimento
     for s in ("isso foi só um teste", "vou testar uma ideia", "é uma POC", "só testes, não vira regra", "é um experimento"):
         assert "teste" in sinais(s), s
+    assert "custo" not in sinais("meu token ghp_abcdefghijklmnopqrstuvwxyz0123")   # "token" no singular é credencial, não gasto
+    for s in ("isso gasta muitos tokens", "quantos tokens isso usa?"):
+        assert "custo" in sinais(s), s
     with tempfile.TemporaryDirectory() as tmp:
         eu = lambda *args: subprocess.run([sys.executable, os.path.abspath(__file__), "--repo", tmp, "--sem-clones", "--saida", tmp + "/out", *args],
                                           capture_output=True, text=True, env=dict(os.environ, CLAUDE_CONFIG_DIR=tmp))
@@ -534,6 +537,9 @@ def autoteste():
         r = eu("--desde", "2999-01-01")
         assert r.returncode == 3 and "--desde" in r.stderr, r   # nada novo desde a data: avisa o motivo, não é erro
         assert eu("--desde", "nunca").returncode == 0
+        r = subprocess.run([sys.executable, os.path.abspath(__file__), "--repo", tmp, "--sem-clones", "--saida", tmp + "/out2"],
+                           capture_output=True, text=True, env=dict(os.environ, CLAUDE_CONFIG_DIR="", HOME=tmp + "/casa", USERPROFILE=tmp + "/casa"))
+        assert os.path.join(tmp, "casa", ".claude", "projects") in r.stderr, r   # CLAUDE_CONFIG_DIR vazio vale como não definido: procura em ~/.claude
     print("autoteste da mineração: tudo OK")
 
 

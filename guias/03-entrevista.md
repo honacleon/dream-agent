@@ -35,7 +35,7 @@ Modelos, quantidade de sessões, memória, tetos de gasto, push/PR, modo teste e
 9. **Validação**: como o agente prova que acertou? (comando de teste, checagem manual, métrica)
 10. **Modo teste** (já coberta pela 8c; só detalhe se o usuário quiser mudar): confirme `teste.palavras` e `teste.local` ou ajuste para este agente.
 11. **Quando chamar você**: que tipo de situação justifica interromper? E como avisar (só no final, resumo por tarefa…)?
-12. **Escopo da memória** (já coberta pela 8c): proponha `memoria.escopo_padrao`. `user` = só você, sobrevive a worktrees; `project` = compartilhada via git. Agentes do mesmo projeto com escopos diferentes ficam com pastas comuns separadas, e o mural e o dreaming de um não chegam ao outro: recomende o mesmo escopo para todos os agentes do projeto.
+12. **Escopo da memória** (já coberta pela 8c): proponha `memoria.escopo_padrao`. `user` = só você, sobrevive a worktrees; `project` = compartilhada via git. Agentes do mesmo projeto com escopos diferentes ficam com pastas comuns separadas, e o mural e o dreaming de um não chegam ao outro. Os cards e relatórios do quadro ficam todos numa pasta comum só (a do escopo que estiver no `quadro.json`), então com escopos diferentes o quadro e o mural de um agente podem ficar em pastas comuns diferentes. Recomende o mesmo escopo para todos os agentes do projeto.
 13. **Ferramentas**: precisa de MCPs, skills ou outros agentes? Algum ele **não** deve usar?
 14. **Modelo e esforço** (já coberta pela 8c): proponha `modelo.agente_padrao` e `esforco.agente_padrao`, ajustando ao tipo de tarefa. (Recomende pelo tipo de tarefa: análise pesada = opus/high; tarefas repetitivas = sonnet ou haiku.)
 

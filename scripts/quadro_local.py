@@ -105,6 +105,8 @@ def _validar(args: list[str]) -> None:
         return
     if (sub == "pergunta" and len(args) >= 9) or (sub == "responder" and len(args) in (3, 4) and args[2].isdigit()):
         return
+    if sub == "_provar" and len(args) == 3:
+        return
     if sub == "status" and len(args) == 3:
         if not AGENTE.fullmatch(args[1]) or not args[2].strip() or len(args[2]) > 20000:
             raise Recusa(2, "quadro: status <agente> <relatório de 1 a 20000 caracteres>")
@@ -654,6 +656,7 @@ Quanto, por frente de trabalho.
 ## Precisa do dono
 Uma linha por assunto, com a chave do card entre colchetes. Exemplo: [coleta-1234] falta a chave nova do serviço.
 """
+MODELO_ALINHAR = "sonnet"  # manutenção curta e guiada: não precisa do modelo padrão (mais caro) de quem ligou o painel
 TETO_ALINHAR = 2.0  # US$ por clique em "Alinhar": é manutenção curta; passou disso, algo está errado
 
 
@@ -773,6 +776,56 @@ def _gravar_commit(arq: Path, antes: str, depois: str, mensagem: str) -> str:
     return f"gravado, {onde}"
 
 
+def _provar_guarda(config: Path, proj: Path) -> tuple[int, str]:
+    """O autoteste da guarda do projeto com um `guarda_config.json` candidato, numa pasta à parte: o projeto não é tocado."""
+    with tempfile.TemporaryDirectory() as t:
+        (Path(t) / ".claude" / "hooks").mkdir(parents=True)
+        shutil.copy(config, Path(t) / ".claude" / "hooks" / "guarda_config.json")
+        r = subprocess.run([sys.executable, str(proj / ".claude" / "hooks" / "guarda.py"), "--autoteste", "--projeto", t], capture_output=True, text=True,
+                           timeout=300, check=False, stdin=subprocess.DEVNULL, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})  # fmt: skip
+    return r.returncode, (r.stdout + r.stderr).strip()[-1500:]
+
+
+def _aplicar_alinhamento(proj: Path, alvos: dict[str, Path], antes: dict[str, str], copia: Path, agente: str) -> tuple[bool, str]:
+    """Leva para o projeto as cópias que o modelo mudou, roda o autoteste da guarda e commita. Falhou: tudo volta ao que era."""
+    novos = {n: (copia / n).read_text(encoding="utf-8") for n in alvos if (copia / n).is_file()}
+    mudou = [n for n in alvos if n in novos and novos[n] != antes[n]]
+    if not mudou:
+        return True, "Nenhum arquivo precisou mudar."
+    if "guarda_config.json" in mudou:
+        try:
+            json.loads(novos["guarda_config.json"])
+        except ValueError as erro:
+            return False, f"O `guarda_config.json` proposto não é um JSON válido ({erro}). Nada foi alterado."
+    versiona = _onde(alvos[mudou[0]]).startswith("commit")
+    if versiona and any(_git(proj, "diff", "--quiet", "HEAD", "--", str(alvos[n]))[0] == 1 for n in mudou):
+        return False, "Há alterações sem commit nesses arquivos. Faça o commit delas (ou descarte) e alinhe de novo. Nada foi alterado."
+
+    def volta() -> None:
+        for n in mudou:
+            _gravar(alvos[n], antes[n])
+
+    for n in mudou:
+        _gravar(alvos[n], novos[n])
+    r = subprocess.run([sys.executable, str(proj / ".claude" / "hooks" / "guarda.py"), "--autoteste", "--projeto", str(proj)], capture_output=True, text=True,
+                       timeout=300, check=False, stdin=subprocess.DEVNULL, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})  # fmt: skip
+    if r.returncode != 0:
+        volta()
+        return False, f"O autoteste da guarda falhou com a mudança proposta, então desfiz tudo:\n\n```\n{(r.stdout + r.stderr).strip()[-800:]}\n```"
+    nomes = ", ".join(f"`{alvos[n].relative_to(proj)}`" for n in mudou)
+    if not versiona:
+        return True, f"Aplicado e testado (a pasta não está no git, então não há commit): {nomes}."
+    caminhos = [str(alvos[n]) for n in mudou]
+    rc, saida = _git(proj, "add", "--", *caminhos)
+    if rc == 0:
+        rc, saida = _git(proj, "commit", "-m", f"chore(agentes): alinha a guarda e a marca de {agente} ao texto", "--", *caminhos)
+    if rc != 0:
+        volta()
+        _git(proj, "add", "--", *caminhos)
+        return False, f"Não consegui commitar, então desfiz tudo: {saida[-300:]}"
+    return True, f"Aplicado, testado e commitado: {nomes}."
+
+
 def _memoria_de(arquivo: Path, nome: str) -> Path | None:
     """A pasta de memória do agente, onde quer que o escopo a tenha posto (guia 05)."""
     if not AGENTE.fullmatch(nome) or not nome.strip("."):  # `name: ../../x` no agente apontaria para fora da memória
@@ -873,29 +926,44 @@ class Painel:
         estado = self._arq_alinhar(projeto, agente)
         agora = lambda: datetime.now().strftime("%Y-%m-%d %H:%M")  # noqa: E731
         _gravar(estado, json.dumps({"estado": "rodando", "quando": agora()}))
+        # o Claude Code recusa editar `.claude/` sem ninguém para aprovar, com qualquer permissão (medido): o modelo trabalha em
+        # cópias numa pasta à parte e é o painel que leva para o lugar, testa e commita
+        proj, copia = arq.parents[2], Path(tempfile.mkdtemp(prefix="alinhar-"))
+        alvos = {n: a for n, a in (("guarda_config.json", proj / ".claude" / "hooks" / "guarda_config.json"), (arq.name, arq)) if a.is_file()}
+        antes = {n: a.read_text(encoding="utf-8") for n, a in alvos.items()}
+        for n, texto in antes.items():
+            (copia / n).write_text(texto, encoding="utf-8")
         prompt = (
             f"Você foi acionado pelo painel do kit criar-agente, sem ninguém na frente: não há como perguntar.\n"
             f"Leia {kit}/SKILL.md e {kit}/guias/09-manutencao.md e faça a manutenção dos tipos 'Sincronizar' e 'Ajustar autonomia' "
             f"do agente `{agente}` (arquivo {arq}).\n"
             "O dono acabou de editar esse agente pelo painel: o texto atual do arquivo é a decisão dele. Não mude regra nem frase que ele escreveu.\n"
-            "Deixe coerente com o texto: a guarda do projeto (`.claude/hooks/guarda_config.json`, inclusive os `casos`), os hooks e a marca do kit.\n"
-            "Rode `python3 .claude/hooks/guarda.py --autoteste`. Só se passar, commite apenas os arquivos que você mudou. Nunca faça push.\n"
-            "Se o agente não está no padrão do kit (sem guarda, sem marca), não crie nada: diga isso e sugira o diagnóstico.\n"
-            "Sua resposta final é o que o dono lê no painel: escreva para um gestor. Diga o que mudou, o que testou e o que não deu."
+            f"Você NÃO consegue editar nada dentro de `.claude/` nesta execução: não tente. Trabalhe nas cópias em {copia}:\n"
+            + ("  - `guarda_config.json`: a guarda do projeto, inclusive os `casos`, coerente com o texto do agente.\n" if "guarda_config.json" in alvos else "")
+            + f"  - `{arq.name}`: só os hooks do frontmatter e a marca do kit (acrescente `| atualizado <data de hoje>`).\n"
+            "Edite só essas cópias. Quando você terminar, o painel leva as que mudaram para o lugar, roda o autoteste da guarda e commita; "
+            "se o teste falhar, ele desfaz tudo. Não commite nada, não copie arquivo para o projeto, nunca faça push.\n"
+            + (f"Para provar a guarda com a sua cópia antes de terminar: `python3 {os.path.abspath(__file__)} _provar {copia / 'guarda_config.json'} {proj}`.\n"
+               if "guarda_config.json" in alvos else "Este agente não tem guarda do projeto (`guarda_config.json`): não crie nada; diga isso e sugira o diagnóstico.\n")
+            + "Sua resposta final é o que o dono lê no painel: escreva para um gestor. Diga o que você mudou nas cópias, o que provou e o que não deu."
         )
-        cmd = [os.environ.get("QUADRO_CLAUDE", "claude"), "-p", prompt, "--permission-mode", "acceptEdits", "--output-format", "json",
-               "--max-budget-usd", f"{TETO_ALINHAR:.2f}", "--allowedTools", "Bash", "Read", "Edit", "Write", "Grep", "Glob"]  # fmt: skip
+        cmd = [os.environ.get("QUADRO_CLAUDE", "claude"), "-p", prompt, "--model", MODELO_ALINHAR, "--permission-mode", "acceptEdits", "--output-format", "json",
+               "--max-budget-usd", f"{TETO_ALINHAR:.2f}", "--add-dir", str(copia), "--allowedTools", "Bash", "Read", "Edit", "Write", "Grep", "Glob"]  # fmt: skip
 
         def roda() -> None:
             fim = {"estado": "erro", "resposta": "A execução não devolveu resposta.", "custo_usd": 0.0}
             try:
-                r = subprocess.run(cmd, cwd=str(arq.parents[2]), capture_output=True, text=True, timeout=1800, check=False,
-                                   stdin=subprocess.DEVNULL, env={**os.environ, "KIT_DESPACHO": "1"})  # fmt: skip
+                r = subprocess.run(cmd, cwd=str(proj), capture_output=True, text=True, timeout=1800, check=False, stdin=subprocess.DEVNULL,
+                                   env={**os.environ, "KIT_DESPACHO": "1", "PYTHONDONTWRITEBYTECODE": "1"})  # fmt: skip
                 dados = json.loads(r.stdout[r.stdout.index("{"):])
-                fim = {"estado": "erro" if dados.get("is_error") else "feito", "resposta": str(dados.get("result") or "").strip() or fim["resposta"],
+                fim = {"estado": "erro", "resposta": str(dados.get("result") or "").strip() or fim["resposta"],
                        "custo_usd": round(float(dados.get("total_cost_usd") or 0), 4)}  # fmt: skip
+                if not dados.get("is_error"):  # "feito" é o painel que diz, depois de aplicar e testar: a palavra do modelo não basta
+                    ok, nota = _aplicar_alinhamento(proj, alvos, antes, copia, agente)
+                    fim.update(estado="feito" if ok else "erro", resposta=f"**{nota}**\n\n{fim['resposta']}")
             except Exception as erro:  # a thread nunca morre calada: o painel ficaria em "rodando" por 35 minutos
                 fim["resposta"] = f"Não consegui rodar: {erro}"
+            shutil.rmtree(copia, ignore_errors=True)
             _gravar(estado, json.dumps({**fim, "quando": agora()}, ensure_ascii=False))
 
         import threading
@@ -1581,7 +1649,7 @@ def _visao_agente(painel: "Painel", projeto: str, agente: str) -> str:
     acoes = "" if projeto == GLOBAIS else (
         '<div class="acoes">' + ('<span class="exec rodando">Alinhando agora…</span>' if al.get("estado") == "rodando" else
                                  '<button type="button" id="alinhar">Alinhar guarda e git</button>')  # fmt: skip
-        + '<small>Depois de editar: o kit ajusta a guarda ao texto, testa e commita (usa o modelo, até US$ 2).</small>'
+        + '<small>Depois de editar: o kit ajusta a guarda ao texto, testa e commita (usa o Sonnet, até US$ 2).</small>'
         + (f'<details><summary>Último alinhamento · {e(al.get("quando", ""))} · {"deu erro" if al["estado"] == "erro" else "feito"} · US$ {al.get("custo_usd", 0):.2f}</summary>'
            f'<div class="balao">{_md(al.get("resposta", ""))}</div></details>' if al.get("estado") in ("feito", "erro") else "") + "</div>")  # fmt: skip
     fichas = [("modelo", cab.get("model")), ("ferramentas", cab.get("tools")), ("memória", cab.get("memory")),
@@ -1766,7 +1834,7 @@ main.addEventListener('click', ev => {
   }
   if (ev.target.id === 'alinhar') {
     const d = ev.target.closest('.agente').dataset;
-    if (confirm('Alinhar o agente ' + d.a + '? O kit ajusta a guarda ao texto atual, testa e commita. Isso usa o modelo (até US$ 2).'))
+    if (confirm('Alinhar o agente ' + d.a + '? O kit ajusta a guarda ao texto atual, testa e commita. Isso usa o Sonnet (até US$ 2).'))
       envia('/alinhar', {projeto: d.p, agente: d.a}).then(r => r.ok ? atualizar() : falhou(r));
     return;
   }
@@ -2336,6 +2404,30 @@ def _autoteste() -> int:
                     feito, chamada = pn.alinhamento("so-agentes", "x"), json.loads((Path(tmp) / "falso.log").read_text(encoding="utf-8").splitlines()[antes_log])
                     assert feito["estado"] == "feito" and "Plano" in feito["resposta"] and feito["custo_usd"] > 0, feito
                     assert chamada[chamada.index("--max-budget-usd") + 1] == "2.00" and "09-manutencao.md" in chamada[1] and "--agent" not in chamada
+                    assert chamada[chamada.index("--model") + 1] == MODELO_ALINHAR and "--add-dir" in chamada and "Nenhum arquivo precisou mudar" in feito["resposta"]
+                    assert not Path(chamada[chamada.index("--add-dir") + 1]).exists()  # a pasta das cópias some no fim
+                    # aplicar: a cópia que mudou vai para o lugar, o autoteste da guarda roda e só então há commit; teste falhou, tudo volta
+                    ganchos, cp = so_ag / ".claude" / "hooks", Path(tmp) / "copias"
+                    ganchos.mkdir(parents=True, exist_ok=True)
+                    cp.mkdir()
+                    shutil.copy(Path(__file__).resolve().parent / "guarda.py", ganchos / "guarda.py")
+                    (ganchos / "guarda_config.json").write_text('{"casos": []}\n', encoding="utf-8")
+                    _git(so_ag, "add", "--", ".claude/hooks")
+                    _git(so_ag, "commit", "-q", "-m", "guarda")
+                    alvos_t = {"guarda_config.json": ganchos / "guarda_config.json"}
+                    antes_t = {"guarda_config.json": '{"casos": []}\n'}
+                    (cp / "guarda_config.json").write_text('{"casos": [["Bash", "ls", 0]]}\n', encoding="utf-8")
+                    assert _provar_guarda(cp / "guarda_config.json", so_ag)[0] == 0
+                    ok_t, nota_t = _aplicar_alinhamento(so_ag, alvos_t, antes_t, cp, "x")
+                    assert ok_t and "commitado" in nota_t and "alinha a guarda" in _git(so_ag, "log", "-1", "--format=%s")[1], nota_t
+                    antes_t = {"guarda_config.json": (ganchos / "guarda_config.json").read_text(encoding="utf-8")}
+                    (cp / "guarda_config.json").write_text('{"casos": [["Bash", "ls", 2]]}\n', encoding="utf-8")  # caso que a guarda não cumpre
+                    assert _provar_guarda(cp / "guarda_config.json", so_ag)[0] != 0
+                    ok_t, nota_t = _aplicar_alinhamento(so_ag, alvos_t, antes_t, cp, "x")
+                    assert not ok_t and "desfiz" in nota_t and (ganchos / "guarda_config.json").read_text(encoding="utf-8") == antes_t["guarda_config.json"], nota_t
+                    assert "alinha a guarda" in _git(so_ag, "log", "-1", "--format=%s")[1] and _git(so_ag, "status", "--short", "--", ".claude/hooks")[1] == ""
+                    (cp / "guarda_config.json").write_text("{quebrado", encoding="utf-8")
+                    assert _aplicar_alinhamento(so_ag, alvos_t, antes_t, cp, "x")[0] is False
                     assert "Último alinhamento" in _visao_agente(pn, "so-agentes", "x")
             finally:
                 srv.shutdown()
@@ -2387,6 +2479,10 @@ def principal(args: list[str]) -> int:
         return _autoteste()
     try:
         _validar(args)
+        if args[0] == "_provar":  # usado pelo modelo durante o "Alinhar": prova a guarda com a cópia, sem tocar no projeto
+            rc, saida = _provar_guarda(Path(args[1]), Path(args[2]))
+            print(saida)
+            return 1 if rc else 0
         geral = args[:2] == ["servir", "--global"]
         if geral and os.environ.get("KIT_DESPACHO"):
             raise Recusa(2, "quadro: `servir` é do humano")

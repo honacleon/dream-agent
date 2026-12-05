@@ -79,7 +79,7 @@ O resto vira pergunta: nome e e-mail do git quando faltarem (`git.identidade_fal
 | `SKILL.md` | Roteiro que o Claude segue: os modos (criar, diagnosticar, manutenção, atualizar todos, sugerir, dreaming, configuração) e as 8 fases da criação (0 a 7) | humano |
 | `PRINCIPIOS.md` | Regras inegociáveis, herdadas por todo agente (edite para as suas) | **humano** |
 | `CONFIG.md` | Os botões no padrão de fábrica: modelos, nº de sessões, memória, dreaming, tetos de gasto, modo teste. As suas escolhas ficam ao lado, no `CONFIG.local.md` (fora do git), que sobrepõe este chave por chave (o que faltar lá vale o daqui) | ninguém (você edita o `CONFIG.local.md`) |
-| `guias/00..07` | Como criar: configuração, ler projeto, minerar, entrevistar, autonomia, memória, dreaming, checklist | humano |
+| `guias/00..10` | Os guias. De 00 a 07, como criar: configuração, ler projeto, minerar, entrevistar, autonomia, memória, dreaming, checklist | humano |
 | `guias/08-diagnosticar.md` | Raio-x de qualquer agente (15 itens) e tunagem para o padrão do kit, preservando as regras de negócio | humano |
 | `guias/09-manutencao.md` | Ajustes em agentes do kit: achar a causa do erro e mexer no menor lugar possível | humano |
 | `guias/10-sugerir.md` | Descobre agentes que valem a pena a partir do seu histórico (ou responde que nada vale) | humano |

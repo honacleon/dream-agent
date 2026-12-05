@@ -54,7 +54,9 @@ de fora (Content-Security-Policy) e todo texto de card passa por escape.
 
 from __future__ import annotations  # anotações `X | None` não quebram no Python 3.9
 
+import contextlib
 import difflib
+import functools
 import hashlib
 import html
 import json
@@ -67,6 +69,8 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unicodedata
 import urllib.parse
 from datetime import date, datetime, timedelta
@@ -77,7 +81,7 @@ COLUNAS = ("Precisa de você", "Aguardando agente", "A fazer", "Fazendo", "Feito
 AGUARDANDO = "Aguardando agente"
 CHAVE = re.compile(r"[a-z0-9-]{1,60}")
 ARQ_MEMORIA = re.compile(r"[\w.-]+\.md")  # nome de arquivo de memória que o painel aceita editar
-AGENTE = re.compile(r"[A-Za-z0-9_.-]{1,40}")
+AGENTE = re.compile(r"[A-Za-z0-9_.-]{1,100}")
 HASH = re.compile(r"[0-9a-f]{12}|novo")
 MODELO = re.compile(r"[A-Za-z0-9_.\[\]-]{0,60}")
 ESFORCOS = ("", "low", "medium", "high", "xhigh", "max")
@@ -218,7 +222,7 @@ def _pasta(inicio: Path | None = None) -> tuple[Path, dict, Path, Path]:
         arq = pasta / ".claude" / "quadro.json"
         if arq.is_file():
             try:
-                conf = json.loads(arq.read_text(encoding="utf-8"))
+                conf = json.loads(arq.read_text(encoding="utf-8-sig"))
             except (OSError, ValueError) as erro:
                 raise Recusa(3, f"quadro: {arq} não é um JSON válido ({erro}). Conserte o arquivo (guia 07, passo do quadro).") from None
             if not isinstance(conf, dict):
@@ -240,12 +244,12 @@ def _pasta(inicio: Path | None = None) -> tuple[Path, dict, Path, Path]:
     return base / f"{conf['projeto']}-comum" / "quadro", conf, raiz, pasta
 
 
-def _gravar(arq: Path, texto: str) -> None:
+def _gravar(arq: Path, texto: str, nl: str | None = None) -> None:
     """Escrita atômica: quem lê nunca pega o arquivo pela metade."""
     arq = arq.resolve() if arq.is_symlink() else arq  # agente que é link (dotfiles): grava no destino, o link fica
     arq.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=arq.parent, prefix=".tmp-")
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+    with os.fdopen(fd, "w", encoding="utf-8", newline=nl) as fh:
         fh.write(texto)
     if arq.exists():
         os.chmod(tmp, stat.S_IMODE(arq.stat().st_mode))  # o temporário nasce 0600: mantém a permissão que o arquivo tinha
@@ -275,8 +279,25 @@ def _abrir_terminal(cmd: str) -> bool:
 def _card_ok(card: object, nome: str) -> bool:
     """Card é arquivo que agente também escreve: só vale o que tem a forma certa e a chave igual ao nome do arquivo
     (uma `chave` com `../` faria o quadro gravar fora da pasta)."""
-    return (isinstance(card, dict) and card.get("chave") == nome and bool(CHAVE.fullmatch(nome)) and card.get("coluna") in COLUNAS
-            and isinstance(card.get("eventos", []), list) and all(isinstance(e, dict) and "quem" in e for e in card.get("eventos", [])))  # fmt: skip
+    if not (isinstance(card, dict) and card.get("chave") == nome and bool(CHAVE.fullmatch(nome)) and card.get("coluna") in COLUNAS
+            and isinstance(card.get("eventos", []), list) and all(isinstance(e, dict) and "quem" in e for e in card.get("eventos", []))):  # fmt: skip
+        return False
+    # campo de texto com outro tipo (null, número, lista) derrubava a tela de todos os projetos: vale como card ilegível
+    texto = lambda d, campos: all(isinstance(d.get(k, ""), str) for k in campos)
+    return (isinstance(card.get("titulo"), str) and isinstance(card.get("situacao"), str)
+            and texto(card, ("voce", "agente", "atualizado", "desde", "tipo", "pai"))
+            and all(texto(e, ("quem", "nome", "quando", "texto")) for e in card.get("eventos", [])))
+
+
+_TRAVADO = threading.local()  # por linha de execução: o servidor atende vários pedidos com o mesmo Quadro
+
+
+def _travado(metodo):
+    @functools.wraps(metodo)
+    def com_trava(self, *a, **k):
+        with self._trava():
+            return metodo(self, *a, **k)
+    return com_trava
 
 
 class Quadro:
@@ -330,6 +351,37 @@ class Quadro:
             raise Recusa(3, f"quadro: o arquivo do card [{chave}] existe mas está ilegível ({self.pasta / (chave + '.json')}). "
                             "Conserte ou apague o arquivo; nada foi escrito.")
 
+    @contextlib.contextmanager
+    def _trava(self):
+        """Quem lê um card para mudar e gravar segura o quadro: sem isto, dois comentários ao mesmo tempo viram um só (medido).
+        A pasta `.exec-_escrita.lock` vale entre processos (agente pela linha de comando, painel, despachante)."""
+        local = _TRAVADO.__dict__.setdefault("n", {})
+        if local.get(self.pasta):  # já é nosso (um método travado chamou outro)
+            yield
+            return
+        trava, fim = self.pasta / ".exec-_escrita.lock", time.monotonic() + 20
+        while True:
+            try:
+                trava.mkdir()
+                break
+            except FileExistsError:
+                try:
+                    if time.time() - trava.stat().st_mtime > 30:  # quem segurava morreu no meio: nenhuma escrita leva isso
+                        trava.rmdir()
+                        continue
+                except OSError:
+                    pass
+                if time.monotonic() > fim:
+                    raise Recusa(5, "quadro: outra escrita está em andamento há mais de 20 s. Tente de novo.") from None
+                time.sleep(0.01)
+        local[self.pasta] = True
+        try:
+            yield
+        finally:
+            local.pop(self.pasta, None)
+            with contextlib.suppress(OSError):
+                trava.rmdir()
+
     def _salvar(self, card: dict) -> None:
         if not CHAVE.fullmatch(str(card.get("chave"))):
             raise Recusa(2, "quadro: card com chave inválida")
@@ -341,6 +393,7 @@ class Quadro:
         _gravar(arq, _html(self.titulo, self.cards()))
         return arq
 
+    @_travado
     def card(self, chave: str, coluna: str, agente: str, esperado: str, titulo: str,
              voce: str, situacao: str, linha: str) -> None:  # fmt: skip
         self._inteiro(chave)
@@ -358,6 +411,7 @@ class Quadro:
         self._salvar(card)
         print(f"card {'atualizado' if atual else 'criado'}: [{chave}] {titulo} [{coluna}]")
 
+    @_travado
     def comentar(self, chave: str, texto: str, calado: bool = False, autoriza: bool = False) -> None:
         self._inteiro(chave)
         card = self._ler(chave)
@@ -372,6 +426,7 @@ class Quadro:
         self._salvar(card)
         calado or print(f"comentário registrado em [{chave}]; o card foi para `{AGUARDANDO}`")
 
+    @_travado
     def terminal(self, chave: str) -> str:
         """O comando que abre o card numa sessão do dono no terminal: ali valem as permissões dele, não as do agente."""
         card = self._ler(chave)
@@ -399,12 +454,15 @@ class Quadro:
     def agentes(self) -> list[str]:
         return sorted(a.stem for a in (self.origem / ".claude" / "agents").glob("*.md"))
 
+    @_travado
     def pedir(self, agente: str, titulo: str, texto: str, modelo: str = "", esforco: str = "",
               teto: float = 0.0, env: bool = False, plano: bool = True) -> str:  # fmt: skip
         if not self.despacho:
             raise Recusa(3, 'quadro: este projeto não tem tarefas pelo quadro (falta `"despacho": true` no quadro.json; nível `local`)')
         if agente not in self.agentes():
             raise Recusa(2, f"quadro: agente desconhecido; os deste projeto: {', '.join(self.agentes()) or 'nenhum'}")
+        if not AGENTE.fullmatch(agente):  # o despachante pularia o pedido para sempre, calado
+            raise Recusa(2, "quadro: o nome deste agente tem caractere ou tamanho que o quadro não despacha (letras, números, `_`, `.`, `-`; até 100)")
         titulo, texto = " ".join(titulo.split()), texto.strip()
         if not 1 <= len(titulo) <= 120 or not 1 <= len(texto) <= 6000:
             raise Recusa(2, "quadro: título de 1 a 120 caracteres e pedido de 1 a 6000")
@@ -454,6 +512,7 @@ class Quadro:
         })  # fmt: skip
         return chave
 
+    @_travado
     def responder(self, chave: str, n: int, comentario: str = "") -> None:
         card, comentario = self._pega(chave, "pergunta"), comentario.strip()
         if card.get("resposta") is not None:
@@ -481,6 +540,7 @@ class Quadro:
                                  f"responder {faltam} dúvida{'s' if faltam > 1 else ''} deste pedido (card{'s' if faltam > 1 else ''} nesta coluna)", pai.get("voce", "-"))
         self._salvar(pai)
 
+    @_travado
     def aprovar(self, chave: str) -> None:
         card = self._pega(chave, "pedido")
         if not card["pedido"].get("plano_primeiro") or card["pedido"].get("plano_aprovado") or not card["execucao"].get("execucoes"):
@@ -560,10 +620,11 @@ class Quadro:
                 self._nota(c, str(r) if isinstance(r, Recusa) else f"Não consegui preparar a tarefa ({type(r).__name__}): {r}",
                            "resolver o que está escrito abaixo e comentar aqui")  # fmt: skip
                 continue
-            c = {**(self._ler(c["chave"]) or c), "execucao": c["execucao"]}  # o dono pode ter comentado enquanto a cópia era criada
-            c["execucao"]["estado"] = "rodando"
-            c.update(coluna="Fazendo", situacao="Trabalhando…", atualizado=datetime.now().strftime("%Y-%m-%d %H:%M"))
-            self._salvar(c)
+            with self._trava():
+                c = {**(self._ler(c["chave"]) or c), "execucao": c["execucao"]}  # o dono pode ter comentado enquanto a cópia era criada
+                c["execucao"]["estado"] = "rodando"
+                c.update(coluna="Fazendo", situacao="Trabalhando…", atualizado=datetime.now().strftime("%Y-%m-%d %H:%M"))
+                self._salvar(c)
             iniciados += 1
             if espera:
                 self._executar(c["chave"])
@@ -635,39 +696,40 @@ class Quadro:
             erro, dados = f"A execução falhou ({type(falha).__name__}): {falha}", {}
         finally:
             shutil.rmtree(trava, ignore_errors=True)
-        c = self._ler(chave) or c  # o agente pode ter atualizado o próprio card durante a execução
-        ex = c["execucao"]
-        # medido: numa sessão retomada, `total_cost_usd` é o acumulado da sessão, não o desta execução
-        if dados.get("session_id") and dados["session_id"] != ex.get("sessao"):
-            ex["custo_base"] = ex.get("custo_usd", 0)  # sessão nova (a anterior não pôde ser retomada): o já gasto continua contando
-        if dados:
-            ex["custo_usd"] = round(ex.get("custo_base", 0) + float(dados.get("total_cost_usd") or 0), 4)
-        ex.update(sessao=dados.get("session_id") or ex.get("sessao"), execucoes=ex.get("execucoes", 0) + 1)
-        # o que o dono escreveu DURANTE a execução o agente não viu: fica depois da resposta dele, pendente para a próxima
-        tarde = [e for e in c["eventos"][n0:] if e["quem"] == "dono"]
-        c["eventos"] = [e for e in c["eventos"] if not any(e is t for t in tarde)]
-        for e in c["eventos"]:
-            e["lido"] = True
-        if erro:
-            self._nota(c, erro, "ler o problema abaixo e dizer como seguir")
-            if tarde:
-                c["eventos"] += tarde
-                self._salvar(c)
-            return
-        agora = datetime.now().strftime("%Y-%m-%d %H:%M")
-        c["eventos"].append({"quem": "agente", "nome": c["agente"], "quando": agora, "texto": texto[-6000:]})
-        c["eventos"] += tarde
-        ex["estado"] = "parado"
-        abertas = len(self._abertas(chave))
-        linha = next((l.strip(" #*-") for l in texto.splitlines() if l.strip(" #*-")), "Respondido.")[:300]
-        if tarde and not abertas:
-            c.update(coluna=AGUARDANDO, voce="-", situacao=linha)
-        elif abertas or c["coluna"] in ("Fazendo", AGUARDANDO):  # o agente não escolheu a coluna: quem decide o próximo passo é o dono
-            falta = [f"responder {abertas} dúvida{'s' if abertas > 1 else ''} deste pedido (card{'s' if abertas > 1 else ''} nesta coluna)"] if abertas else []
-            falta += ["ler o plano e aprovar (ou pedir ajuste)"] if falta_plano else []
-            c.update(coluna=COLUNAS[0], voce=" e ".join(falta) or "ler a resposta do agente e responder aqui", situacao=linha)
-        c["atualizado"] = agora
-        self._salvar(c)
+        with self._trava():
+            c = self._ler(chave) or c  # o agente pode ter atualizado o próprio card durante a execução
+            ex = c["execucao"]
+            # medido: numa sessão retomada, `total_cost_usd` é o acumulado da sessão, não o desta execução
+            if dados.get("session_id") and dados["session_id"] != ex.get("sessao"):
+                ex["custo_base"] = ex.get("custo_usd", 0)  # sessão nova (a anterior não pôde ser retomada): o já gasto continua contando
+            if dados:
+                ex["custo_usd"] = round(ex.get("custo_base", 0) + float(dados.get("total_cost_usd") or 0), 4)
+            ex.update(sessao=dados.get("session_id") or ex.get("sessao"), execucoes=ex.get("execucoes", 0) + 1)
+            # o que o dono escreveu DURANTE a execução o agente não viu: fica depois da resposta dele, pendente para a próxima
+            tarde = [e for e in c["eventos"][n0:] if e["quem"] == "dono"]
+            c["eventos"] = [e for e in c["eventos"] if not any(e is t for t in tarde)]
+            for e in c["eventos"]:
+                e["lido"] = True
+            if erro:
+                self._nota(c, erro, "ler o problema abaixo e dizer como seguir")
+                if tarde:
+                    c["eventos"] += tarde
+                    self._salvar(c)
+                return
+            agora = datetime.now().strftime("%Y-%m-%d %H:%M")
+            c["eventos"].append({"quem": "agente", "nome": c["agente"], "quando": agora, "texto": texto[-6000:]})
+            c["eventos"] += tarde
+            ex["estado"] = "parado"
+            abertas = len(self._abertas(chave))
+            linha = next((l.strip(" #*-") for l in texto.splitlines() if l.strip(" #*-")), "Respondido.")[:300]
+            if tarde and not abertas:
+                c.update(coluna=AGUARDANDO, voce="-", situacao=linha)
+            elif abertas or c["coluna"] in ("Fazendo", AGUARDANDO):  # o agente não escolheu a coluna: quem decide o próximo passo é o dono
+                falta = [f"responder {abertas} dúvida{'s' if abertas > 1 else ''} deste pedido (card{'s' if abertas > 1 else ''} nesta coluna)"] if abertas else []
+                falta += ["ler o plano e aprovar (ou pedir ajuste)"] if falta_plano else []
+                c.update(coluna=COLUNAS[0], voce=" e ".join(falta) or "ler a resposta do agente e responder aqui", situacao=linha)
+            c["atualizado"] = agora
+            self._salvar(c)
 
     def modelo_status(self) -> str:
         arq = self.pasta / "status-modelo.md"
@@ -694,6 +756,7 @@ class Quadro:
                 pass
         return saida
 
+    @_travado
     def pedidos(self) -> None:
         for c in self.cards():
             if _pedidos(c) and c["coluna"] != AGUARDANDO and not _no_terminal(c):  # com o dono no terminal, o card fica onde ele pôs
@@ -701,6 +764,7 @@ class Quadro:
                 self._salvar(c)
                 print(f"aguardando agente: [{c['chave']}] {c['titulo']} (estava em {antes})")
 
+    @_travado
     def faxina(self) -> None:
         limite = (date.today() - timedelta(days=self.dias)).isoformat()
         velhos = [c for c in self.cards() if c["coluna"] == "Feito" and c.get("atualizado", "")[:10] < limite]
@@ -801,7 +865,7 @@ def _arquivos_agentes(raiz: Path) -> dict[str, Path]:
 
 def _cabecalho(texto: str) -> tuple[dict[str, str], str]:
     """O frontmatter de um agente (só as chaves de primeiro nível, de uma linha) e o corpo."""
-    m = re.match(r"---\r?\n(.*?)\r?\n---[ \t]*\r?\n?(.*)", texto, re.S)
+    m = re.match(r"\ufeff?---\r?\n(.*?)\r?\n---[ \t]*\r?\n?(.*)", texto, re.S)
     if not m:
         return {}, texto
     cab = {}
@@ -881,14 +945,15 @@ def _gravar_commit(arq: Path, antes: str, depois: str, mensagem: str) -> str:
     # o commit leva o arquivo inteiro: com mudança sua ainda sem commit, ela entraria junto sem ter aparecido na prévia
     if onde.startswith("commit") and arq.is_file() and _git(arq.parent, "diff", "--quiet", "HEAD", "--", str(arq))[0] == 1:
         raise Recusa(5, f"painel: {arq.name} tem alterações sem commit. Faça o commit delas (ou descarte) e edite de novo.")
-    _gravar(arq, depois)
+    nl = "\r\n" if arq.is_file() and b"\r\n" in arq.read_bytes() else None  # arquivo do Windows continua com o fim de linha dele
+    _gravar(arq, depois, nl)
     if not onde.startswith("commit"):
         return f"gravado ({onde})"
     rc, saida = _git(arq.parent, "add", "--", str(arq))
     if rc == 0:
         rc, saida = _git(arq.parent, "commit", "-m", mensagem, "--", str(arq))
     if rc != 0:
-        _gravar(arq, antes)
+        _gravar(arq, antes, nl)
         _git(arq.parent, "add", "--", str(arq))
         raise Recusa(5, f"painel: não consegui commitar, nada foi alterado: {saida[-300:]}")
     return f"gravado, {onde}"
@@ -1181,8 +1246,8 @@ textarea{flex:1;min-width:0;min-height:36px;max-height:220px;resize:vertical;fon
 border-radius:10px;background:rgba(0,0,0,.35);color:var(--tx);transition:min-height .15s,border-color .15s}
 textarea::placeholder{color:var(--mut)}
 textarea:focus{min-height:76px;outline:none;border-color:color-mix(in srgb,var(--ac) 70%,transparent);box-shadow:0 0 0 3px color-mix(in srgb,var(--ac) 20%,transparent)}
-button{flex:none;font:inherit;font-weight:600;padding:7px 15px;border:0;border-radius:10px;background:var(--ac);color:#fff;cursor:pointer;transition:background-color .15s}
-button:hover{background:var(--ac2)}button:focus-visible,summary:focus-visible{outline:2px solid var(--ac2);outline-offset:2px}
+button{flex:none;font:inherit;font-weight:600;padding:7px 15px;border:0;border-radius:10px;background:#2563eb;color:#fff;cursor:pointer;transition:background-color .15s}
+button:hover{background:#1d4ed8}button:focus-visible,summary:focus-visible{outline:2px solid var(--ac2);outline-offset:2px}
 .balao>:first-child{margin-top:0}.balao>:last-child{margin-bottom:0}
 .balao p,.balao ul,.balao ol,.balao pre,.balao table,.balao blockquote{margin:0 0 8px}
 .balao h4{font-size:14.5px;font-weight:650;margin:12px 0 5px}.balao ul,.balao ol{padding-left:20px}.balao li.r{margin-left:18px}.balao li.r2{margin-left:36px}.balao li.r3{margin-left:54px}
@@ -1208,7 +1273,7 @@ border-radius:11px;background:var(--gelo)}label.op:has(input){cursor:pointer}
 .op input{flex:none;margin:4px 0 0;accent-color:var(--ac)}.op span{min-width:0}.op b{font-weight:600}
 .op small{display:block;color:var(--mut);font-size:13px;margin-top:2px}
 .op em{font-style:normal;font-size:10.5px;font-weight:650;letter-spacing:.06em;text-transform:uppercase;color:var(--feito);margin-left:8px;white-space:nowrap}
-#dlg-f{flex-wrap:wrap}#dlg-o{flex:0 0 100%;max-height:38vh;overflow-y:auto}#dlg-o .ops{margin:0 0 4px}#dlg-p{margin-top:10px}
+#dlg-f{flex-wrap:wrap}#dlg-o{flex:0 0 100%;max-height:38vh;overflow-y:auto;overflow-wrap:anywhere;min-width:0}#dlg-o .ops{margin:0 0 4px}#dlg-p{margin-top:10px}
 #dlg-a{background:transparent;color:var(--espera);border:1px solid color-mix(in srgb,var(--espera) 55%,transparent)}#dlg-x{flex:0 0 100%}
 .msg.aut .balao{border-color:color-mix(in srgb,var(--espera) 60%,transparent)}.msg.aut .quem b{color:var(--espera);font-weight:600}
 .pj{padding:1px 8px;border:1px solid var(--lin);border-radius:99px;font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -1267,7 +1332,7 @@ border:1px solid transparent;border-radius:9px;transition:background-color .16s 
 @property --p{syntax:'<color>';inherits:true;initial-value:#6fa8e8}
 @property --g{syntax:'<color>';inherits:true;initial-value:#6fa8e8}
 @property --giro{syntax:'<angle>';inherits:false;initial-value:0deg}
-.pn aside{--p:#6fa8e8;--g:#6fa8e8;--fraco:rgba(222,233,250,.36);overflow:hidden;transition:--p .7s ease,--g .5s ease}
+.pn aside{--p:#6fa8e8;--g:#6fa8e8;--fraco:rgba(222,233,250,.58);overflow:hidden;transition:--p .7s ease,--g .5s ease}
 .pn aside::before{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(90% 34% at 0 0,color-mix(in srgb,var(--p) 14%,transparent),transparent 70%)}
 #lado{position:relative;padding:20px 14px;isolation:isolate}
 #lado .rot{display:flex;align-items:center;gap:10px;margin:0 2px 10px;padding:0;font-size:10.5px;font-weight:650;letter-spacing:.14em;text-transform:uppercase;color:var(--fraco);opacity:1}
@@ -1335,7 +1400,7 @@ backdrop-filter:blur(14px) saturate(1.2);-webkit-backdrop-filter:blur(14px) satu
 .pn .proj{max-width:none;margin:0}.pn .proj>.editar{float:right;margin-top:-64px}
 .esperam{list-style:none;margin:0;padding:0;display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(min(100%,440px),1fr))}
 .esperam li{display:grid;gap:2px;padding:12px 16px;border:1px solid color-mix(in srgb,var(--voce) 34%,var(--lin));border-radius:12px;background:color-mix(in srgb,var(--voce) 7%,transparent)}
-.esperam small{color:var(--mut);font-size:13px}.esperam .elo{justify-self:start;text-align:left;font-weight:600;font-size:15px;color:var(--tx);text-decoration-color:rgba(206,228,255,.35)}
+.esperam small{color:var(--mut);font-size:13px}.esperam .elo{overflow-wrap:anywhere;min-width:0;justify-self:start;text-align:left;font-weight:600;font-size:15px;color:var(--tx);text-decoration-color:rgba(206,228,255,.35)}
 .rels{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,440px),1fr));gap:14px;align-items:start;margin-bottom:14px}
 .pn .rel{max-width:none;padding:18px 20px;margin:0}
 .rel h3 i{display:grid;place-items:center;width:28px;height:28px;border-radius:8px;background:var(--gelo2);font-style:normal;font-size:13px;font-weight:700;color:var(--ac2)}
@@ -2236,8 +2301,9 @@ def _servidor(quadro: "Quadro | Painel", porta: int) -> ThreadingHTTPServer:
             for k, v in {"Content-Type": f"{tipo}; charset=utf-8", "Content-Length": str(len(dados)), "Cache-Control": "no-store",
                          "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", **(extra or {})}.items():
                 self.send_header(k, v)
-            self.end_headers()
-            self.wfile.write(dados)
+            with contextlib.suppress(BrokenPipeError, ConnectionResetError):  # aba fechada ou recarregada no meio da resposta
+                self.end_headers()
+                self.wfile.write(dados)
 
         def _permitido(self, token_recebido: str) -> bool:
             aqui = {f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}"}
@@ -2873,6 +2939,18 @@ def _autoteste() -> int:
             (q.pasta / "ruim.json").write_text("{quebr", encoding="utf-8")
             (q.pasta / "lista.json").write_text("[1]", encoding="utf-8")
             assert q.quebrados() == ["lista", "ruim"] and q._ler("ruim") is None
+            # campo de texto com tipo errado: card ilegível, não tela derrubada
+            bom = {"chave": "tipo", "coluna": "Feito", "titulo": "t", "situacao": "s", "eventos": [{"quem": "dono", "texto": "x"}]}
+            assert _card_ok(bom, "tipo")
+            for campo, valor in (("titulo", None), ("titulo", 5), ("situacao", None), ("agente", 5), ("atualizado", None), ("voce", [])):
+                assert not _card_ok({**bom, campo: valor}, "tipo"), campo
+            assert not _card_ok({**bom, "eventos": [{"quem": "dono", "texto": None}]}, "tipo") and not _card_ok({k: v for k, v in bom.items() if k != "titulo"}, "tipo")
+            # 30 comentários ao mesmo tempo no mesmo card: nenhum se perde
+            q.card("junto", "Fazendo", "p-dev", "novo", "t", "-", "s", "linha")
+            linhas = [threading.Thread(target=q.comentar, args=("junto", f"c{i}"), kwargs={"calado": True}) for i in range(30)]
+            [t.start() for t in linhas]
+            [t.join() for t in linhas]
+            assert len([e for e in q._ler("junto")["eventos"] if e["quem"] == "dono"]) == 30 and not (q.pasta / ".exec-_escrita.lock").exists()
             with contextlib.redirect_stdout(io.StringIO()) as visto:
                 q.ver()
             assert "arquivo ilegível" in visto.getvalue() and "lista, ruim" in visto.getvalue()

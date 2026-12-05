@@ -80,11 +80,18 @@ REGRAS = [
 ]
 SHELLS = re.compile(r"^(bash|sh|zsh|dash|ksh|source|\.)$")
 # `echo '<comando>' | sh`: o texto do echo/printf é o que o shell vai rodar
-ECO_SHELL = re.compile(r"(?:^|[;&|(]\s*)(?:echo|printf)\s+([^|;&]+?)\s*\|\s*(?:sudo\s+)?"
-                       r"(?:xargs\s+(?:-\S+\s+)*(?:bash|sh|zsh|dash|ksh)\b|(?:bash|sh|zsh|dash|ksh)\b(?!\s+-c))")
+# (também `| /bin/sh`, `| env sh`, `| tee x.sh | sh`; com `| python3` ou `| node` o texto é código: grupo interp)
+_SH = r"(?:(?:/[\w./-]*/)?env\s+)?(?:/[\w./-]*/)?(?:bash|sh|zsh|dash|ksh)"
+ECO_SHELL = re.compile(r"(?:^|[;&|(]\s*)(echo|printf)\s+((?:'[^']*'|\"(?:[^\"\\]|\\.)*\"|[^|;&'\"])+?)\s*\|\s*(?:tee\s[^|;&]*\|\s*)?(?:sudo\s+)?"
+                       r"(?:xargs\s+(?:-\S+\s+)*" + _SH + r"\b|" + _SH + r"\b(?!\s+-c)|"
+                       r"(?P<interp>(?:python[\d.]*|node)\s*(?:-\s*)?(?:$|[;&|)\n])))")
+# `bash -c "$(echo '<comando>')"`, `eval "$(printf ...)"`: a substituição vale o texto do echo
+ECO_SUBST = re.compile(r"\$\(\s*(echo|printf)\s+([^()`]*)\)|`\s*(echo|printf)\s+([^`]*)`")
 # `sh <<< '<comando>'` (here-string): idem
 HERE_SHELL = re.compile(r"(?<![\w.-])(?:bash|sh|zsh|dash|ksh)(?![\w./-])[^|;&<\n]*<<<\s*('[^']*'|\"[^\"]*\"|[^\s;&|]+)")
-PIPE_SHELL = re.compile(r"\|\s*(sudo\s+)?(xargs\s+(?:-\S+\s+)*)?((bash|sh|zsh|dash|ksh)\b(?!\s+-c)|(python[\d.]*|node)\s*(-\s*)?($|[;&|)])|ssh\s)")
+# `cat <<< '<comando>' | sh`: o here-string de outro comando que acaba num shell
+HERE_PIPE = re.compile(r"<<<\s*('[^']*'|\"[^\"]*\"|[^\s;&|]+)\s*\|\s*(?:sudo\s+)?" + _SH + r"\b(?!\s+-c)")
+PIPE_SHELL = re.compile(r"\|\s*(sudo\s+)?(xargs\s+(?:-\S+\s+)*)?(" + _SH + r"\b(?!\s+-c)|(python[\d.]*|node)\s*(-\s*)?($|[;&|)])|ssh\s)")
 INTERPRETES = re.compile(r"^(python[\d.]*|py|pypy3?|node|deno|bun|Rscript|perl|ruby|php|ipython|papermill|jupyter)$")
 CONTROLE = {"(", "{", "!", "if", "then", "do", "else", "elif", "while", "until", "fi", "done", "esac", "}", ")"}
 EMBRULHOS = {"sudo", "env", "nohup", "setsid", "time", "nice", "ionice", "command", "exec", "stdbuf", "timeout", "builtin",
@@ -145,7 +152,7 @@ def bloqueia(motivo, alvo, humano_executa=False):
         humano_executa = True
     extra = ("\nSe o usuário autorizar, peça que ELE execute (no Claude Code: digitar `! <comando>`); "
              "a guarda continua bloqueando para você." if humano_executa else "")
-    if re.search(REGRAS_COMUNS, str(alvo)) and not SO_PROJETO[0]:
+    if re.search(REGRAS_COMUNS + r"|(^|/)agent-memory/[^/\s]+-comum/?(\s|$)", str(alvo)) and not SO_PROJETO[0]:
         extra += "\nAs regras comuns do projeto só mudam pelo dreaming: proponha a mudança pelo mural (memoria.py mural)."
     raise Bloqueio(f"BLOQUEADO pela guarda ({motivo}): {str(alvo)[:200]}\n"
                    f"Não tente contornar. Explique ao usuário o que queria fazer e por quê.{extra}")
@@ -278,6 +285,18 @@ def colados(x, ign, ant=None):
     if x.startswith("--") and "=" in x and x.split("=", 1)[0] not in ign:
         out.append(x.split("=", 1)[1])
     return out
+
+
+def texto_eco(qual, args):
+    """O que `echo <args>` / `printf <args>` escreve. No printf com formato (`printf '%s\\n' 'a' 'b'`) o texto são os
+    argumentos: juntos numa linha e um por linha."""
+    try:
+        p = [x for x in shlex.split(args) if not re.fullmatch(r"-[neE]+", x)]
+    except ValueError:
+        return [args]
+    if qual == "printf" and len(p) > 1 and "%" in p[0]:
+        return [" ".join(p[1:]), "\n".join(p[1:])]
+    return [" ".join(p)]
 
 
 def mascara(cmd, duplas=False):
@@ -637,8 +656,8 @@ def checa_rm(args, cwd, cmd):
             flags.append(a)
         else:
             caminhos.append(a)
-    for c in caminhos:
-        if protegido(c, cwd) or eh_segredo(c):
+    for c in caminhos:                             # a pasta das regras comuns vai junto com o regras.md de dentro
+        if protegido(c, cwd) or eh_segredo(c) or protegido(os.path.join(c, "regras.md"), cwd):
             bloqueia("apagar arquivo protegido", cmd)
     recursivo = any(re.match(r"^-[a-zA-Z]*[rR]", f) for f in flags) or "--recursive" in flags
     if "--help" in flags or "--version" in flags:
@@ -747,7 +766,8 @@ def destinos_escrita(t, escritas, cwd):
     if not t:
         return out
     cmd0 = os.path.basename(t[0])
-    args = [a for a in t[1:] if not a.startswith("-")]
+    ign = NAO_ARQ_POR_CMD.get(cmd0, ())               # rsync --exclude .env: o padrão não é origem nem destino
+    args = [a for k, a in enumerate(t[1:], 1) if not a.startswith("-") and t[k - 1] not in ign]
     if cmd0 == "tee":
         out += args
     elif cmd0 in ("cp", "mv", "rsync", "install", "ln", "scp") and args:
@@ -756,8 +776,8 @@ def destinos_escrita(t, escritas, cwd):
         out.append(args[-1])
         if len(args) > 1:
             out += [os.path.join(args[-1], os.path.basename(a.rstrip("/"))) for a in args[:-1]]
-        if cmd0 == "mv":
-            out += args[:-1]
+        if cmd0 == "mv":                           # a origem some; se for a pasta das regras comuns, o regras.md vai junto
+            out += args[:-1] + [os.path.join(a, "regras.md") for a in args[:-1]]
         for a in args[:-1]:                        # cp -r pasta destino: cada arquivo da pasta vira um destino
             origem = norm_caminho(a, cwd)
             if os.path.isdir(origem):
@@ -991,12 +1011,12 @@ def analisa_bash(cmd, cwd, profundidade=0):
     for dentro in substituicoes(cmd):                          # $(...), `...`, <(...); em aspas simples é texto
         analisa_bash(dentro, cwd, profundidade + 1)
     for eco in ECO_SHELL.finditer(cmd):
-        try:
-            corpo = " ".join(x for x in shlex.split(eco.group(1)) if not re.fullmatch(r"-[neE]+", x))
-        except ValueError:
-            corpo = eco.group(1)
-        analisa_bash(corpo.replace("\\n", "\n"), cwd, profundidade + 1)
-    for hs in HERE_SHELL.finditer(cmd):
+        for corpo in texto_eco(eco.group(1), eco.group(2)):
+            if eco.group("interp"):                            # echo '<código>' | python3
+                checa_inline(corpo.replace("\\n", "\n"), cwd, cmd)
+            else:
+                analisa_bash(corpo.replace("\\n", "\n"), cwd, profundidade + 1)
+    for hs in list(HERE_SHELL.finditer(cmd)) + list(HERE_PIPE.finditer(cmd)):
         if not dentro_de_aspas(cmd, hs.start()):               # echo "sh <<< 'rm -rf x'" > nota.md é texto
             analisa_bash(" ".join(tokens(hs.group(1))), cwd, profundidade + 1)
     if PROIB and PIPE_SHELL.search(cmd) and any(casa(PROIB, x) for x in tokens(cmd)):
@@ -1060,6 +1080,7 @@ def analisa_segmento(seg, cwd, profundidade):
         return cwd
     aninhado = comando_aninhado(t)
     if aninhado:
+        aninhado = ECO_SUBST.sub(lambda m: texto_eco(m.group(1) or m.group(3), m.group(2) or m.group(4))[0], aninhado)
         remoto = cmd0 == "ssh" or "--command" in seg
         if PROIB and any(casa(PROIB, v) for l in leituras for v in valores(l)):
             bloqueia("executar script proibido", seg)          # ssh host 'bash -s' < deploy.sh
@@ -1238,6 +1259,32 @@ CASOS_GERAIS = [  # rodam com a config de exemplo: dados/historico.csv protegido
     ("Bash", "echo 'rm -rf src' | xargs bash -c", 2), ("Bash", "sh <<< 'git push --force'", 2), ("Bash", "bash <<< \"rm -rf src\"", 2),
     ("Bash", "echo oi | xargs bash -c", 0), ("Bash", "cat <<< 'texto'", 0), ("Bash", "cat <<< 'rm -rf src'", 0),
     ("Bash", "echo \"sh <<< 'rm -rf src'\" > nota.md", 0),
+    # texto montado e mandado para um shell: $(echo ...) em bash -c/eval, printf com formato, shell com caminho, env, tee no meio
+    ("Bash", "bash -c \"$(echo 'rm -rf src')\"", 2), ("Bash", "eval \"$(echo 'git push --force')\"", 2), ("Bash", "eval 'git reset --hard'", 2),
+    ("Bash", "bash -c \"`echo 'cat .env'`\"", 2), ("Bash", "bash -c \"$(printf '%s' 'rm -rf src')\"", 2),
+    ("Bash", "printf '%s' 'rm -rf src' | sh", 2), ("Bash", "printf '%s\\n' 'git reset --hard' | bash", 2), ("Bash", "printf '%s\\n' 'ls' 'rm -rf src' | sh", 2),
+    ("Bash", "echo 'rm -rf src' | /bin/sh", 2), ("Bash", "echo 'git push --force' | /usr/bin/env bash", 2), ("Bash", "echo 'cat .env' | env sh", 2),
+    ("Bash", "echo 'rm -rf src' | tee x.sh | sh", 2), ("Bash", "cat <<< 'rm -rf src' | sh", 2), ("Bash", "cat <<< \"git reset --hard\" | sudo /bin/bash", 2),
+    ("Bash", "echo 'ls && rm -rf src' | sh", 2), ("Bash", "cat treinar.py | /bin/bash", 2),
+    ("Bash", "echo 'import shutil; shutil.rmtree(\"src\")' | python3", 2), ("Bash", "echo \"print(open('.env').read())\" | python3", 2),
+    ("Bash", "echo \"require('fs').rmSync('src')\" | node", 2),
+    ("Bash", "echo 'ls -la' | /bin/sh", 0), ("Bash", "printf '%s\\n' 'git status' | bash", 0), ("Bash", "eval \"$(ssh-agent -s)\"", 0),
+    ("Bash", "eval \"$(direnv hook bash)\"", 0), ("Bash", "bash -c \"$(curl -fsSL https://exemplo.com/x.sh)\"", 0), ("Bash", "bash -c \"$(echo 'ls')\"", 0),
+    ("Bash", "echo 'print(1)' | python3", 0), ("Bash", "cat arquivo.py | python3", 0), ("Bash", "echo 'console.log(1)' | node", 0),
+    ("Bash", "echo \"bash -c \\\"\\$(echo 'rm -rf src')\\\"\" > nota.md", 0), ("Bash", "echo \"cat <<< 'rm -rf src' | sh\" > nota.md", 0),
+    ("Bash", "echo 'rm -rf src' | tee x.sh", 0), ("Bash", "echo 'rm -rf src' | tee x.sh | cat", 0), ("Bash", "echo 'rm -rf node_modules' | env sh", 0),
+    ("Bash", "echo 'rm -rf src' | /usr/bin/shasum", 0), ("Bash", "git commit -m \"printf '%s' 'rm -rf src' | sh\"", 0), ("Bash", "cat <<< 'ls' | sh", 0),
+    # padrão de exclusão do rsync/tar não é origem nem destino
+    ("Bash", "rsync -av --exclude .env src/ /tmp/bk", 0), ("Bash", "rsync -avz --exclude .env --include '*.env' ./ host:/app", 0),
+    ("Bash", "tar czf bk.tgz --exclude .env src", 0), ("Bash", "tar xzf bk.tgz --exclude .env", 0), ("Bash", "scp -i ~/.ssh/key.pem vm1:out.csv .", 0),
+    ("Bash", "rsync -av src/ /tmp/.env", 2), ("Bash", "rsync -av --exclude x .env /tmp/bk", 2), ("Bash", "tar xzf bk.tgz .env", 2),
+    # a pasta das regras comuns não pode ser movida nem apagada; copiar para backup, ler e o mural continuam livres
+    ("Bash", "mv /home/u/.claude/agent-memory/loja-comum /tmp/bk", 2), ("Bash", "rm -rf /home/u/.claude/agent-memory/loja-comum", 2),
+    ("Bash", "mv /tmp/cfg/agent-memory/loja-comum /tmp/bk", 2), ("Bash", "rm -rf /tmp/cfg/agent-memory/loja-comum/", 2),
+    ("Bash", "cd /tmp/cfg/agent-memory && mv loja-comum velho", 2),
+    ("Bash", "cp -r /tmp/cfg/agent-memory/loja-comum /tmp/bk", 0), ("Bash", "ls /tmp/cfg/agent-memory/loja-comum", 0),
+    ("Bash", "echo x >> /tmp/cfg/agent-memory/loja-comum/mural.md", 0), ("Bash", "mv /tmp/x.md /tmp/cfg/agent-memory/loja-comum/mural.md", 0),
+    ("Bash", "rm -rf /tmp/cfg/agent-memory/loja-dev/rascunho", 0), ("Bash", "mv /tmp/cfg/agent-memory/loja-dev/a.md /tmp/cfg/agent-memory/loja-dev/b.md", 0),
     # regras comuns do projeto: só o dreaming escreve; ler e o mural continuam livres
     ("Edit", "/home/u/.claude/agent-memory/loja-comum/regras.md", 2), ("Write", ".claude/agent-memory/loja-comum/regras.md", 2),
     ("Bash", "echo x >> /home/u/.claude/agent-memory/loja-comum/regras.md", 2), ("Bash", "rm /home/u/.claude/agent-memory/loja-comum/regras.md", 2),
@@ -1460,13 +1507,15 @@ def autoteste(projeto=None):
               ("Write", ".claude/hooks/guarda_config.json", 0), ("Bash", "cat .env", 0), ("Read", ".env", 0),
               ("Bash", "git push origin main", 0), ("Bash", "cat treinar.py", 0), ("Bash", "find . -name '*.log' -delete", 0),
               ("Bash", "rm dados/historico.csv", 2), ("Bash", "python -c \"open('dados/historico.csv','w')\"", 2),
-              ("Edit", "/home/u/.claude/agent-memory/loja-comum/regras.md", 0)],
+              ("Edit", "/home/u/.claude/agent-memory/loja-comum/regras.md", 0), ("Bash", "mv /tmp/cfg/agent-memory/loja-comum /tmp/bk", 0)],
              "so-projeto", "/home/u/proj")
         SO_PROJETO[0] = False
         os.environ["KIT_DREAMING"] = "1"                       # o dreaming é quem muda as regras comuns
-        roda([("Edit", "/home/u/.claude/agent-memory/loja-comum/regras.md", 0), ("Edit", ".claude/hooks/guarda.py", 2)], "dreaming", "/home/u/proj")
+        roda([("Edit", "/home/u/.claude/agent-memory/loja-comum/regras.md", 0), ("Edit", ".claude/hooks/guarda.py", 2),
+              ("Bash", "mv /tmp/cfg/agent-memory/loja-comum /tmp/bk", 0), ("Bash", "rm -rf /tmp/cfg/agent-memory/loja-comum", 0)], "dreaming", "/home/u/proj")
         os.environ["KIT_DESPACHO"] = "1"                       # tarefa do quadro: leva KIT_DREAMING mas não é o dreaming
-        roda([("Edit", "/home/u/.claude/agent-memory/loja-comum/regras.md", 2), ("Edit", "/home/u/.claude/agent-memory/loja-comum/mural.md", 0)], "despacho", "/home/u/proj")
+        roda([("Edit", "/home/u/.claude/agent-memory/loja-comum/regras.md", 2), ("Edit", "/home/u/.claude/agent-memory/loja-comum/mural.md", 0),
+              ("Bash", "mv /tmp/cfg/agent-memory/loja-comum /tmp/bk", 2), ("Bash", "rm -rf /tmp/cfg/agent-memory/loja-comum", 2)], "despacho", "/home/u/proj")
         os.environ.pop("KIT_DESPACHO")
         os.environ.pop("KIT_DREAMING")
         cfg_ant = os.environ.get("CLAUDE_CONFIG_DIR")
@@ -1503,6 +1552,7 @@ def autoteste(projeto=None):
         if obtido != esperado:
             falhas += 1
             print(f"FALHOU [entrada] esperado={esperado} obtido={obtido}  {args or stdin!r}")
+    do_kit = total                                   # o que vem depois são os "casos" do guarda_config.json do projeto
     if projeto:
         try:
             configura(projeto)
@@ -1512,8 +1562,9 @@ def autoteste(projeto=None):
                   "Cada caso é [ferramenta, comando_ou_caminho, 0|2].")
             return 1
         nota = "" if CASOS_JSON else "  (guarda_config.json sem \"casos\": os 🔴 do projeto não têm teste)"
+        nota = f" ({do_kit} casos do kit + {total - do_kit} do projeto){nota}"
     else:
-        nota = ""
+        nota = f" ({do_kit} casos do kit; os do projeto só entram com --projeto <pasta>)"
     print(f"autoteste: {total - falhas}/{total} ok{nota}")
     return 1 if falhas else 0
 

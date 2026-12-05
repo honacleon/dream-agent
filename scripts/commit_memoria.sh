@@ -46,7 +46,9 @@ git -C "$repo" check-ignore -q -- "$spec/MEMORY.md" \
   && falha "$spec está no .gitignore de $repo: a memória NÃO está sendo versionada. Tire a regra do .gitignore (ou use o escopo local)."
 # nada mudou na memória → nada a commitar, e nenhum alarme (mesmo em branch de teste ou HEAD destacado)
 [ -z "$(git -C "$repo" status --porcelain --untracked-files=all -- "$spec" 2>/dev/null)" ] && exit 0
-if [ -z "$(git -C "$repo" config user.name)" ] || [ -z "$(git -C "$repo" config user.email)" ]; then
+# identidade: a do git config ou, na falta dela, a do ambiente (GIT_AUTHOR_* e GIT_COMMITTER_*), que o git commit também aceita
+tem_id() { [ -n "$(git -C "$repo" config "user.$1")" ] || { [ -n "$2" ] && [ -n "$3" ]; }; }
+if ! tem_id name "$GIT_AUTHOR_NAME" "$GIT_COMMITTER_NAME" || ! tem_id email "$GIT_AUTHOR_EMAIL" "$GIT_COMMITTER_EMAIL"; then
   falha "git sem identidade em $repo. Rode: git -C \"$repo\" config user.name \"Seu Nome\" && git -C \"$repo\" config user.email \"voce@exemplo.com\""
 fi
 if [ "$escopo" = "project" ]; then
@@ -71,6 +73,7 @@ fi
 nome_de_segredo() {
   case "$(basename "$1")" in
     .env.example|.env.sample|.env.template|.env.dist) return 1 ;;
+    cert.pem|ca.pem|chain.pem|fullchain.pem|pub*.pem|public*.pem) return 1 ;;   # certificado público (a guarda.py também libera); chave privada dentro cai no conteúdo
     .env|.env.*|*.env|id_rsa|id_ed25519|id_ecdsa|*.pem|*.key|.netrc|.pgpass|credentials.json|.credentials.json|.git-credentials|.token|secrets.json|secrets.yml|secrets.yaml|secrets.toml) return 0 ;;
   esac
   return 1
@@ -92,10 +95,11 @@ while IFS= read -r -d '' f; do
        -e 'eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}' -e '[Bb]earer +[A-Za-z0-9._~+/-]{16,}' \
        -e '://[^[:space:]/:@]+:[^][:space:]/@$<{*[][^[:space:]/@]*@' -- "$repo/$f" 2>/dev/null; then
     suspeitos="$suspeitos"$'\n'"  $f (parece conter um token ou chave)"
-  # shortcut: `senha=valor` só conta com `=` e valor de 6+ caracteres que misture letra e número; assim "a senha fica no cofre",
-  # max_tokens=4096 e api_key=settings.API_KEY passam, e senha só de letras também passa. Se vazar uma assim, apertar aqui.
-  elif grep -Eio "(senha|password|passwd|token|secret|segredo|api[_-]?key|access[_-]?key)[a-z0-9_.-]*[\"']?=[\"']?[^][:space:]\"',;\$<{[][^[:space:]\"',;]{5,}" -- "$repo/$f" 2>/dev/null \
-       | grep -E '=.*[0-9]' | grep -Eq '=.*[A-Za-z]'; then
+  # shortcut: `senha=valor`, `senha: valor`, `senha = "valor"` só contam com valor colado (sem espaço) de 6+ caracteres que misture
+  # letra e número; assim "a senha fica no cofre", "senha: veja o cofre", `password: str`, max_tokens=4096 e api_key=settings.API_KEY
+  # passam, e senha só de letras também passa. Se vazar uma assim, apertar aqui.
+  elif grep -Eio "(senha|password|passwd|token|secret|segredo|api[_-]?key|access[_-]?key)[a-z0-9_.-]*[\"'*\`]*[[:space:]]*[=:][[:space:]]*[\"'\`]?[^][:space:]\"',;\$<{[][^[:space:]\"',;]{5,}" -- "$repo/$f" 2>/dev/null \
+       | grep -E '[=:].*[0-9]' | grep -Eq '[=:].*[A-Za-z]'; then
     suspeitos="$suspeitos"$'\n'"  $f (parece conter uma senha ou chave com valor)"
   fi
 done < <(git -C "$repo" ls-files -z --others --modified --exclude-standard -- "$spec" 2>/dev/null)

@@ -348,10 +348,16 @@ def main():
         # o quadro do projeto é cópia de um dos dois do kit: quadro_local.py (níveis html e local) ou quadro.py (github)
         lf = lambda p: p.read_bytes().replace(b"\r\n", b"\n")
         q = next((d / "quadro.py" for d in (proj / ".claude", cfgdir) if (d / "quadro.py").exists()), None)
-        kq = [k for k in (Path(a.kit) / "scripts" / s for s in ("quadro_local.py", "quadro.py")) if k.exists()]
-        if q and kq and not any(lf(q) == lf(k) for k in kq):
-            aviso(f"{q} está diferente do quadro do kit (scripts/quadro_local.py; no nível github, scripts/quadro.py): "
-                  "kit atualizado ou script editado: recopie do kit")
+        # com qual comparar: o mesmo critério do atualizar.py (função quadro_github de lá: mudou lá, mude aqui). É do github se
+        # for igual ao quadro.py do kit ou, diferente dos dois, tiver mais linhas em comum com ele do que com o quadro_local.py
+        ln = lambda f: set(f.read_text(encoding="utf-8", errors="replace").splitlines()) if f.is_file() else set()
+        loc, gh = (Path(a.kit) / "scripts" / s for s in ("quadro_local.py", "quadro.py"))
+        if q:
+            lq = ln(q)
+            ref = gh if lq != ln(loc) and (lq == ln(gh) or len(lq & ln(gh)) > len(lq & ln(loc))) else loc
+            if ref.exists() and lf(q) != lf(ref):
+                aviso(f"{q} está diferente do quadro do kit (scripts/{ref.name}, o do nível {'github' if ref == gh else 'html/local'}): "
+                      "kit atualizado ou script editado: recopie do kit")
     # ── confiança da pasta: sem ela, hooks de agente de PROJETO não rodam (e a guarda some calada) ──
     if not usuario:
         cj = Path(os.environ["CLAUDE_CONFIG_DIR"]) / ".claude.json" if os.environ.get("CLAUDE_CONFIG_DIR") else Path.home() / ".claude.json"
@@ -418,7 +424,11 @@ def autoteste():
         kit, q = Path(os.path.abspath(__file__)).parent.parent, ag.parent.parent / "quadro.py"
         if (kit / "CONFIG.md").exists():
             q.write_text("velho", encoding="utf-8")
-            assert "está diferente do quadro do kit" in valida(bom, "--kit", str(kit))[1]
+            assert "está diferente do quadro do kit (scripts/quadro_local.py" in valida(bom, "--kit", str(kit))[1]
+            for s in ("quadro_local.py", "quadro.py"):   # quadro velho: comparado com o do nível em que nasceu
+                if (kit / "scripts" / s).exists():
+                    q.write_text("\n".join((kit / "scripts" / s).read_text(encoding="utf-8").splitlines()[8:][::2]), encoding="utf-8")
+                    assert f"está diferente do quadro do kit (scripts/{s}" in valida(bom, "--kit", str(kit))[1], s
             for s in ("quadro_local.py", "quadro.py"):
                 if (kit / "scripts" / s).exists():
                     shutil.copy(kit / "scripts" / s, q)

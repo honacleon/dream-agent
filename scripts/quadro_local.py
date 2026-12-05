@@ -360,6 +360,8 @@ class Quadro:
             yield
             return
         # nome com `+`: nenhum agente pode se chamar assim, então não colide com a trava de execução dele (.exec-<agente>.lock)
+        # shortcut: escrita parada por mais de 8 s (disco travado) perde a trava para outro processo; medido 0,2 a 2,8 s com
+        # 1.500 cards. Se um quadro real chegar perto disso, renovar a data da trava durante a escrita.
         trava, fim = self.pasta / ".exec-+escrita.lock", time.monotonic() + 20
         self.pasta.mkdir(parents=True, exist_ok=True)  # primeiro pedido de um projeto pelo painel: a pasta dos cards ainda não existe
         while True:

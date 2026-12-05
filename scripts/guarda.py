@@ -1895,8 +1895,9 @@ def autoteste(projeto=None):
             configura(projeto)
             roda(CASOS_JSON, "projeto", projeto)
         except (ValueError, TypeError, re.error) as e:   # JSON quebrado, caso sem os 3 campos, regex inválida
-            print(f"autoteste: guarda_config.json do projeto com erro ({type(e).__name__}: {e}). "
-                  "Cada caso é [ferramenta, comando_ou_caminho, 0|2].")
+            dica = ("Uma expressão regular do arquivo está inválida: confira parênteses, colchetes e barras (em JSON, `\\.` para um ponto)."
+                    if isinstance(e, re.error) else "Cada caso é [ferramenta, comando_ou_caminho, 0|2].")
+            print(f"autoteste: guarda_config.json do projeto com erro ({type(e).__name__}: {e}). {dica}")
             return 1
         nota = "" if CASOS_JSON else "  (guarda_config.json sem \"casos\": os 🔴 do projeto não têm teste)"
         nota = f" ({do_kit} casos do kit + {total - do_kit} do projeto){nota}"

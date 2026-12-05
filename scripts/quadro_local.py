@@ -52,6 +52,8 @@ com `Host` ou `Origin` que não sejam o próprio endereço são recusados; a pá
 de fora (Content-Security-Policy) e todo texto de card passa por escape.
 """
 
+from __future__ import annotations  # anotações `X | None` não quebram no Python 3.9
+
 import difflib
 import hashlib
 import html
@@ -102,6 +104,8 @@ def _validar(args: list[str]) -> None:
         args = [sub, *args[2:]]  # a porta é conferida do mesmo jeito
     if sub == "servir" and len(args) <= 2 and (len(args) == 1 or (args[1].isdigit() and 1024 <= int(args[1]) <= 65535)):
         return
+    if sub == "servir":
+        raise Recusa(2, "quadro: porta inválida. Use `servir [--global] [porta]` com um número de 1024 a 65535 (ex.: servir 8765)")
     if (sub == "despachar" and len(args) == 1) or (sub == "_executar" and len(args) == 2) or (sub == "pedir" and len(args) >= 4):
         return
     if (sub == "pergunta" and len(args) >= 9) or (sub == "responder" and len(args) in (3, 4) and args[2].isdigit()):
@@ -225,7 +229,7 @@ def _pasta(inicio: Path | None = None) -> tuple[Path, dict, Path, Path]:
                     raise Recusa(3, f"quadro: `projeto` em {arq} só pode ter letras, números, `-`, `_` e `.` (até 60, sem começar por ponto).")
                 break
     else:
-        raise Recusa(3, "quadro: sem .claude/quadro.json com `projeto` (passo do quadro do kit)")
+        raise Recusa(3, "quadro: sem .claude/quadro.json com `projeto`. Quem cria é o kit: peça \"ligue o quadro neste projeto\" (guias/07-checklist.md, passo 4b)")
     rc, lista = _git(pasta, "worktree", "list", "--porcelain")
     m = re.search(r"^worktree (.+)$", lista, re.M) if rc == 0 else None
     raiz = Path(m.group(1)) if m else pasta  # a checkout principal, mesmo chamado de dentro de uma worktree
@@ -709,6 +713,8 @@ class Quadro:
     def ver(self) -> None:
         if self.quebrados():
             print(f"ATENÇÃO: card(s) com arquivo ilegível, fora do quadro: {', '.join(self.quebrados())} (em {self.pasta}). Avise o dono.\n---")
+        if not self.cards():
+            print("(quadro vazio: nenhum card)")
         for c in self.cards():
             pedidos = _pedidos(c)
             datas = f"desde {c.get('desde', '-')[:10]} · atualizado {c.get('atualizado', '-')[:10]}"
@@ -837,7 +843,7 @@ def _alvo_edicao(painel: "Painel", projeto: str, agente: str, alvo: str):
         mem = _memoria_de(arq, _cabecalho(_ler_texto(arq, 6000))[0].get("name") or agente)
         f = mem / nome if mem and re.fullmatch(r"[\w.-]+\.md", nome) else None
         if not f or not f.is_file() or f.is_symlink():
-            raise Recusa(2, "painel: arquivo de memória desconhecido")
+            raise Recusa(2, "painel: arquivo de memória desconhecido (apagado ou renomeado?): recarregue a página")
         inteiro = f.read_text(encoding="utf-8")
         return f, inteiro, inteiro, lambda novo: novo.rstrip("\n") + "\n"
     inteiro = arq.read_text(encoding="utf-8")
@@ -1419,7 +1425,7 @@ background:radial-gradient(circle at 0 0,hsl(27deg 93% 60%),transparent),radial-
 .chave{margin-top:10px;font:11px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:rgba(222,233,250,.55)}
 """
 
-FAIXAS = dict(zip(COLUNAS, ("voce", "espera", "fila", "fazendo", "feito"), strict=True))
+FAIXAS = dict(zip(COLUNAS, ("voce", "espera", "fila", "fazendo", "feito")))
 
 
 def _quando(texto: str) -> str:
@@ -2042,7 +2048,7 @@ async function atualizar(empurra) {
     if (Date.now() > avisoAte) { aviso.textContent = 'Ao vivo'; aviso.className = 'estado vivo'; }
     return true;
   } catch (e) {
-    aviso.textContent = e.message === '403' ? RELIGADO : 'Servidor desligado: os dados podem estar velhos'; aviso.className = 'estado caido';
+    aviso.textContent = e.message === '403' ? RELIGADO : 'Servidor desligado: religue no terminal (quadro.py servir); os dados podem estar velhos'; aviso.className = 'estado caido';
     return false;
   }
 }

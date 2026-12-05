@@ -34,6 +34,8 @@ Saídas: 2 argumento recusado (antes de tocar o `gh`), 3 configuração, Project
 achados, 4 card mudou desde o `ver`, o código do `gh` se ele falhar.
 """
 
+from __future__ import annotations  # anotações `X | None` não quebram no Python 3.9
+
 import hashlib
 import json
 import re
@@ -181,7 +183,7 @@ class Quadro:
             opcoes = ",".join(
                 "{" + (f'id:"{atuais[n]}",' if n in atuais else "")
                 + f'name:"{n}",color:{c},description:""' + "}"
-                for n, c in zip(COLUNAS, CORES, strict=True)
+                for n, c in zip(COLUNAS, CORES)
             )
             _gh("api", "graphql", "-f", f'query=mutation{{updateProjectV2Field(input:{{fieldId:"'
                 f'{status["id"]}",singleSelectOptions:[{opcoes}]}}){{clientMutationId}}}}')  # fmt: skip
@@ -271,6 +273,8 @@ class Quadro:
         print(f"faxina: {len(velhos)} card(s) arquivado(s)")
 
     def ver(self) -> None:
+        if not self.itens():
+            print("(quadro vazio: nenhum card)")
         for i in sorted(self.itens(), key=lambda i: i["atualizado"] or "", reverse=True):
             pedidos = _pedidos(i)
             datas = f"desde {i['desde'] or '-'} · atualizado {i['atualizado'] or '-'}"

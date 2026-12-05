@@ -105,6 +105,8 @@ def _validar(args: list[str]) -> None:
         return
     if (sub == "pergunta" and len(args) >= 9) or (sub == "responder" and len(args) in (3, 4) and args[2].isdigit()):
         return
+    if sub == "_provar" and len(args) == 3:
+        return
     if sub == "status" and len(args) == 3:
         if not AGENTE.fullmatch(args[1]) or not args[2].strip() or len(args[2]) > 20000:
             raise Recusa(2, "quadro: status <agente> <relatório de 1 a 20000 caracteres>")
@@ -148,7 +150,20 @@ def _pedidos(card: dict) -> list[dict]:
         return pedidos
     for e in card.get("eventos", []):
         pedidos = [] if e["quem"] == "agente" else [*pedidos, e]
-    return pedidos
+    return [e for e in pedidos if not e.get("terminal")]  # "abri no terminal" é aviso, não pedido: não devolve o card ao agente nem dispara execução
+
+
+def _no_terminal(card: dict) -> bool:
+    """O dono abriu este card no terminal e ainda não registrou o resultado."""
+    aberto = False
+    for e in card.get("eventos", []):
+        aberto = True if e.get("terminal") else False if e.get("resolvido") else aberto
+    return aberto
+
+
+def _fala(p: dict) -> str:
+    """Um comentário do dono como o agente lê."""
+    return ("DONO AUTORIZA: " if p.get("autoriza") else "DONO RESOLVEU NO TERMINAL: " if p.get("resolvido") else "DONO PEDE: ") + p["texto"].strip()
 
 
 def _git(cwd: Path, *args: str) -> tuple[int, str]:
@@ -162,6 +177,27 @@ def _git(cwd: Path, *args: str) -> tuple[int, str]:
 
 def _config() -> Path:
     return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+
+
+def _confiavel(pasta: Path) -> bool | None:
+    """A pasta (ou uma acima dela) passou pelo diálogo de confiança do Claude Code? Sem isso os hooks do agente NÃO rodam, calados:
+    nem a guarda, nem o commit da memória (medido). None = não deu para saber (arquivo ausente ou ilegível): não acusa."""
+    cj = Path(os.environ["CLAUDE_CONFIG_DIR"]) / ".claude.json" if os.environ.get("CLAUDE_CONFIG_DIR") else Path.home() / ".claude.json"
+    try:
+        projs = json.loads(cj.read_text(encoding="utf-8")).get("projects", {})
+    except (OSError, ValueError, AttributeError):
+        return None
+    alvos = [str(pasta.resolve())]
+    if (pasta / ".git").is_file():  # worktree: o Claude Code guarda a confiança na checkout principal do repositório
+        rc, lista = _git(pasta, "worktree", "list", "--porcelain")
+        m = re.search(r"^worktree (.+)$", lista, re.M) if rc == 0 else None
+        alvos += [m.group(1)] if m else []
+    return any(isinstance(v, dict) and v.get("hasTrustDialogAccepted") and any(a == k or a.startswith(k.rstrip("/") + "/") for a in alvos)
+               for k, v in projs.items())  # fmt: skip
+
+
+SEM_CONFIANCA = ("a pasta `{pasta}` ainda não passou pelo diálogo de confiança do Claude Code. Sem isso a guarda do agente não roda e a "
+                 "memória não é commitada, sem aviso nenhum. Abra o Claude Code nela uma vez (`cd {pasta} && claude`), aceite o diálogo e feche.")
 
 
 def _pasta(inicio: Path | None = None) -> tuple[Path, dict, Path, Path]:
@@ -290,7 +326,7 @@ class Quadro:
             raise Recusa(2, "quadro: dúvida se responde com `responder <chave> <n|0> [comentário]` (ou pela lista na página)")
         agora = datetime.now().strftime("%Y-%m-%d %H:%M")
         card["eventos"].append({"quem": "dono", "nome": "dono", "quando": agora, "texto": texto.strip(), "lido": False,
-                                **({"autoriza": True} if autoriza else {})})  # fmt: skip
+                                **({"autoriza": True} if autoriza else {"resolvido": True} if _no_terminal(card) else {})})  # fmt: skip
         card.update(coluna=AGUARDANDO, atualizado=agora)
         self._salvar(card)
         calado or print(f"comentário registrado em [{chave}]; o card foi para `{AGUARDANDO}`")
@@ -415,6 +451,8 @@ class Quadro:
     def _preparar(self, card: dict) -> None:
         """Worktree da tarefa dentro do projeto: é ali que os hooks do agente (a guarda) valem."""
         chave, ex = card["chave"], card["execucao"]
+        if _confiavel(self.origem) is False:
+            raise Recusa(3, "Não comecei: " + SEM_CONFIANCA.format(pasta=self.origem) + " Depois comente aqui.")
         agente = self.origem / ".claude" / "agents" / f"{card['agente']}.md"
         if _git(self.origem, "ls-files", "--error-unmatch", str(agente))[0]:
             raise Recusa(3, f"O agente {card['agente']} não está commitado no git, então a cópia de trabalho da tarefa nasceria "
@@ -486,9 +524,10 @@ class Quadro:
         duvida = f'{sys.executable} {os.path.abspath(__file__)} pergunta {chave} "<pergunta>" --opcao "<título>|<explicação>" --opcao "…" --recomendo <n>'
         trava, texto, erro, dados = self.pasta / f".exec-{c['agente']}.lock", "", "", {}
         try:
-            falado = "\n\n".join(("DONO AUTORIZA: " if p.get("autoriza") else "") + p["texto"] for p in pend)
-            if any(p.get("autoriza") for p in pend):
-                falado += "\n\n" + AUTORIZADO
+            falado = "\n\n".join(_fala(p) if p.get("autoriza") or p.get("resolvido") else p["texto"] for p in pend)
+            for marca, regra in (("autoriza", AUTORIZADO), ("resolvido", RESOLVIDO)):
+                if any(p.get(marca) for p in pend):
+                    falado += "\n\n" + regra
             if ex.get("sessao"):
                 prompt = f"O dono respondeu no card [{chave}]:\n\n{falado}\n\nContinue o trabalho a partir daí." + (
                     "\nLembrete: o código só começa depois que o dono aprovar o plano. Se ele ainda não aprovou acima, ajuste o plano "
@@ -598,7 +637,7 @@ class Quadro:
 
     def pedidos(self) -> None:
         for c in self.cards():
-            if _pedidos(c) and c["coluna"] != AGUARDANDO:
+            if _pedidos(c) and c["coluna"] != AGUARDANDO and not _no_terminal(c):  # com o dono no terminal, o card fica onde ele pôs
                 antes, c["coluna"] = c["coluna"], AGUARDANDO
                 self._salvar(c)
                 print(f"aguardando agente: [{c['chave']}] {c['titulo']} (estava em {antes})")
@@ -626,13 +665,20 @@ class Quadro:
             if robos:
                 print("última resposta: " + " ".join(robos[-1]["texto"].split())[:300])
             for p in pedidos:
-                print(("DONO AUTORIZA: " if p.get("autoriza") else "DONO PEDE: ") + p["texto"].strip())
-            if any(p.get("autoriza") for p in pedidos):
-                print(AUTORIZADO)
+                print(_fala(p))
+            for marca, regra in (("autoriza", AUTORIZADO), ("resolvido", RESOLVIDO)):
+                if any(p.get(marca) for p in pedidos):
+                    print(regra)
+            if _no_terminal(c):
+                print(ESPERE)
             print("---")
 
 
 # vai junto de toda autorização: agente criado antes deste texto existir no template também recebe a regra
+RESOLVIDO = ("(DONO RESOLVEU NO TERMINAL é um registro, não um pedido: o dono já fez isso numa sessão dele. Não refaça. Confira o que ele "
+             "descreve, diga no card o que ficou de pé ou o que ainda falta, feche o card se nada faltar, e anote na sua memória o que o dono fez e por quê.)")
+ESPERE = ("DONO NO TERMINAL: o dono abriu este card numa sessão dele e está resolvendo por lá. Não mexa neste assunto nem responda no card "
+          "até aparecer o registro dele (DONO RESOLVEU NO TERMINAL).")
 AUTORIZADO = ("(DONO AUTORIZA é a ordem do dono para o que está escrito: vale só neste card e só para isso, e libera o que o seu texto "
               "manda parar e pedir a ele. Não estenda a outra ação nem a outro card. A guarda continua valendo: se ela barrar, não contorne; "
               "escreva no card o comando exato para ele rodar. Ao terminar, diga no card o que rodou e o resultado, e anote na sua memória "
@@ -654,6 +700,7 @@ Quanto, por frente de trabalho.
 ## Precisa do dono
 Uma linha por assunto, com a chave do card entre colchetes. Exemplo: [coleta-1234] falta a chave nova do serviço.
 """
+MODELO_ALINHAR = "sonnet"  # manutenção curta e guiada: não precisa do modelo padrão (mais caro) de quem ligou o painel
 TETO_ALINHAR = 2.0  # US$ por clique em "Alinhar": é manutenção curta; passou disso, algo está errado
 
 
@@ -773,6 +820,56 @@ def _gravar_commit(arq: Path, antes: str, depois: str, mensagem: str) -> str:
     return f"gravado, {onde}"
 
 
+def _provar_guarda(config: Path, proj: Path) -> tuple[int, str]:
+    """O autoteste da guarda do projeto com um `guarda_config.json` candidato, numa pasta à parte: o projeto não é tocado."""
+    with tempfile.TemporaryDirectory() as t:
+        (Path(t) / ".claude" / "hooks").mkdir(parents=True)
+        shutil.copy(config, Path(t) / ".claude" / "hooks" / "guarda_config.json")
+        r = subprocess.run([sys.executable, str(proj / ".claude" / "hooks" / "guarda.py"), "--autoteste", "--projeto", t], capture_output=True, text=True,
+                           timeout=300, check=False, stdin=subprocess.DEVNULL, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})  # fmt: skip
+    return r.returncode, (r.stdout + r.stderr).strip()[-1500:]
+
+
+def _aplicar_alinhamento(proj: Path, alvos: dict[str, Path], antes: dict[str, str], copia: Path, agente: str) -> tuple[bool, str]:
+    """Leva para o projeto as cópias que o modelo mudou, roda o autoteste da guarda e commita. Falhou: tudo volta ao que era."""
+    novos = {n: (copia / n).read_text(encoding="utf-8") for n in alvos if (copia / n).is_file()}
+    mudou = [n for n in alvos if n in novos and novos[n] != antes[n]]
+    if not mudou:
+        return True, "Nenhum arquivo precisou mudar."
+    if "guarda_config.json" in mudou:
+        try:
+            json.loads(novos["guarda_config.json"])
+        except ValueError as erro:
+            return False, f"O `guarda_config.json` proposto não é um JSON válido ({erro}). Nada foi alterado."
+    versiona = _onde(alvos[mudou[0]]).startswith("commit")
+    if versiona and any(_git(proj, "diff", "--quiet", "HEAD", "--", str(alvos[n]))[0] == 1 for n in mudou):
+        return False, "Há alterações sem commit nesses arquivos. Faça o commit delas (ou descarte) e alinhe de novo. Nada foi alterado."
+
+    def volta() -> None:
+        for n in mudou:
+            _gravar(alvos[n], antes[n])
+
+    for n in mudou:
+        _gravar(alvos[n], novos[n])
+    r = subprocess.run([sys.executable, str(proj / ".claude" / "hooks" / "guarda.py"), "--autoteste", "--projeto", str(proj)], capture_output=True, text=True,
+                       timeout=300, check=False, stdin=subprocess.DEVNULL, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})  # fmt: skip
+    if r.returncode != 0:
+        volta()
+        return False, f"O autoteste da guarda falhou com a mudança proposta, então desfiz tudo:\n\n```\n{(r.stdout + r.stderr).strip()[-800:]}\n```"
+    nomes = ", ".join(f"`{alvos[n].relative_to(proj)}`" for n in mudou)
+    if not versiona:
+        return True, f"Aplicado e testado (a pasta não está no git, então não há commit): {nomes}."
+    caminhos = [str(alvos[n]) for n in mudou]
+    rc, saida = _git(proj, "add", "--", *caminhos)
+    if rc == 0:
+        rc, saida = _git(proj, "commit", "-m", f"chore(agentes): alinha a guarda e a marca de {agente} ao texto", "--", *caminhos)
+    if rc != 0:
+        volta()
+        _git(proj, "add", "--", *caminhos)
+        return False, f"Não consegui commitar, então desfiz tudo: {saida[-300:]}"
+    return True, f"Aplicado, testado e commitado: {nomes}."
+
+
 def _memoria_de(arquivo: Path, nome: str) -> Path | None:
     """A pasta de memória do agente, onde quer que o escopo a tenha posto (guia 05)."""
     if not AGENTE.fullmatch(nome) or not nome.strip("."):  # `name: ../../x` no agente apontaria para fora da memória
@@ -873,29 +970,44 @@ class Painel:
         estado = self._arq_alinhar(projeto, agente)
         agora = lambda: datetime.now().strftime("%Y-%m-%d %H:%M")  # noqa: E731
         _gravar(estado, json.dumps({"estado": "rodando", "quando": agora()}))
+        # o Claude Code recusa editar `.claude/` sem ninguém para aprovar, com qualquer permissão (medido): o modelo trabalha em
+        # cópias numa pasta à parte e é o painel que leva para o lugar, testa e commita
+        proj, copia = arq.parents[2], Path(tempfile.mkdtemp(prefix="alinhar-"))
+        alvos = {n: a for n, a in (("guarda_config.json", proj / ".claude" / "hooks" / "guarda_config.json"), (arq.name, arq)) if a.is_file()}
+        antes = {n: a.read_text(encoding="utf-8") for n, a in alvos.items()}
+        for n, texto in antes.items():
+            (copia / n).write_text(texto, encoding="utf-8")
         prompt = (
             f"Você foi acionado pelo painel do kit criar-agente, sem ninguém na frente: não há como perguntar.\n"
             f"Leia {kit}/SKILL.md e {kit}/guias/09-manutencao.md e faça a manutenção dos tipos 'Sincronizar' e 'Ajustar autonomia' "
             f"do agente `{agente}` (arquivo {arq}).\n"
             "O dono acabou de editar esse agente pelo painel: o texto atual do arquivo é a decisão dele. Não mude regra nem frase que ele escreveu.\n"
-            "Deixe coerente com o texto: a guarda do projeto (`.claude/hooks/guarda_config.json`, inclusive os `casos`), os hooks e a marca do kit.\n"
-            "Rode `python3 .claude/hooks/guarda.py --autoteste`. Só se passar, commite apenas os arquivos que você mudou. Nunca faça push.\n"
-            "Se o agente não está no padrão do kit (sem guarda, sem marca), não crie nada: diga isso e sugira o diagnóstico.\n"
-            "Sua resposta final é o que o dono lê no painel: escreva para um gestor. Diga o que mudou, o que testou e o que não deu."
+            f"Você NÃO consegue editar nada dentro de `.claude/` nesta execução: não tente. Trabalhe nas cópias em {copia}:\n"
+            + ("  - `guarda_config.json`: a guarda do projeto, inclusive os `casos`, coerente com o texto do agente.\n" if "guarda_config.json" in alvos else "")
+            + f"  - `{arq.name}`: só os hooks do frontmatter e a marca do kit (acrescente `| atualizado <data de hoje>`).\n"
+            "Edite só essas cópias. Quando você terminar, o painel leva as que mudaram para o lugar, roda o autoteste da guarda e commita; "
+            "se o teste falhar, ele desfaz tudo. Não commite nada, não copie arquivo para o projeto, nunca faça push.\n"
+            + (f"Para provar a guarda com a sua cópia antes de terminar: `python3 {os.path.abspath(__file__)} _provar {copia / 'guarda_config.json'} {proj}`.\n"
+               if "guarda_config.json" in alvos else "Este agente não tem guarda do projeto (`guarda_config.json`): não crie nada; diga isso e sugira o diagnóstico.\n")
+            + "Sua resposta final é o que o dono lê no painel: escreva para um gestor. Diga o que você mudou nas cópias, o que provou e o que não deu."
         )
-        cmd = [os.environ.get("QUADRO_CLAUDE", "claude"), "-p", prompt, "--permission-mode", "acceptEdits", "--output-format", "json",
-               "--max-budget-usd", f"{TETO_ALINHAR:.2f}", "--allowedTools", "Bash", "Read", "Edit", "Write", "Grep", "Glob"]  # fmt: skip
+        cmd = [os.environ.get("QUADRO_CLAUDE", "claude"), "-p", prompt, "--model", MODELO_ALINHAR, "--permission-mode", "acceptEdits", "--output-format", "json",
+               "--max-budget-usd", f"{TETO_ALINHAR:.2f}", "--add-dir", str(copia), "--allowedTools", "Bash", "Read", "Edit", "Write", "Grep", "Glob"]  # fmt: skip
 
         def roda() -> None:
             fim = {"estado": "erro", "resposta": "A execução não devolveu resposta.", "custo_usd": 0.0}
             try:
-                r = subprocess.run(cmd, cwd=str(arq.parents[2]), capture_output=True, text=True, timeout=1800, check=False,
-                                   stdin=subprocess.DEVNULL, env={**os.environ, "KIT_DESPACHO": "1"})  # fmt: skip
+                r = subprocess.run(cmd, cwd=str(proj), capture_output=True, text=True, timeout=1800, check=False, stdin=subprocess.DEVNULL,
+                                   env={**os.environ, "KIT_DESPACHO": "1", "PYTHONDONTWRITEBYTECODE": "1"})  # fmt: skip
                 dados = json.loads(r.stdout[r.stdout.index("{"):])
-                fim = {"estado": "erro" if dados.get("is_error") else "feito", "resposta": str(dados.get("result") or "").strip() or fim["resposta"],
+                fim = {"estado": "erro", "resposta": str(dados.get("result") or "").strip() or fim["resposta"],
                        "custo_usd": round(float(dados.get("total_cost_usd") or 0), 4)}  # fmt: skip
+                if not dados.get("is_error"):  # "feito" é o painel que diz, depois de aplicar e testar: a palavra do modelo não basta
+                    ok, nota = _aplicar_alinhamento(proj, alvos, antes, copia, agente)
+                    fim.update(estado="feito" if ok else "erro", resposta=f"**{nota}**\n\n{fim['resposta']}")
             except Exception as erro:  # a thread nunca morre calada: o painel ficaria em "rodando" por 35 minutos
                 fim["resposta"] = f"Não consegui rodar: {erro}"
+            shutil.rmtree(copia, ignore_errors=True)
             _gravar(estado, json.dumps({**fim, "quando": agora()}, ensure_ascii=False))
 
         import threading
@@ -1148,6 +1260,8 @@ backdrop-filter:blur(14px) saturate(1.2);-webkit-backdrop-filter:blur(14px) satu
 .pn .rel .balao ul{padding-left:18px}.pn .rel .balao li{margin:3px 0}.pn .rel .balao{background:none;border:0;padding:0;box-shadow:none}
 .pn .rel h3{margin-bottom:12px}.pn .rel h3 span{border:0;padding:0;font-size:12.5px}.pn .rel .balao h4{margin-top:18px}
 .pn .ags{grid-template-columns:minmax(0,1fr);gap:8px;max-width:980px}
+.alerta{margin:0 0 24px;padding:14px 18px;border:1px solid color-mix(in srgb,var(--voce) 55%,transparent);border-radius:14px;background:color-mix(in srgb,var(--voce) 9%,transparent);max-width:980px}
+.alerta b{display:block;color:var(--voce);margin-bottom:4px}
 .pn .ags{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:14px;max-width:none}
 .pn .agc{display:flex;flex-direction:column;gap:10px;padding:18px 20px;min-height:100%}
 .agc .agt{display:flex;align-items:center;gap:10px;overflow:visible}.agc .agt b{margin:0;font-size:16.5px;color:var(--tx)}
@@ -1208,7 +1322,7 @@ background:radial-gradient(circle at 0 0,hsl(27deg 93% 60%),transparent),radial-
 .pn .fichas{gap:6px 22px;margin-bottom:24px}.pn .fichas span{padding:0;border:0;background:none;border-radius:0;font-size:13px}
 .pn .alinhar{padding:12px 16px;margin-bottom:30px;width:fit-content;max-width:100%}.pn #alinhar{background:transparent;color:var(--tx);border:1px solid var(--lin);font-weight:500}.pn #alinhar:hover{background:var(--gelo2)}
 .pn .duas{grid-template-columns:230px minmax(0,1fr);gap:32px}.pn .duas nav button{border-radius:9px}.pn .sec .balao{max-width:none;padding:22px 26px}
-.pn .sec h3{font-size:16px;margin-bottom:14px}.pn .editar{border-radius:9px}
+.pn .sec h3{font-size:16px;margin-bottom:14px}.pn .editar{border-radius:9px}.pn .sec details>.editar{float:none;display:block;margin:0 0 10px auto}
 .pn dialog{background:rgba(8,12,18,.86);backdrop-filter:blur(26px) saturate(1.3);-webkit-backdrop-filter:blur(26px) saturate(1.3);box-shadow:0 30px 80px -20px rgba(0,0,0,.85),inset 0 1px 0 rgba(255,255,255,.06)}
 .pn dialog[open]{animation:entra .22s cubic-bezier(.16,1,.3,1)}@keyframes entra{from{opacity:0;transform:translateY(8px) scale(.985)}}
 @media (prefers-reduced-motion:reduce){.pn dialog[open]{animation:none}.it,.prj,.prj i,.pil,.gl,.pn aside{transition:none}.orbe::before{animation:none}}
@@ -1450,6 +1564,10 @@ def _tela(painel: "Painel", f: dict[str, str]) -> dict:
         miolo = _visao_agente(painel, p, a) if a in painel.projetos[p]["arquivos"] else '<h1 class="pg">Agentes</h1>' + _visao_projetos(painel, p)
     else:
         v, miolo = "status", '<h1 class="pg">Status</h1>' + _visao_status(painel, p)
+    arqs = painel.projetos[p]["arquivos"]
+    onde = next(iter(arqs.values())).parents[2] if arqs and p != GLOBAIS else None  # a pasta de onde os agentes rodam
+    if onde and _confiavel(onde) is False:
+        miolo = f'<div class="alerta"><b>Guarda desligada neste projeto.</b> {_md_linha("A" + SEM_CONFIANCA.format(pasta=onde)[1:])}</div>' + miolo
     return {"p": p, "lado": _lado(painel, p, v, a if v == "agentes" else ""), "miolo": miolo}
 
 
@@ -1581,7 +1699,7 @@ def _visao_agente(painel: "Painel", projeto: str, agente: str) -> str:
     acoes = "" if projeto == GLOBAIS else (
         '<div class="acoes">' + ('<span class="exec rodando">Alinhando agora…</span>' if al.get("estado") == "rodando" else
                                  '<button type="button" id="alinhar">Alinhar guarda e git</button>')  # fmt: skip
-        + '<small>Depois de editar: o kit ajusta a guarda ao texto, testa e commita (usa o modelo, até US$ 2).</small>'
+        + '<small>Depois de editar: o kit ajusta a guarda ao texto, testa e commita (usa o Sonnet, até US$ 2).</small>'
         + (f'<details><summary>Último alinhamento · {e(al.get("quando", ""))} · {"deu erro" if al["estado"] == "erro" else "feito"} · US$ {al.get("custo_usd", 0):.2f}</summary>'
            f'<div class="balao">{_md(al.get("resposta", ""))}</div></details>' if al.get("estado") in ("feito", "erro") else "") + "</div>")  # fmt: skip
     fichas = [("modelo", cab.get("model")), ("ferramentas", cab.get("tools")), ("memória", cab.get("memory")),
@@ -1615,9 +1733,9 @@ def _colunas(cards: list[dict], interativo: bool = False) -> str:
             sigla = e((agente.split("-", 1)[-1] or agente)[:2].upper())
             matiz = int(hashlib.sha256(agente.encode()).hexdigest()[:4], 16) % 360
             conversa = "".join(
-                f'<div class="msg {"dono" if ev["quem"] == "dono" else "agente"}{" aut" if ev.get("autoriza") or ev.get("terminal") else ""}"><div class="quem">'
+                f'<div class="msg {"dono" if ev["quem"] == "dono" else "agente"}{" aut" if ev.get("autoriza") or ev.get("terminal") or ev.get("resolvido") else ""}"><div class="quem">'
                 f'{"você" if ev["quem"] == "dono" else e(ev.get("nome", ""))} · <span title="{e(ev.get("quando", ""))}">{e(_quando(ev.get("quando", "")))}</span>'
-                f'{" · lido" if ev["quem"] == "dono" and ev.get("lido") else ""}{" · <b>autorização</b>" if ev.get("autoriza") else " · <b>no terminal</b>" if ev.get("terminal") else ""}</div><div class="balao">{_md(ev.get("texto", ""))}</div></div>'
+                f'{" · lido" if ev["quem"] == "dono" and ev.get("lido") else ""}{" · <b>autorização</b>" if ev.get("autoriza") else " · <b>no terminal</b>" if ev.get("terminal") else " · <b>resolvido no terminal</b>" if ev.get("resolvido") else ""}</div><div class="balao">{_md(ev.get("texto", ""))}</div></div>'
                 for ev in c.get("eventos", [])[-20:]
             )
             aberto, n = " open" if nome in COLUNAS[:2] else "", len(c.get("eventos", []))
@@ -1748,7 +1866,7 @@ async function atualizar() {
       if (lado._h !== j.lado) { lado.innerHTML = lado._h = j.lado; deslizar(); }
       if (antes) {  // o formulário de pedido só no quadro de um projeto que aceita tarefas
         antes.hidden = est.v !== 'quadro' || !(est.p in mapa);
-        if (!antes.hidden && np.value !== est.p) { np.value = est.p; enche(); }
+        if (!antes.hidden && (np.value !== est.p || !novo.elements.agente.options.length)) { np.value = est.p; enche(); }
       }
     }
     if (main._h !== h) main.innerHTML = main._h = h;  // sem mudança, não redesenha: a seção aberta e a rolagem ficam onde estão
@@ -1766,7 +1884,7 @@ main.addEventListener('click', ev => {
   }
   if (ev.target.id === 'alinhar') {
     const d = ev.target.closest('.agente').dataset;
-    if (confirm('Alinhar o agente ' + d.a + '? O kit ajusta a guarda ao texto atual, testa e commita. Isso usa o modelo (até US$ 2).'))
+    if (confirm('Alinhar o agente ' + d.a + '? O kit ajusta a guarda ao texto atual, testa e commita. Isso usa o Sonnet (até US$ 2).'))
       envia('/alinhar', {projeto: d.p, agente: d.a}).then(r => r.ok ? atualizar() : falhou(r));
     return;
   }
@@ -1832,7 +1950,7 @@ async function abreEdicao(d, alvo) {
   ed.querySelector('textarea').value = j.texto; etapa(false); ed.showModal(); ed.querySelector('textarea').focus();
 }
 if (ed) {
-  ed.addEventListener('click', ev => { if (ev.target === ed || ev.target.closest('.fechar')) ed.close(); });
+  ed.addEventListener('click', ev => { if (ev.target === ed || ev.target.closest('.fechar:not(#ed-voltar)')) ed.close(); });
   document.getElementById('ed-voltar').addEventListener('click', () => etapa(false));
   document.getElementById('ed-ver').addEventListener('click', async () => {
     const r = await envia('/previa', {...edicao, texto: ed.querySelector('textarea').value});
@@ -2105,6 +2223,21 @@ def _autoteste() -> int:
             assert ct["coluna"] == "Fazendo" and ct["eventos"][-1]["texto"] == NO_TERMINAL and "<b>no terminal</b>" in pede(f"/cards?t={tk}")[1]
             pede("/terminal", ok, b'{"chave": "api"}')  # clicar de novo não repete o aviso
             assert sum(1 for ev in q._ler("api")["eventos"] if ev.get("terminal")) == 1
+            # o aviso não é pedido: `pedidos` (que o agente roda ao acordar) não tira o card de Fazendo; o agente lê que deve esperar
+            pend_antes = len(_pedidos(q._ler("api")))
+            with contextlib.redirect_stdout(io.StringIO()) as visto:
+                q.pedidos()
+                q.ver()
+            assert q._ler("api")["coluna"] == "Fazendo" and ESPERE in visto.getvalue() and NO_TERMINAL not in visto.getvalue()
+            # o registro do dono chega como registro, com a regra junto, e devolve o card ao agente
+            q.comentar("api", "Resolvido no terminal: refiz as 4 buscas", calado=True)
+            ct = q._ler("api")
+            assert ct["eventos"][-1].get("resolvido") and ct["coluna"] == AGUARDANDO and len(_pedidos(ct)) == pend_antes + 1 and not _no_terminal(ct)
+            with contextlib.redirect_stdout(io.StringIO()) as visto:
+                q.ver()
+            assert "DONO RESOLVEU NO TERMINAL: Resolvido no terminal: refiz as 4 buscas" in visto.getvalue() and RESOLVIDO in visto.getvalue() and ESPERE not in visto.getvalue()
+            q.comentar("api", "comentário comum depois", calado=True)
+            assert "resolvido" not in q._ler("api")["eventos"][-1] and "<b>resolvido no terminal</b>" in pede(f"/cards?t={tk}")[1]
             assert st == 200 and cmd.startswith(f"cd {shlex.quote(str(q.origem))} && claude ") and "api.json" in cmd and shlex.split(cmd)[3] == "claude"
             assert pede("/terminal", ok, b'{"chave": "nao-existe"}')[0] == 400 and pede("/terminal", {"X-Quadro-Token": "x"}, b'{"chave": "api"}')[0] == 403
             srv.shutdown()
@@ -2324,6 +2457,20 @@ def _autoteste() -> int:
                 assert r_ok[0] == 200 and "commit em so-agentes" in r_ok[1], r_ok
                 assert _git(so_ag, "log", "--format=%s", "--name-only")[1].split() == ["painel:", "x:", "edita", "regras.md", ".claude/agent-memory/x/regras.md"]
                 assert "outro.txt" in _git(so_ag, "status", "--short")[1]  # o resto da pasta fica como estava
+                # confiança da pasta: sem ela os hooks não rodam; o painel avisa e o despacho recusa. Sem o arquivo, não acusa
+                cj = Path(os.environ["CLAUDE_CONFIG_DIR"]) / ".claude.json"
+                assert _confiavel(so_ag) is None and "Guarda desligada" not in tela(p="so-agentes", v="agentes")["miolo"]
+                cj.parent.mkdir(parents=True, exist_ok=True)
+                cj.write_text(json.dumps({"projects": {str(so_ag.resolve().parent): {"hasTrustDialogAccepted": False}}}), encoding="utf-8")
+                assert _confiavel(so_ag) is False and "Guarda desligada" in tela(p="so-agentes", v="agentes")["miolo"]
+                try:
+                    Quadro._preparar(type("Q", (), {"origem": so_ag})(), {"chave": "k", "execucao": {}, "agente": "x"})
+                    raise AssertionError("despachou em pasta sem confiança")
+                except Recusa as r:
+                    assert r.codigo == 3 and "diálogo de confiança" in str(r)
+                cj.write_text(json.dumps({"projects": {str(so_ag.resolve().parent): {"hasTrustDialogAccepted": True}}}), encoding="utf-8")
+                assert _confiavel(so_ag) is True and "Guarda desligada" not in tela(p="so-agentes", v="agentes")["miolo"]  # confiar na pasta de cima vale
+                cj.unlink()
                 # alinhar: roda a manutenção do kit na pasta do agente, com teto, e guarda a resposta para a tela
                 assert pede("POST", "/alinhar", {"projeto": GLOBAIS, "agente": "x"}, tk)[0] == 400 and 'id="alinhar"' in _visao_agente(pn, "so-agentes", "x")
                 if (Path(__file__).resolve().parent.parent / "SKILL.md").is_file():  # copiado para um projeto, o quadro não tem o kit ao lado
@@ -2336,6 +2483,30 @@ def _autoteste() -> int:
                     feito, chamada = pn.alinhamento("so-agentes", "x"), json.loads((Path(tmp) / "falso.log").read_text(encoding="utf-8").splitlines()[antes_log])
                     assert feito["estado"] == "feito" and "Plano" in feito["resposta"] and feito["custo_usd"] > 0, feito
                     assert chamada[chamada.index("--max-budget-usd") + 1] == "2.00" and "09-manutencao.md" in chamada[1] and "--agent" not in chamada
+                    assert chamada[chamada.index("--model") + 1] == MODELO_ALINHAR and "--add-dir" in chamada and "Nenhum arquivo precisou mudar" in feito["resposta"]
+                    assert not Path(chamada[chamada.index("--add-dir") + 1]).exists()  # a pasta das cópias some no fim
+                    # aplicar: a cópia que mudou vai para o lugar, o autoteste da guarda roda e só então há commit; teste falhou, tudo volta
+                    ganchos, cp = so_ag / ".claude" / "hooks", Path(tmp) / "copias"
+                    ganchos.mkdir(parents=True, exist_ok=True)
+                    cp.mkdir()
+                    shutil.copy(Path(__file__).resolve().parent / "guarda.py", ganchos / "guarda.py")
+                    (ganchos / "guarda_config.json").write_text('{"casos": []}\n', encoding="utf-8")
+                    _git(so_ag, "add", "--", ".claude/hooks")
+                    _git(so_ag, "commit", "-q", "-m", "guarda")
+                    alvos_t = {"guarda_config.json": ganchos / "guarda_config.json"}
+                    antes_t = {"guarda_config.json": '{"casos": []}\n'}
+                    (cp / "guarda_config.json").write_text('{"casos": [["Bash", "ls", 0]]}\n', encoding="utf-8")
+                    assert _provar_guarda(cp / "guarda_config.json", so_ag)[0] == 0
+                    ok_t, nota_t = _aplicar_alinhamento(so_ag, alvos_t, antes_t, cp, "x")
+                    assert ok_t and "commitado" in nota_t and "alinha a guarda" in _git(so_ag, "log", "-1", "--format=%s")[1], nota_t
+                    antes_t = {"guarda_config.json": (ganchos / "guarda_config.json").read_text(encoding="utf-8")}
+                    (cp / "guarda_config.json").write_text('{"casos": [["Bash", "ls", 2]]}\n', encoding="utf-8")  # caso que a guarda não cumpre
+                    assert _provar_guarda(cp / "guarda_config.json", so_ag)[0] != 0
+                    ok_t, nota_t = _aplicar_alinhamento(so_ag, alvos_t, antes_t, cp, "x")
+                    assert not ok_t and "desfiz" in nota_t and (ganchos / "guarda_config.json").read_text(encoding="utf-8") == antes_t["guarda_config.json"], nota_t
+                    assert "alinha a guarda" in _git(so_ag, "log", "-1", "--format=%s")[1] and _git(so_ag, "status", "--short", "--", ".claude/hooks")[1] == ""
+                    (cp / "guarda_config.json").write_text("{quebrado", encoding="utf-8")
+                    assert _aplicar_alinhamento(so_ag, alvos_t, antes_t, cp, "x")[0] is False
                     assert "Último alinhamento" in _visao_agente(pn, "so-agentes", "x")
             finally:
                 srv.shutdown()
@@ -2387,6 +2558,10 @@ def principal(args: list[str]) -> int:
         return _autoteste()
     try:
         _validar(args)
+        if args[0] == "_provar":  # usado pelo modelo durante o "Alinhar": prova a guarda com a cópia, sem tocar no projeto
+            rc, saida = _provar_guarda(Path(args[1]), Path(args[2]))
+            print(saida)
+            return 1 if rc else 0
         geral = args[:2] == ["servir", "--global"]
         if geral and os.environ.get("KIT_DESPACHO"):
             raise Recusa(2, "quadro: `servir` é do humano")

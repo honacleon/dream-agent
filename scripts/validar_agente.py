@@ -339,8 +339,12 @@ def main():
         cj = Path(os.environ["CLAUDE_CONFIG_DIR"]) / ".claude.json" if os.environ.get("CLAUDE_CONFIG_DIR") else Path.home() / ".claude.json"
         try:
             projs = json.loads(cj.read_text(encoding="utf-8")).get("projects", {})
+            pastas = [str(proj)]
+            if (Path(proj) / ".git").is_file():  # worktree: a confiança fica guardada na checkout principal do repositório
+                wl = subprocess.run(["git", "-C", str(proj), "worktree", "list", "--porcelain"], capture_output=True, text=True, check=False).stdout
+                pastas += [wl.split("\n", 1)[0][len("worktree "):]] if wl.startswith("worktree ") else []
             confiavel = any(v.get("hasTrustDialogAccepted") for k, v in projs.items()
-                            if str(proj) == k or str(proj).startswith(k.rstrip("/") + "/"))
+                            if any(x == k or x.startswith(k.rstrip("/") + "/") for x in pastas))
         except Exception:
             confiavel = None
         if confiavel:

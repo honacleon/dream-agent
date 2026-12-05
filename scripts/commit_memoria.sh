@@ -115,6 +115,7 @@ nome_de_segredo() {
   esac
   return 1
 }
+case "$spec" in *-comum) desrastreia "$spec" ;; esac   # antes da trava de segredo: a chave da página (quadro/.token) já versionada sai sozinha
 suspeitos=""
 while IFS= read -r -d '' f; do   # commitado antes da trava existir: sem isto passaria calado para sempre
   [ -f "$repo/$f" ] && nome_de_segredo "$f" \
@@ -153,7 +154,6 @@ while IFS= read -r -d '' f; do
 done < <(git -C "$repo" ls-files -z --others --modified --exclude-standard -- "${ps[@]}" 2>/dev/null)
 [ -n "$suspeitos" ] && falha "segredo na memória: NADA foi commitado. Tire o arquivo da pasta ou apague o trecho (na memória anota-se ONDE o segredo fica, nunca o valor) e avise o usuário:$suspeitos"
 
-case "$spec" in *-comum) desrastreia "$spec" ;; esac
 saida="$(git -C "$repo" add -A -- "${ps[@]}" 2>&1)" || { git -C "$repo" reset -q -- "$spec" 2>/dev/null; falha "git add falhou: $saida"; }
 if git -C "$repo" diff --cached --quiet -- "${ps[@]}"; then [ -n "$de" ] || rm -f "$erro"; exit 0; fi
 for tentativa in 1 2 3; do   # outra sessão commitando ao mesmo tempo (index.lock) → espera e tenta de novo

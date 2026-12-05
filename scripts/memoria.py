@@ -508,11 +508,15 @@ def autoteste():
             def commita(env=None):
                 subprocess.run(["bash", str(sh), mem.name, "user"], stdin=subprocess.DEVNULL, timeout=120, env=env)
                 return git(["rev-list", "--count", "HEAD"], cfg / "agent-memory")[1].strip(), (mem / "ERRO_COMMIT").read_text(encoding="utf-8") if (mem / "ERRO_COMMIT").exists() else ""
-            git(["add", "-f", "--", str(qh)], rm_); git(["commit", "-q", "-m", "antigo 2", "--", str(qh)], rm_)
+            tk_ = comum / "quadro" / ".token"
+            git(["add", "-f", "--", str(qh), str(tk_)], rm_); git(["commit", "-q", "-m", "antigo 2", "--", str(qh), str(tk_)], rm_)
             qh.write_text("<html>3", encoding="utf-8"); (comum / "dreaming.log").write_text("y", encoding="utf-8")
             commita()
             confere("commit da memória: volátil já versionado sai do git e o arquivo fica",
                     "quadro.html" not in git(["ls-files", "--", "p-comum"], rm_)[1] and qh.read_text(encoding="utf-8") == "<html>3")
+            confere("commit da memória: chave da página já versionada sai do git sem travar a pasta comum",
+                    ".token" not in git(["ls-files", "--", "p-comum"], rm_)[1] and tk_.exists() and not (comum / "ERRO_COMMIT").exists()
+                    and "dreaming.log" in git(["ls-files", "--", "p-comum"], rm_)[1])
             for arq, texto in ((".env", "API=1"), ("nota.md", "token sk-ant-api03-" + "a" * 30),
                                ("nota.md", "Authorization: Bearer " + "abcd1234" * 3), ("nota.md", "jwt eyJ" + "a" * 12 + "." + "b" * 12 + "." + "c" * 8),
                                ("nota.md", "banco: postgres://app:" + "s3nh4forte@db:5432/x"), ("nota.md", "senha=" + "hunter2abc")):

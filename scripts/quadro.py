@@ -120,7 +120,12 @@ def _config() -> dict:
     for pasta in (Path.cwd(), *Path.cwd().parents):
         arq = pasta / ".claude" / "quadro.json"
         if arq.is_file():
-            conf = json.loads(arq.read_text(encoding="utf-8"))
+            try:   # arquivo vazio, cortado ou sem leitura: recusa com frase, como a versão local
+                conf = json.loads(arq.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as erro:
+                raise Recusa(3, f"quadro: {arq} não é um JSON válido ({erro}). Conserte o arquivo (guia 07, passo do quadro).") from None
+            if not isinstance(conf, dict):
+                raise Recusa(3, f"quadro: {arq} precisa ser um objeto JSON com `projeto` e `repo` (guia 07, passo do quadro).")
             if conf.get("projeto") and conf.get("repo"):
                 return conf
     raise Recusa(3, "quadro: sem .claude/quadro.json com `projeto` e `repo` (passo do quadro do kit)")
@@ -312,6 +317,23 @@ def _autoteste() -> int:
         else:
             raise AssertionError(ruim)
     _validar(["card", "a", "Aguardando agente", "rev", "novo", "t", "-", "s", "várias\nlinhas"])
+    # quadro.json vazio, cortado, lista ou null: recusa com código 3, sem traceback
+    import os, tempfile
+    aqui = Path.cwd()
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / ".claude").mkdir()
+        os.chdir(tmp)
+        try:
+            for ruim in ("", "{", "[]", "null"):
+                (Path(tmp) / ".claude" / "quadro.json").write_text(ruim, encoding="utf-8")
+                try:
+                    _config()
+                except Recusa as r:
+                    assert r.codigo == 3 and "quadro.json" in str(r), (ruim, r)
+                else:
+                    raise AssertionError(ruim)
+        finally:
+            os.chdir(aqui)
     print("quadro: autoteste ok")
     return 0
 

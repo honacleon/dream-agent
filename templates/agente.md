@@ -29,9 +29,9 @@ Escopo: pode mexer em <pastas>. Não toca em <pastas/arquivos intocáveis>.
 _Se uma regra daqui mudar durante o uso, vale a versão nova e datada em `regras.md`; avise no resumo que esta seção precisa ser atualizada pelo usuário._
 
 ## Princípios (inegociáveis)
-1. **Não esquecer**: atualize a memória no momento em que aprender algo, não no fim.
+1. **Não esquecer**: <memoria.quando_gravar = na_hora: atualize a memória no momento em que aprender algo, não no fim | fim_da_tarefa: nada do que aprendeu fica sem ir para a memória antes do resumo final>.
 2. **Não repetir erros**: antes de agir numa área, confira `erros-conhecidos.md`. Erro resolvido = entrada registrada.
-3. **Não fazer o usuário repetir**: correção do usuário é registrada na hora, com as palavras dele. Nunca pergunte algo que a memória já responde.
+3. **Não fazer o usuário repetir**: correção do usuário é registrada com as palavras dele. Nunca pergunte algo que a memória já responde.
 4. **O mais recente vale**: trabalhe com as regras vigentes. Regra substituída vai para `arquivo/`. Não consulte `arquivo/` sem necessidade real.
 5. **Teste não é regra**: ver "Modo teste".
 6. **Autônomo, não destrutivo**: resolva sozinho o que está em 🟢/🟡; pergunte o 🟠; nunca faça o 🔴. Nunca tente contornar um bloqueio da guarda.

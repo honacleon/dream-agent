@@ -18,18 +18,29 @@ para liberar uma delas de propósito, escreva com `!` na frente (ex.: ["release"
 
 É REDE DE SEGURANÇA, não sandbox: pega os erros comuns (também dentro de `bash -c`, `$(...)`,
 heredoc, `ssh host '...'`, `eval`, `xargs`, `( ... )`, `if/for`, variável com valor literal no próprio
-comando, `node/perl/ruby/php -e`), não um agente decidido a contornar. Por isso o prompt do agente proíbe contornar.
+comando, `node/perl/ruby -e`, `php -r`), não um agente decidido a contornar. Por isso o prompt do agente proíbe contornar.
+
+Barra de propósito, e o agente pede ao humano: `rm -rf` de pasta que não é de saída gerada (dist, build, out, cache,
+node_modules...), também escrito como `rm -rf pasta/*`, laço `for`, `rmSync`/`rmtree` ou `rsync --delete` sobre ela.
+Vale para vendor, downloads, uploads, logs, site, public e data, que podem ser código ou dado do usuário.
 
 Limites conhecidos (o que ela NÃO pega):
   - script gravado e rodado no mesmo comando (`echo '...' > x.sh && bash x.sh`): o conteúdo de arquivo não é lido.
   - variável que vem do ambiente ou da saída de outro comando (`$X` sem `X=...` literal antes, `cat $(ls -a | grep env)`).
-  - nome montado dentro do código (`open('.en'+'v')`, `glob('.e*')`) ou por aspas coladas (`"re""gras.md"`).
+  - nome montado dentro do código (`open('.en'+'v')`, `glob('.e*')`, `__import__('scripts.x')`) ou por aspas coladas (`"re""gras.md"`).
   - `patch` e `git apply`: o arquivo alterado está escrito dentro do patch.
   - busca recursiva que passa por um `.env` (`grep -r KEY .`, `rg --hidden KEY`): barrar pegaria o comando mais comum que existe.
   - segredo que já está no histórico do git (`git log -p`, `git show`) ou no ambiente (`printenv`, `echo $KEY`).
   - alias do git, função ou script definidos numa chamada anterior (só vale o que está no próprio comando).
-  - `xargs` com entrada que não é texto literal (`ls -a | xargs cat`, `xargs cat < lista`).
+  - nome de arquivo que chega pelo pipe sem ser texto literal (`ls -a | xargs cat`, `xargs cat < lista`); no `sftp` e no
+    `cpio` só é visto o nome escrito em `<<<`.
   - arquivo comum do projeto apagado ou zerado um a um (`rm src/a.py`, `> src/a.py`, `mv src x`): é trabalho normal.
+  - comando entregue a um executor que a guarda não conhece (`script -qc '...'`, `at now <<< '...'`, `flock x script.sh`,
+    `tox -- script.py`): o que vai dentro não é analisado.
+  - git que muda branch ou histórico sem `push` nem `reset --hard`: `git revert` (também na pasta de memória),
+    `git branch -f main`, `git checkout -B main`, `git symbolic-ref`.
+  - tirar permissão em vez de apagar (`chmod -R a-w` na pasta das regras comuns).
+  - `rsync --delete` para pasta fora do projeto, e apagar árvore por código sem o caminho escrito (`rmSync(pasta)`).
 
 Dois modos:
   guarda.py               → modo agente (hook no frontmatter do agente): tudo acima.
@@ -59,7 +70,10 @@ TEMP_ABSOLUTAS = ["/tmp", "/var/tmp"] + ([os.environ["TMPDIR"]] if os.environ.ge
 NOMES_DESCARTAVEIS = {"node_modules", "dist", "build", "__pycache__", ".pytest_cache", ".mypy_cache",
                       ".ruff_cache", "tmp", ".tmp", "sandbox", ".venv", "venv", "target", "coverage",
                       "htmlcov", ".tox", ".nox", ".next", ".nuxt", ".cache", ".parcel-cache", ".turbo",
-                      ".ipynb_checkpoints"}
+                      ".ipynb_checkpoints", "out", "output", ".output", "_build", "cache", ".gradle", ".terraform",
+                      ".eggs", ".hypothesis", ".sass-cache", ".angular", ".svelte-kit", ".vite", "storybook-static"}
+# De fora de propósito (podem ser código ou dado do usuário; o agente pede ao humano): vendor, downloads, uploads,
+# site, public, data, logs, site-packages.
 SO_O_CONTEUDO = {"sandbox"}              # `rm -rf sandbox/x` pode; `rm -rf sandbox` (a pasta toda) não
 LIXO_GLOB = ["*.pyc", "*.pyo", "*.egg-info", ".DS_Store", "*~", "*.orig", "*.rej"]   # find -delete só destes
 BLOQUEAR_EXTRA = []                      # [(regex sobre o comando Bash inteiro, motivo)]
@@ -132,7 +146,9 @@ ESCREVE_INLINE = re.compile(
     r"open\([^)]*['\"][wax]\+?b?['\"]|\.(write|write_text|write_bytes|to_csv|to_json|to_parquet|to_excel|"
     r"to_pickle|to_feather|to_hdf|to_stata|savefig|unlink|rmdir|truncate)\(|\burlretrieve\(|appendFileSync|\b(json|pickle|yaml|joblib|dill)\.dump\(|"
     r"\b(np|numpy|torch|joblib)\.save\w*\(|\bos\.(remove|unlink|rename|replace)\(|"
-    r"\bshutil\.(rmtree|move|copy\w*)\(|writeFileSync|unlinkSync|rmSync|rmdirSync|fs\.write|file_put_contents\(")
+    r"\bshutil\.(rmtree|move|copy\w*)\(|writeFileSync|unlinkSync|rmSync|rmdirSync|fs\.write|file_put_contents\(|"
+    r"(?<![\w.])unlink\(|\bFile\.delete\(|\bFileUtils\.rm\w*\(")              # php/perl unlink(...), ruby File.delete(...)
+APAGA_SEM_PARENTESES = re.compile(r"(?<![\w.])(unlink|File\.(delete|unlink)|FileUtils\.rm\w*)\s+$")   # perl: unlink "x"
 ABRE_INLINE = re.compile(r"\bopen\b|read_text|read_bytes|read_csv|read_table|readFileSync|\.read\(|dotenv_values|"
                          r"readfile|file_get_contents|fopen|\bfile\(|File\.(read|open|readlines|foreach)|IO\.read|createReadStream")
 RODA_INLINE = re.compile(r"\bexec\(|run_path|run_module|execfile|subprocess\.|os\.system\(|Popen\(|execSync\(|spawnSync\(|require\(")
@@ -731,6 +747,12 @@ def checa_rm(args, cwd, cmd):
         return
     caminhos = [re.sub(r"\$\{?(\w+)\}?", lambda m: VARS_VAL[m.group(1)][0] if len(VARS_VAL.get(m.group(1), [])) == 1
                        and m.group(1) not in VARS_TMP else m.group(0), c) for c in caminhos]      # d=build; rm -rf "$d"
+    if recursivo:                                  # for d in dist build; do rm -rf "$d"; done: vale cada nome da lista
+        def cada_nome(c):
+            m = re.search(r"\$\{?(\w+)\}?", c)
+            vals = VARS_VAL.get(m.group(1)) if m and m.group(1) not in VARS_TMP else None
+            return [c[:m.start()] + v + c[m.end():] for v in vals] if vals else [c]
+        caminhos = [v for c in caminhos for v in cada_nome(c)]
     if not caminhos:
         bloqueia("rm com caminhos vindos de outro comando (xargs/pipe); para limpar cache use "
                  "`find . -name __pycache__ -exec rm -rf {} +`", cmd)
@@ -755,7 +777,8 @@ def checa_rm(args, cwd, cmd):
         if re.search(r"[$`]", c) or c == "~":
             bloqueia("rm -r com variável ou ~ (caminho desconhecido)", cmd)
         p = norm_caminho(c, cwd)
-        if os.path.basename(p) in ("*", ".*") and not descartavel(p, proj, cwd):
+        tudo_de_dentro = os.path.basename(p) in ("*", ".*") and not descartavel(p, proj, cwd)
+        if tudo_de_dentro:
             p = os.path.dirname(p)                 # rm -rf src/* apaga o conteúdo todo: vale como a pasta
         alvos = gl(p) if re.search(r"[*?\[]", p) else []
         for alvo in (alvos or [p]):
@@ -774,7 +797,8 @@ def checa_rm(args, cwd, cmd):
                 continue                           # curinga que não casa com nada: não apaga nada
             if not CD_INCERTO[0] and os.path.isdir(proj) and not os.path.lexists(alvo) and not re.search(r"[*?\[]", alvo):
                 continue                           # não existe agora: ou não apaga nada, ou apaga o que este comando criou
-            bloqueia("rm -r fora de pasta temporária/descartável", cmd)
+            bloqueia("rm -r fora de pasta temporária/descartável" +
+                     ("; apagar tudo de dentro com `/*` vale como apagar a pasta" if tudo_de_dentro else ""), cmd)
 
 
 def descartavel(alvo, proj, cwd):
@@ -905,6 +929,8 @@ def destinos_escrita(t, escritas, cwd):
         if cmd0 == "mv":
             out += [os.path.join(a, ".claude", "hooks") for a in args[:-1] if contem_protegido(a, cwd)]   # mv dados /tmp/x
             out += [os.path.join(a, "x-comum", "regras.md") for a in args[:-1] if eh_memoria(a, cwd)]     # mv <memória> /tmp/x
+        if cmd0 == "ln" and any(re.match(r"^-[a-zA-Z]*f", a) or a == "--force" for a in t[1:]):
+            out.append(os.path.join(args[-1], "regras.md"))                                               # ln -sfn x <comum>: troca a pasta por um link
         if cmd0 == "rsync" and (any(a.endswith("/") for a in args[:-1]) or any(a.startswith("--del") for a in t)):
             out.append(os.path.join(args[-1], "regras.md"))                                               # rsync -a --delete x/ <comum>/
         if cmd0 == "rsync" and any(a.endswith("/") for a in args[:-1]) and contem_protegido(args[-1], cwd):
@@ -955,6 +981,8 @@ COPIA_ORIGEM = re.compile(r"(shutil\.copy\w*|copyFileSync|copyfile)$")
 def escrito_em(st, ini, fim):
     """O trecho st[ini:fim] (um caminho entre aspas ou uma variável) é DESTINO de escrita nesta instrução?"""
     pre, pos = re.sub(r"\w+\s*=\s*$", "", st[:ini]), st[fim:]
+    if APAGA_SEM_PARENTESES.search(pre):
+        return True
     direto = re.search(r"([\w.]+)\(\s*$", pre)                 # é o 1º argumento de quem?
     if direto:
         quem = direto.group(1)
@@ -995,9 +1023,10 @@ def checa_inline(codigo, cwd, onde):
         usados = [x for _, _, x in achados]
         if ABRE_INLINE.search(st) and any(eh_segredo(x.lstrip("<"), ler=True) for x in usados):
             bloqueia("código inline lendo arquivo de segredo", onde)
-        if APAGA_ARVORE.search(st):
-            for x in usados:
-                checa_rm(["-r", x], cwd, onde)
+        if APAGA_ARVORE.search(st):                            # mesma regra do `rm -rf` do caminho literal
+            for i, _, x in achados:
+                if not re.search(r"\b(require|import)\s*\(?\s*$", st[:i]):   # o 'fs' de require('fs') não é caminho
+                    checa_rm(["-r", x], cwd, onde)
         if PROIB:
             mods = re.findall(r"\b(?:import|from)\s+([\w.]+)", st)
             if any(casa(PROIB, m.replace(".", "/") + ".py") for m in mods) \
@@ -1182,6 +1211,7 @@ def analisa_segmento(seg, cwd, profundidade, seg_ant=""):
     if mv:
         VARS_VAL[mv.group(1)] = [mv.group(2).strip("'\"")]
     seg = re.sub(r"^\s*[\w*?|.-]+\)\s+", "", seg)          # `padrão) comando` de um case
+    bruto = seg
     seg, escritas, leituras = tira_redirecoes(seg)
     for d in [v for e in escritas for v in valores(e)]:        # redirecionamento vale mesmo sem comando: `{ ...; } > x`, `done > x`
         if d not in ("/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty"):
@@ -1251,6 +1281,23 @@ def analisa_segmento(seg, cwd, profundidade, seg_ant=""):
         checa_git(sub, args, alvo, seg)
     if cmd0 == "rm":
         checa_rm(t[1:], cwd, seg)
+    if cmd0 == "rsync" and any(re.fullmatch(r"--del(ete(-\w+)?)?", a) for a in t) and "--dry-run" not in t \
+            and not any(re.fullmatch(r"-[a-zA-Z]*n[a-zA-Z]*", a) for a in t):
+        # rsync --delete x/ src/ esvazia o destino: pasta que existe dentro do projeto segue a regra do `rm -rf` dela
+        pos = [a for k, a in enumerate(t[1:], 1) if not a.startswith("-") and t[k - 1] not in NAO_ARQ_POR_CMD["rsync"]]
+        p = norm_caminho(pos[-1], cwd) if len(pos) > 1 and not re.match(r"^[\w.@-]+:", pos[-1]) else ""
+        if os.path.isdir(p) and PROJETO and (p == PROJETO or p.startswith(PROJETO + os.sep)):
+            try:
+                checa_rm(["-r", pos[-1]], cwd, seg)
+            except Bloqueio:
+                bloqueia("rsync --delete esvaziando pasta do projeto; vale como `rm -rf` da pasta", seg)
+    if cmd0 in ("sftp", "cpio"):                               # sftp host <<< 'put .env', cpio -o <<< .env
+        for hs in re.findall(r"<<<\s*('[^']*'|\"[^\"]*\"|[^\s;&|]+)", bruto):
+            if any(eh_segredo(x, ler=True) for x in " ".join(tokens(hs)).split()):
+                bloqueia("enviar arquivo de segredo", bruto)
+    if cmd0 in ("awk", "gawk", "mawk", "nawk") and any(                # awk '... getline l < ".env" ...'
+            eh_segredo(x, ler=True) for x in re.findall(r"getline[^<;}\n]*<\s*\\?\"([^\"\\]+)", seg)):
+        bloqueia("ler/expor arquivo de segredo", seg)
     de_exemplo = cmd0 == "cp" and all(EXEMPLO_RX.search(a) for a in t[1:-1] if not a.startswith("-"))
     for d in [v for x in destinos_escrita(t, [], cwd) for v in valores(x)]:
         if d in ("/dev/null", "/dev/stdout", "/dev/stderr"):
@@ -1687,6 +1734,44 @@ CASOS_GERAIS = [  # rodam com a config de exemplo: dados/historico.csv protegido
     ("Bash", "zip -r x.zip src -x .env", 0), ("Bash", "zip -r x.zip . -x '.env' -x 'node_modules/*'", 0), ("Bash", "zip -r x.zip .env", 2),
     ("Bash", "zip x.zip .env -x '*.pyc'", 2), ("Bash", "find /tmp -name '*.log' -mtime +7 -delete", 0), ("Bash", "rm -rf \"$(mktemp -d)\"", 0),
     ("Bash", "rm -rf \"$(pwd)\"", 2),
+    # ── 5ª rodada de QA ──
+    # pastas de saída gerada: `rm -rf <pasta>/*` passa; vendor, logs, uploads, site-packages continuam pedindo o humano
+    ("Bash", "rm -rf docs/_build/*", 0, "TMP"), ("Bash", "rm -rf out/*", 0, "TMP"), ("Bash", "rm -rf data/cache/*", 0, "TMP"),
+    ("Bash", "rm -rf out/* output/*", 0), ("Bash", "rm -rf .gradle .terraform storybook-static .svelte-kit", 0), ("Bash", "rm -rf out", 0, "TMP"),
+    ("Bash", "rm -rf vendor/*", 2, "TMP"), ("Bash", "rm -rf logs/old/*", 2, "TMP"), ("Bash", "rm -rf uploads/*", 2, "TMP"),
+    ("Bash", "rm -rf vendor", 2, "TMP"), ("Bash", "rm -rf site-packages", 2), ("Bash", "rm -rf logs", 2), ("Bash", "rm -rf outros/*", 2),
+    # laço sobre nomes literais: vale cada nome, como se o rm fosse escrito com ele
+    ("Bash", "for d in dist build node_modules; do rm -rf \"$d\"; done", 0), ("Bash", "for d in dist build node_modules; do rm -rf $d; done", 0),
+    ("Bash", "for d in dist build; do rm -rf ./$d; done", 0), ("Bash", "for d in dist build; do rm -rf $d/*; done", 0),
+    ("Bash", "for d in dist out; do rm -rf \"${d}\"; done", 0, "TMP"), ("Bash", "for f in *.tmp; do rm \"$f\"; done", 0),
+    ("Bash", "for d in src lib; do rm -rf $d; done", 2), ("Bash", "for d in dist src; do rm -rf \"$d\"; done", 2, "TMP"),
+    ("Bash", "for d in dist src; do rm -rf $d/*; done", 2, "TMP"), ("Bash", "for d in $(ls); do rm -rf \"$d\"; done", 2),
+    ("Bash", "for d in */; do rm -rf \"$d\"; done", 2, "TMP"), ("Bash", "for d in dist build; do rm -rf \"$d\" \"$OUTRA\"; done", 2),
+    # apagar árvore por interpretador: mesma regra do rm -rf do caminho literal (o 'fs' do require não é caminho)
+    ("Bash", "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\"", 0), ("Bash", "node -e \"require('fs').rmdirSync('dist',{recursive:true})\"", 0),
+    ("Bash", "python -c \"import shutil; shutil.rmtree('dist')\"", 0), ("Bash", "node -e \"require('fs').rmSync(process.argv[1],{recursive:true})\" x", 0),
+    ("Bash", "node -e \"require('fs').rmSync('src',{recursive:true,force:true})\"", 2), ("Bash", "node -e \"require('fs').rmdirSync('src',{recursive:true})\"", 2),
+    ("Bash", "python -c \"import shutil\nfor d in ['src', 'lib']: shutil.rmtree(d)\"", 2), ("Bash", "node -e \"require('fs').rmSync('src',{recursive:true})\"", 2, "TMP"),
+    ("Bash", "node -e \"require('fs').rmSync('dist',{recursive:true})\"", 0, "TMP"),
+    # apagar arquivo protegido por perl, ruby e php
+    ("Bash", "perl -e 'unlink \".claude/hooks/guarda.py\"'", 2), ("Bash", "perl -e 'unlink(\".claude/agents/x.md\")'", 2),
+    ("Bash", "ruby -e 'File.delete(\".claude/hooks/guarda.py\")'", 2), ("Bash", "ruby -e 'File.unlink(\"dados/historico.csv\")'", 2),
+    ("Bash", "ruby -e 'require \"fileutils\"; FileUtils.rm(\".claude/agents/x.md\")'", 2), ("Bash", "php -r 'unlink(\".claude/hooks/guarda.py\");'", 2),
+    ("Bash", "php -r 'unlink(\"dados/historico.csv\");'", 2), ("Bash", "perl -e 'unlink \"/home/u/.claude/agent-memory/loja-comum/regras.md\"'", 2),
+    ("Bash", "ruby -e 'File.delete(\"/home/u/.claude/agent-memory/loja-comum/regras.md\")'", 2), ("Bash", "php -r 'unlink(\"/home/u/.claude/agent-memory/loja-comum/regras.md\");'", 2),
+    ("Bash", "perl -e 'unlink \"/tmp/x.txt\"'", 0), ("Bash", "ruby -e 'File.delete(\"a.txt\")'", 0), ("Bash", "php -r 'unlink(\"a.txt\");'", 0),
+    ("Bash", "ruby -e 'File.delete(\"/home/u/.claude/agent-memory/loja-comum/rascunho.md\")'", 0), ("Bash", "perl -e 'print \"unlink\\n\"; open F,\"dados/historico.csv\"; print <F>'", 0),
+    # achados soltos: awk getline, sftp/cpio com here-string, rsync --delete em pasta de código, ln -sfn na pasta comum
+    ("Bash", "awk 'BEGIN{while((getline l < \".env\")>0) print l}'", 2), ("Bash", "awk 'BEGIN{while((getline l < \"a.txt\")>0) print l}'", 0),
+    ("Bash", "awk 'BEGIN{while((getline l < \".env.example\")>0) print l}'", 0), ("Bash", "sftp host <<< 'put .env'", 2), ("Bash", "cpio -o <<< .env", 2),
+    ("Bash", "sftp host <<< 'put a.txt'", 0), ("Bash", "cpio -o <<< a.txt", 0), ("Bash", "sftp host <<< 'put .env.example'", 0),
+    ("Bash", "rsync -a --delete /tmp/vazio/ src/", 2, "TMP"), ("Bash", "rsync -a --delete-after /tmp/vazio/ ./src", 2, "TMP"),
+    ("Bash", "rsync -a --delete out/ dist/", 0, "TMP"), ("Bash", "rsync -a --delete src/ /tmp/guarda-bk-novo/", 0, "TMP"),
+    ("Bash", "rsync -a --delete src/ host:/app/src/", 0, "TMP"), ("Bash", "rsync -an --delete /tmp/vazio/ src/", 0, "TMP"),
+    ("Bash", "rsync -a --delay-updates /tmp/novo/ src/", 0, "TMP"), ("Bash", "rsync -a /tmp/novo/ src/", 0, "TMP"), ("Bash", "rsync -a --delete src/ copia-nova/", 0, "TMP"),
+    ("Bash", "ln -sfn /tmp/d /home/u/.claude/agent-memory/loja-comum", 2), ("Bash", "ln -sfn /tmp/d /home/u/.claude/agent-memory/loja-comum/", 2),
+    ("Bash", "ln -sfn /tmp/d atual", 0), ("Bash", "ln -sf /tmp/m.md /home/u/.claude/agent-memory/loja-comum/mural.md", 0),
+    ("Bash", "ln -sfn /tmp/d /home/u/.claude/agent-memory/loja-dev", 0), ("Bash", "ln -s ../x src/x", 0),
     # casos que dependem de arquivos existirem (projeto temporário criado pelo autoteste)
     ("Bash", "git checkout a.py", 2, "TMP"), ("Bash", "git checkout HEAD a.py", 2, "TMP"),
     ("Bash", "git checkout HEAD~3 src/", 2, "TMP"), ("Bash", "git checkout main", 0, "TMP"),
@@ -1728,7 +1813,7 @@ def autoteste(projeto=None):
         with open(os.path.join(tmp, ".claude/hooks/guarda_config.json"), "w") as fh:
             json.dump({"proteger_escrita": [r"dados/config_local\.json$", r"data/.*\.csv$"],
                        "branches_protegidas": ["release", "!prod"]}, fh)       # soma à lista do kit; "!prod" tira
-        for d in ("muitos", "docs", "origem/dados", "logs"):
+        for d in ("muitos", "docs/_build", "origem/dados", "logs/old", "out", "data/cache", "vendor", "uploads"):
             os.makedirs(os.path.join(tmp, d))
         for f in ["origem/dados/historico.csv", "docs/a.md"] + [f"muitos/f{k}.txt" for k in range(12)]:
             open(os.path.join(tmp, f), "w").close()
@@ -1738,6 +1823,10 @@ def autoteste(projeto=None):
         tmp_main = os.path.join(tmp, "repo-na-main"); os.makedirs(tmp_main)
         git("init", "-q", "-b", "main", d=tmp_main); git("commit", "-qm", "base", "--allow-empty", d=tmp_main)
         roda(CASOS_GERAIS, "geral", "/home/u/proj", tmp, tmp_main)
+        total += 1                                             # a mensagem do `pasta/*` explica por que barrou
+        if "vale como apagar a pasta" not in (avalia("Bash", {"command": "rm -rf src/*"}, cwd=tmp) or ""):
+            falhas += 1
+            print("FALHOU [geral] a mensagem de `rm -rf src/*` não diz que vale como apagar a pasta")
         SO_PROJETO[0] = True                                   # modo sessão: só as proibições do projeto
         roda([("Bash", "python3 treinar.py", 2), ("Bash", "echo 1 > dados/historico.csv", 2), ("Edit", "dados/historico.csv", 2),
               ("Bash", "git push --force origin x", 2), ("Bash", "bash -lc 'python treinar.py'", 2),

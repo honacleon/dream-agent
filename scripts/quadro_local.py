@@ -136,7 +136,7 @@ def _validar(args: list[str]) -> None:
         raise Recusa(2, "quadro: título de 1 a 120 caracteres, uma linha, sem '-' no início")
     if not situacao or situacao.startswith("-") or len(situacao) > 1500:
         raise Recusa(2, "quadro: situação de 1 a 1500 caracteres, sem '-' no início")
-    if not linha or (linha.startswith("-") and not linha.startswith("- ")) or len(linha) > 6000:
+    if not linha or (linha.startswith("-") and not re.match(r"- \S", linha)) or len(linha) > 6000:
         raise Recusa(2, "quadro: linha de hoje de 1 a 6000 caracteres; pode começar por lista (`- item`), não por `-opção`")
     if voce != "-" and (not voce or voce.startswith("-") or "\n" in voce or len(voce) > 300):
         raise Recusa(2, "quadro: você é `-` ou de 1 a 300 caracteres, uma linha")
@@ -280,6 +280,8 @@ class Quadro:
         dias = conf.get("arquivar_dias", 14)
         if isinstance(dias, bool) or not isinstance(dias, int) or dias < 0:
             raise Recusa(3, "quadro: `arquivar_dias` no quadro.json precisa ser um número inteiro de dias (0 ou mais)")
+        if conf.get("memoria", "user") not in ("user", "project", "local"):
+            raise Recusa(3, "quadro: `memoria` no quadro.json é `user`, `project` ou `local`")
         if not isinstance(conf.get("despacho", False), bool):
             raise Recusa(3, "quadro: `despacho` no quadro.json precisa ser true ou false")
         self.titulo, self.dias = conf["projeto"], dias
@@ -969,12 +971,14 @@ class Painel:
             if not raiz or raiz in vistas:
                 continue
             vistas.add(raiz)
-            quadro = None  # projeto com agentes e sem quadro local: aparece nos filtros e nas sessões, sem cards
+            quadro, erro_quadro = None, ""  # projeto com agentes e sem quadro local: aparece nos filtros e nas sessões, sem cards
             for checkout in _checkouts(raiz):  # o quadro.json pode viver só numa branch, como os agentes
                 try:
                     quadro = Quadro(checkout, criar=False)
                     break
-                except (Recusa, OSError, ValueError):
+                except (Recusa, OSError, ValueError) as erro:
+                    if (checkout / ".claude" / "quadro.json").is_file():  # o arquivo existe e não abriu: isso o dono precisa saber
+                        erro_quadro = str(erro)
                     continue
             nome = base = quadro.titulo if quadro else raiz.name
             n = 1
@@ -982,7 +986,8 @@ class Painel:
                 n += 1
                 nome = f"{base} ({n})"
             arquivos = _arquivos_agentes(raiz)
-            self.projetos[nome] = {"raiz": raiz, "quadro": quadro, "agentes": list(arquivos), "arquivos": arquivos}
+            self.projetos[nome] = {"raiz": raiz, "quadro": quadro, "agentes": list(arquivos), "arquivos": arquivos,
+                                   "erro_quadro": "" if quadro else erro_quadro}
         globais = {f.stem: f for f in sorted((_config() / "agents").glob("*.md"))}
         if globais:  # os agentes da pasta do usuário valem em todo projeto: entram como um projeto à parte
             self.projetos[GLOBAIS] = {"raiz": _config(), "quadro": None, "agentes": list(globais), "arquivos": globais}
@@ -1011,6 +1016,10 @@ class Painel:
             raise Recusa(3, "painel: alinhar precisa do kit; ligue o painel pelo `scripts/quadro_local.py` da pasta do kit")
         if self.alinhamento(projeto, agente).get("estado") == "rodando":
             raise Recusa(2, "painel: este agente já está sendo alinhado")
+        sujos = [f.name for f in (arq, arq.parents[1] / "hooks" / "guarda_config.json")
+                 if f.is_file() and _onde(f).startswith("commit") and _git(f.parent, "diff", "--quiet", "HEAD", "--", str(f))[0] == 1]
+        if sujos:  # o alinhamento commita só o que ele muda: a edição pendente ficaria de fora do commit, e o dono acharia que entrou
+            raise Recusa(5, f"painel: {' e '.join(sujos)} tem alterações sem commit. Faça o commit delas (ou descarte) e alinhe de novo.")
         estado = self._arq_alinhar(projeto, agente)
         agora = lambda: datetime.now().strftime("%Y-%m-%d %H:%M")  # noqa: E731
         _gravar(estado, json.dumps({"estado": "rodando", "quando": agora()}))
@@ -1148,7 +1157,7 @@ button{flex:none;font:inherit;font-weight:600;padding:7px 15px;border:0;border-r
 button:hover{background:var(--ac2)}button:focus-visible,summary:focus-visible{outline:2px solid var(--ac2);outline-offset:2px}
 .balao>:first-child{margin-top:0}.balao>:last-child{margin-bottom:0}
 .balao p,.balao ul,.balao ol,.balao pre,.balao table,.balao blockquote{margin:0 0 8px}
-.balao h4{font-size:14.5px;font-weight:650;margin:12px 0 5px}.balao ul,.balao ol{padding-left:20px}.balao li.r{margin-left:18px}
+.balao h4{font-size:14.5px;font-weight:650;margin:12px 0 5px}.balao ul,.balao ol{padding-left:20px}.balao li.r{margin-left:18px}.balao li.r2{margin-left:36px}.balao li.r3{margin-left:54px}
 .balao code{font:12.5px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:rgba(214,232,255,.09);padding:1px 5px;border-radius:5px}
 .balao pre{overflow-x:auto;padding:10px 12px;border-radius:9px;background:rgba(0,0,0,.45);border:1px solid var(--lin)}.balao pre code{background:none;padding:0}
 .balao table{display:block;overflow-x:auto;border-collapse:collapse;font-size:13px}.balao th,.balao td{border:1px solid var(--lin);padding:4px 8px;text-align:left}
@@ -1313,7 +1322,7 @@ background:#10141c;border:1px solid var(--lin);box-shadow:0 18px 50px -10px #000
 .antigas{justify-self:center;font-size:12px;color:var(--mut);padding:4px 12px;border:1px dashed var(--lin);border-radius:99px}
 .balao{overflow-wrap:anywhere}ol>li.b{list-style:disc}
 body:has(#dlg) .card .sit{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:14;overflow:hidden}
-.quadro{grid-auto-columns:minmax(190px,1fr)}
+.quadro{grid-auto-columns:minmax(165px,1fr)}
 .gaveta .rol{grid-template-columns:minmax(0,1fr)}.gaveta .nada{padding:10px;color:var(--fraco);font-size:13px}
 @media (max-width:720px){#lado .lista,#lado .cartao>.rot{display:none}#lado .abas{margin-bottom:6px}#dlg-f textarea{flex:1 1 100%}}
 .alerta{margin:0 0 24px;padding:14px 18px;border:1px solid color-mix(in srgb,var(--voce) 55%,transparent);border-radius:14px;background:color-mix(in srgb,var(--voce) 9%,transparent);max-width:980px}
@@ -1462,13 +1471,15 @@ def _md(texto: str) -> str:
                 corpo.append("<tr>" + "".join(f"<{tag}>{_md_linha(x)}</{tag}>" for x in celulas) + "</tr>")
             saida.append("<table>" + "".join(corpo) + "</table>")
         elif m := re.match(r"([-*+]|(\d+)[.)])\s+(.*)", l):
-            tipo, rec = "ol" if m[2] else "ul", len(bruta) - len(bruta.lstrip()) >= 2
+            nivel = min((len(bruta) - len(bruta.lstrip())) // 2, 3)
+            tipo, rec = "ol" if m[2] else "ul", nivel >= 1
             if par or not lista or (lista != tipo and not rec):
                 fecha()
                 saida.append(f"<{tipo}>")
                 lista = tipo
             # value: a numeração do agente sobrevive a uma linha em branco no meio da lista
-            classe = ' class="r b"' if rec and lista == "ol" and not m[2] else " class=r" if rec else ""
+            fundo = f" r{nivel}" if nivel > 1 else ""  # 2º nível em diante recua mais
+            classe = f' class="r b{fundo}"' if rec and lista == "ol" and not m[2] else f' class="r{fundo}"' if fundo else " class=r" if rec else ""
             saida.append(f'<li{classe}{f" value={int(m[2])}" if m[2] and lista == "ol" else ""}>{_md_linha(m[3])}</li>')
         elif l.startswith(">"):
             fecha()
@@ -1624,6 +1635,9 @@ def _tela(painel: "Painel", f: dict[str, str]) -> dict:
         v, miolo = "status", '<h1 class="pg">Status</h1>' + _visao_status(painel, p)
     arqs = painel.projetos[p]["arquivos"]
     onde = next(iter(arqs.values())).parents[2] if arqs and p != GLOBAIS else None  # a pasta de onde os agentes rodam
+    if painel.projetos[p].get("erro_quadro"):
+        miolo = (f'<div class="alerta"><b>O quadro deste projeto não abriu.</b> {html.escape(painel.projetos[p]["erro_quadro"])} '
+                 "Conserte o arquivo e religue o painel.</div>") + miolo
     if onde and _confiavel(onde) is False:
         miolo = f'<div class="alerta"><b>Guarda desligada neste projeto.</b> {_md_linha("A" + SEM_CONFIANCA.format(pasta=onde)[1:])}</div>' + miolo
     a = a if v == "agentes" and a in painel.projetos[p]["arquivos"] else ""
@@ -1799,7 +1813,7 @@ def _colunas(cards: list[dict], interativo: bool = False) -> str:
         blocos = []
         for c in (c for c in cards if c.get("coluna") == nome):
             pend, agente, chave = _pedidos(c), c.get("agente") or "-", e(c.get("chave", ""))
-            sigla = e((agente.split("-", 1)[-1] or agente)[:2].upper())
+            sigla = e(agente[:1].upper())
             matiz = int(hashlib.sha256(agente.encode()).hexdigest()[:4], 16) % 360
             conversa = "".join(
                 f'<div class="msg {"dono" if ev["quem"] == "dono" else "agente"}{" aut" if ev.get("autoriza") or ev.get("terminal") or ev.get("resolvido") else ""}"><div class="quem">'
@@ -1879,9 +1893,9 @@ const endereco = () => '?t=' + encodeURIComponent(t) + consulta();
 const mostra = empurra => atualizar(empurra);
 addEventListener('popstate', () => {
   if (!lado) return;
-  const q = new URLSearchParams(location.search);
+  const q = new URLSearchParams(location.search), era = {...est};
   est.p = q.get('p') || ''; est.v = q.get('v') || 'status'; est.a = q.get('a') || '';
-  atualizar();
+  atualizar().then(ok => { if (!ok) { Object.assign(est, era); history.pushState(null, '', endereco()); } });
 });
 document.addEventListener('click', ev => {  // toda navegação do painel: projeto, tela e agente
   const b = ev.target.closest('button[data-nav]');
@@ -2216,7 +2230,7 @@ def _servidor(quadro: "Quadro | Painel", porta: int) -> ThreadingHTTPServer:
             try:
                 tamanho = int(self.headers.get("Content-Length", "0"))
                 if tamanho > 200000:
-                    return self._responde(413, "texto grande demais: o limite é de 200 mil caracteres por envio")
+                    return self._responde(413, "texto grande demais: o limite é de 200 KB por envio (cerca de 200 mil letras)")
                 if tamanho <= 0:
                     raise ValueError
                 dados = json.loads(self.rfile.read(tamanho))
@@ -2237,7 +2251,8 @@ def _servidor(quadro: "Quadro | Painel", porta: int) -> ThreadingHTTPServer:
                     if self.path == "/gravar":
                         if novo == inteiro:
                             return self._responde(400, "nada muda")
-                        return self._responde(200, _gravar_commit(arq, inteiro, novo, f"painel: {ag or dados.get('projeto')}: edita {onde[2:].partition(chr(9))[0]}"))
+                        qual = onde[2:].replace("\t", " (") + (")" if "\t" in onde else "")  # seção de título repetido: "Regras (2)"
+                        return self._responde(200, _gravar_commit(arq, inteiro, novo, f"painel: {ag or dados.get('projeto')}: edita {qual}"))
                     diff = "".join(
                         f'<span class="{"mais" if x[:1] == "+" else "menos" if x[:1] == "-" else "trecho" if x[:1] == "@" else ""}">{html.escape(x)}</span>\n'
                         for x in list(difflib.unified_diff(inteiro.split("\n"), novo.split("\n"), lineterm="", n=2))[2:])
@@ -2624,6 +2639,14 @@ def _autoteste() -> int:
                     assert "2026-13-45-x" in _visao_agente(Painel([so_ag]), "so-agentes", "dup")
                     shutil.rmtree(mem_d)
                 dup.unlink()
+                # quadro.json que existe e não abre: o painel avisa o motivo
+                qj = so_ag / ".claude" / "quadro.json"
+                qj.write_text("{quebrado", encoding="utf-8")
+                pq = Painel([so_ag])
+                nome_q = next(n for n in pq.projetos if n != GLOBAIS)
+                assert pq.projetos[nome_q]["quadro"] is None and "não abriu" in _tela(pq, {"p": nome_q})["miolo"] and "JSON válido" in _tela(pq, {"p": nome_q})["miolo"]
+                qj.unlink()
+                assert "não abriu" not in _tela(Painel([so_ag]), {"p": "so-agentes"})["miolo"]
                 t_inv = _tela(pn, {"p": "so-agentes", "v": "lixo", "a": "nao-existe"})
                 assert t_inv["v"] == "status" and t_inv["a"] == "" and _tela(pn, {"p": "so-agentes", "v": "agentes", "a": "x"})["a"] == "x"
                 lig = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=5)
@@ -2719,7 +2742,7 @@ def _autoteste() -> int:
             alvo_f = _alvo_edicao(pn, "p", "", "f:formato do relatório")
             assert alvo_f[1] == MODELO_STATUS and alvo_f[2] == MODELO_STATUS and alvo_f[3]("## Coleta por segmento") == "## Coleta por segmento\n"
             # quadro.json ruim: recusa com mensagem, sem traceback; nome de projeto não pode sair da pasta da memória
-            for n_ruim, ruim in enumerate(('{quebrado', '[1]', '{"projeto": "../../fora"}', '{"projeto": "ok", "arquivar_dias": "abc"}')):
+            for n_ruim, ruim in enumerate(('{quebrado', '[1]', '{"projeto": "../../fora"}', '{"projeto": "ok", "arquivar_dias": "abc"}', '{"projeto": "ok", "memoria": "xx"}')):
                 pr = Path(tmp) / f"ruim{n_ruim}"
                 (pr / ".claude").mkdir(parents=True)
                 (pr / ".claude" / "quadro.json").write_text(ruim, encoding="utf-8")
@@ -2755,6 +2778,14 @@ def _autoteste() -> int:
             # "Precisa de você" antigo não aparece em card que saiu dessa coluna
             resp = {"chave": "resp", "coluna": AGUARDANDO, "titulo": "t", "voce": "decidir algo", "eventos": []}
             assert "decidir algo" not in _colunas([resp], True) and "decidir algo" in _colunas([{**resp, "coluna": COLUNAS[0]}], True)
+            for linha_ruim in ("- ", "-", "-opcao"):
+                try:
+                    _validar(["card", "a", "Feito", "rev", "novo", "t", "-", "s", linha_ruim])
+                    raise AssertionError(f"aceitou linha de hoje {linha_ruim!r}")
+                except Recusa:
+                    pass
+            ml = _md("- a\n  - b\n    - c\n      - d")
+            assert "<li>a</li><li class=r>b</li>" in ml and '<li class="r r2">c</li><li class="r r3">d</li>' in ml, ml
             longo = {"chave": "longo", "coluna": "Feito", "titulo": "t", "eventos": [{"quem": "agente", "nome": "a", "quando": "2026-01-01 10:00", "texto": f"m{i}"} for i in range(105)]}
             assert "5 mensagens mais antigas" in _colunas([longo], True) and ">m5<" in _colunas([longo], True) and ">m4<" not in _colunas([longo], True)
             q.faxina()

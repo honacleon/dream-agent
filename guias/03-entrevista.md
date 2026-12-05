@@ -11,7 +11,7 @@ O usuário quer ser perguntado **até não aguentar mais**, mas cada pergunta te
 - Anote cada resposta na ficha (`templates/ficha.md`) na hora.
 
 ## O que já foi decidido na fase 0
-Modelos, quantidade de sessões, memória, tetos de gasto, push/PR, modo teste e dreaming já estão no `CONFIG.md`. **Não pergunte de novo do zero.** Nas perguntas 5, 6 e 8c abaixo (a 8c cobre a 10, a 12 e a 14), mostre o valor do CONFIG e pergunte só se **este agente** precisa de algo diferente ("Uso o padrão de US$ 10 por ação, ou este agente precisa de outro limite?"). Pode juntar essas confirmações numa pergunta só.
+Modelos, quantidade de sessões, memória, tetos de gasto, push/PR, modo teste e dreaming já estão na configuração (`CONFIG.local.md`, ou `CONFIG.md` se ele não existe). **Não pergunte de novo do zero.** Nas perguntas 5, 6 e 8c abaixo (a 8c cobre a 10, a 12 e a 14), mostre o valor do CONFIG e pergunte só se **este agente** precisa de algo diferente ("Uso o padrão de US$ 10 por ação, ou este agente precisa de outro limite?"). Pode juntar essas confirmações numa pergunta só.
 
 **O que o projeto dispensa não vira pergunta** (guia 00, "O que o projeto dispensa"): sem ponto de custo, não há pergunta de dinheiro; sem experimentos no histórico, o modo teste não entra na confirmação; sem remote, push/PR não é confirmado. Abra a entrevista com o aviso de uma linha daquela seção e siga.
 

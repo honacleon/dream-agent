@@ -16,7 +16,7 @@ Depois abra uma sessão nova do Claude Code no seu projeto e peça o primeiro ag
 git clone https://github.com/honacleon/dream-agent.git ~/Downloads/criar-agente
 cd ~/Downloads/criar-agente && git checkout "$(git describe --tags --abbrev=0 2>/dev/null || echo main)"   # a última versão publicada; sem nenhuma ainda, a main
 ```
-Para atualizar depois: `git fetch --tags` e `git checkout <versão>`; depois peça ao Claude Code "atualize os agentes" (ou rode `python3 <pasta do kit>/scripts/atualizar.py`) para ver quais agentes da máquina ficaram para trás e levar os scripts novos até eles; o que mudou em cada versão está nas [releases](https://github.com/honacleon/dream-agent/releases). Os comandos abaixo supõem o kit em `Downloads/criar-agente`; se pôs em outro lugar, troque o caminho.
+Para atualizar depois: `git fetch --tags` e `git checkout <versão>`; depois peça ao Claude Code "atualize os agentes" (ou rode `python3 <pasta do kit>/scripts/atualizar.py`) para ver quais agentes da máquina ficaram para trás e levar os scripts novos até eles; o que mudou em cada versão está nas [releases](https://github.com/honacleon/dream-agent/releases). Atualizar não apaga as suas escolhas: elas ficam no `CONFIG.local.md`, fora do git, e o `CONFIG.md` que vem com o kit é só o padrão de fábrica. Se você editou o `CONFIG.md` numa versão antiga do kit, o git vai reclamar na atualização: copie-o antes para `CONFIG.local.md` (na mesma pasta), rode `git checkout CONFIG.md` e atualize. Os comandos abaixo supõem o kit em `Downloads/criar-agente`; se pôs em outro lugar, troque o caminho.
 ```powershell
 # Windows (PowerShell)
 # junção (não precisa de admin): a skill aponta para esta pasta, então editar aqui já vale
@@ -30,11 +30,11 @@ Copy-Item "$HOME\Downloads\criar-agente\templates\kit-analista.md" "$HOME\.claud
 mkdir -p ~/.claude/skills && ln -s ~/Downloads/criar-agente ~/.claude/skills/criar-agente
 mkdir -p ~/.claude/agents && cp ~/Downloads/criar-agente/templates/kit-analista.md ~/.claude/agents/
 ```
-O `kit-analista` é o agente que faz as leituras pesadas (sessões, projeto grande) num modelo mais barato (padrão: Sonnet 5.5, esforço médio; mude em `CONFIG.md`), para não gastar o modelo principal nisso. Se você esquecer de copiar, a skill copia na primeira execução, e ela sincroniza modelo/esforço com o `CONFIG.md` sempre que roda.
+O `kit-analista` é o agente que faz as leituras pesadas (sessões, projeto grande) num modelo mais barato (padrão: Sonnet 5.5, esforço médio; mude pedindo "revisar configuração"), para não gastar o modelo principal nisso. Se você esquecer de copiar, a skill copia na primeira execução, e ela sincroniza modelo/esforço com a configuração sempre que roda.
 
-> Use link/junção, não cópia: com cópia, o que você editar em `CONFIG.md` aqui não chega à skill instalada.
+> Use link/junção, não cópia: com cópia, o que você editar aqui (inclusive o `CONFIG.local.md`) não chega à skill instalada.
 
-Na primeira criação de agente você escolhe: **configurar você mesmo** (recomendado) ou **usar o padrão** (rápido: Sonnet 5.5, 100 conversas, faxina automática da memória a cada 1 a 5 dias, US$ 10 por ação, entrevista curta). Configurando, são 2 perguntas antes de o kit ler o projeto (modelo e quantas conversas ler) e, depois da leitura, só as que fazem sentido para ele: projeto sem serviço pago não ouve pergunta de gasto, sem remote não ouve de push, sem experimentos no histórico não ouve de modo teste. O que é pulado recebe o valor mais cauteloso e você é avisado em uma linha. Das próximas vezes o kit usa a configuração salva sem perguntar. As respostas ficam no `CONFIG.md`. Para refazer depois: "revisar configuração do criar-agente".
+Na primeira criação de agente você escolhe: **configurar você mesmo** (recomendado) ou **usar o padrão** (rápido: Sonnet 5.5, 100 conversas, faxina automática da memória a cada 1 a 5 dias, US$ 10 por ação, entrevista curta). Configurando, são 2 perguntas antes de o kit ler o projeto (modelo e quantas conversas ler) e, depois da leitura, só as que fazem sentido para ele: projeto sem serviço pago não ouve pergunta de gasto, sem remote não ouve de push, sem experimentos no histórico não ouve de modo teste. O que é pulado recebe o valor mais cauteloso e você é avisado em uma linha. Das próximas vezes o kit usa a configuração salva sem perguntar. As respostas ficam no `CONFIG.local.md`, ao lado do `CONFIG.md` (o padrão de fábrica, que o kit nunca altera): se o `CONFIG.local.md` existe, é ele que vale; senão, vale o `CONFIG.md`. Para refazer depois: "revisar configuração do criar-agente".
 
 Depois, em qualquer projeto, abra o Claude Code e peça:
 > crie um agente para monitorar e corrigir os scripts de ingestão
@@ -57,10 +57,10 @@ claude -p "crie um agente para X. Respostas da entrevista: ..." \
   --add-dir ~/.claude/skills/criar-agente --add-dir ~/.claude/agents --add-dir ~/.claude/agent-memory \
   --allowedTools Bash Read Write Edit Glob Grep Skill Agent --permission-mode acceptEdits
 ```
-Recomendado (uma vez por máquina), no `settings.json` da pasta de configuração do Claude Code (`~/.claude/`, ou `$CLAUDE_CONFIG_DIR` se você usa essa variável): `"cleanupPeriodDays": 3650` (valor de `mineracao.reter_historico_dias` no `CONFIG.md`). O padrão do Claude Code apaga o histórico de sessões com mais de 30 dias, e o histórico é a matéria-prima do kit.
+Recomendado (uma vez por máquina), no `settings.json` da pasta de configuração do Claude Code (`~/.claude/`, ou `$CLAUDE_CONFIG_DIR` se você usa essa variável): `"cleanupPeriodDays": 3650` (valor de `mineracao.reter_historico_dias` na configuração). O padrão do Claude Code apaga o histórico de sessões com mais de 30 dias, e o histórico é a matéria-prima do kit.
 
 ## O que o kit não faz por você
-Quase tudo é pergunta da configuração (`CONFIG.md`). Três coisas ficam com você, porque o Claude Code não deixa (ou não deveria deixar) um agente fazer:
+Quase tudo é pergunta da configuração (`CONFIG.local.md`). Três coisas ficam com você, porque o Claude Code não deixa (ou não deveria deixar) um agente fazer:
 - **Aceitar a confiança da pasta**: abra o Claude Code na pasta do projeto uma vez e aceite o aviso. Sem isso, as travas e o commit da memória do agente não rodam. O validador avisa se faltar.
 - **Passar por cima de uma proibição**: quando a trava barrar algo que você quer mesmo fazer, digite `! <comando>` no prompt (o que você digita não passa pela trava), ou tire a regra de `.claude/hooks/guarda_config.json`.
 - **Enviar para fora** (push, PR): segue o que você respondeu em "publicar fora do computador"; push forçado e push direto em branch protegida o agente nunca faz.
@@ -72,7 +72,7 @@ O resto vira pergunta: nome e e-mail do git quando faltarem (`git.identidade_fal
 |---|---|---|
 | `SKILL.md` | Roteiro que o Claude segue: os modos (criar, diagnosticar, manutenção, sugerir, dreaming, configuração) e as 8 fases da criação (0 a 7) | humano |
 | `PRINCIPIOS.md` | Regras inegociáveis, herdadas por todo agente (edite para as suas) | **humano** |
-| `CONFIG.md` | Os botões: modelos, nº de sessões, memória, dreaming, tetos de gasto, modo teste | **humano** |
+| `CONFIG.md` | Os botões no padrão de fábrica: modelos, nº de sessões, memória, dreaming, tetos de gasto, modo teste. As suas escolhas ficam ao lado, no `CONFIG.local.md` (fora do git), que sobrepõe este chave por chave (o que faltar lá vale o daqui) | **humano** (o `CONFIG.local.md`) |
 | `guias/00..07` | Como criar: configuração, ler projeto, minerar, entrevistar, autonomia, memória, dreaming, checklist | humano |
 | `guias/08-diagnosticar.md` | Raio-x de qualquer agente (15 itens) e tunagem para o padrão do kit, preservando as regras de negócio | humano |
 | `guias/10-sugerir.md` | Descobre agentes que valem a pena a partir do seu histórico (ou responde que nada vale) | humano |
@@ -98,4 +98,4 @@ O resto vira pergunta: nome e e-mail do git quando faltarem (`git.identidade_fal
 > `~/.claude` = `$CLAUDE_CONFIG_DIR` quando essa variável estiver definida.
 
 ## Para mudar o comportamento de todos os agentes futuros
-Números, modelos e liga/desliga: `CONFIG.md`. Regras de comportamento: `PRINCIPIOS.md`. Estrutura do agente: `templates/agente.md`. Para mudar um agente que já existe, peça "ajuste o agente X: …" (modo manutenção: faz backup e confere que nenhuma regra sua se perdeu); editar o `.md` dele à mão também funciona.
+Números, modelos e liga/desliga: `CONFIG.local.md` (ou peça "revisar configuração"). Regras de comportamento: `PRINCIPIOS.md`. Estrutura do agente: `templates/agente.md`. Para mudar um agente que já existe, peça "ajuste o agente X: …" (modo manutenção: faz backup e confere que nenhuma regra sua se perdeu); editar o `.md` dele à mão também funciona.

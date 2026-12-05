@@ -10,9 +10,9 @@ Você vai criar subagentes **feitos sob medida** para o projeto atual, ou diagno
 Todos os caminhos abaixo são relativos à pasta deste arquivo (o "kit").
 
 ## Antes de tudo
-1. Leia `PRINCIPIOS.md` e `CONFIG.md` inteiros. Os princípios valem para você agora **e** vão embutidos em todo agente gerado. O `CONFIG.md` define modelos, quantidades e limites: **quando um guia citar uma chave (ex.: `mineracao.sessoes`), use o valor do CONFIG.md**; ele prevalece sobre qualquer número escrito nos guias.
+1. Leia `PRINCIPIOS.md` e a configuração inteiros. Regra única: **o `CONFIG.local.md` da pasta do kit sobrepõe o `CONFIG.md` chave por chave: vale o que está no local, e a chave que faltar nele vale a do `CONFIG.md` (o padrão de fábrica)** (o `CONFIG.md` que você nunca altera: o que for gravar vai no `CONFIG.local.md`, guia 00). Quando um guia disser "o CONFIG" ou "`CONFIG.md`" para ler um valor, é dessa configuração que ele fala. Os princípios valem para você agora **e** vão embutidos em todo agente gerado. A configuração define modelos, quantidades e limites: **quando um guia citar uma chave (ex.: `mineracao.sessoes`), use o valor da configuração**; ele prevalece sobre qualquer número escrito nos guias.
 2. Garanta que o agente de leitura existe: procure `kit-analista.md` em `${CLAUDE_CONFIG_DIR:-~/.claude}/agents/` e nos `.claude/agents/` do projeto e das pastas acima dele. Só se não existir em nenhum lugar, copie `templates/kit-analista.md` para `${CLAUDE_CONFIG_DIR:-~/.claude}/agents/`. **Depois das perguntas de leitura da fase 0** (que podem mudar o modelo), confira se `model` e `effort` do frontmatter dele batem com `modelo.leitura` e `esforco.leitura` do CONFIG; se não baterem, atualize o arquivo onde ele está. Ele é usado em toda leitura em volume (mineração, dreaming, projeto grande). Se acabou de copiar, ele só aparece numa sessão nova: até lá, use um subagente comum passando o modelo de `modelo.leitura`.
-3. Identifique o **modo** pelo pedido e siga o guia dele. A fase 0 (configuração) só faz perguntas se `configuracao.feita` = `nao` ou se o pedido for "revisar configuração"; com configuração salva, use o `CONFIG.md` sem perguntar (no modo criar, avise em uma linha). Ao terminar, volte ao guia do modo.
+3. Identifique o **modo** pelo pedido e siga o guia dele. A fase 0 (configuração) só faz perguntas se `configuracao.feita` = `nao` ou se o pedido for "revisar configuração"; com configuração salva, use-a sem perguntar (no modo criar, avise em uma linha). Ao terminar, volte ao guia do modo.
 
 | Modo | Pedido típico | Guia |
 |---|---|---|
@@ -32,7 +32,7 @@ Se não estiver claro se o agente foi feito pelo kit: procure a marca `<!-- cria
 
 | # | Fase | Guia | Saída |
 |---|------|------|-------|
-| 0 | Configuração guiada (só na primeira vez) | `guias/00-configuracao.md` | Antes de ler: as 2 perguntas que mudam a leitura. Depois da fase 2: o resto, pulando o que o projeto não tem. `CONFIG.md` decidido pelo usuário |
+| 0 | Configuração guiada (só na primeira vez) | `guias/00-configuracao.md` | Antes de ler: as 2 perguntas que mudam a leitura. Depois da fase 2: o resto, pulando o que o projeto não tem. `CONFIG.local.md` decidido pelo usuário |
 | 1 | Ler o projeto | `guias/01-ler-projeto.md` | Retrato do projeto (stack, comandos, estrutura, agentes/skills já existentes) |
 | 2 | Minerar o histórico | `guias/02-minerar-historico.md` | Achados: regras vigentes, mudanças, reclamações, erros repetidos, preferências, experimentos |
 | 3 | Hipótese | (abaixo) | Rascunho da ficha do agente, **antes** de perguntar |

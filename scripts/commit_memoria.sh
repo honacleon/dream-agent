@@ -111,10 +111,12 @@ fi
 # Some o segredo, a memória volta a ser commitada sozinha.
 nome_de_segredo() {
   case "$(basename "$1")" in
-    .env.example|.env.sample|.env.template|.env.dist) return 1 ;;
+    .env.example|.env.sample|.env.template|.env.dist|.env.md|.env.txt) return 1 ;;
     cert.pem|ca.pem|chain.pem|fullchain.pem|pub*.pem|public*.pem) return 1 ;;   # certificado público (a guarda.py também libera); chave privada dentro cai no conteúdo
     .env|.env.*|*.env|id_rsa|id_ed25519|id_ecdsa|*.pem|*.key|.netrc|.pgpass|credentials.json|.credentials.json|.git-credentials|.token|secrets.json|secrets.yml|secrets.yaml|secrets.toml) return 0 ;;
+    secret.json|secret.yml|secret.yaml|secret.toml|.pypirc|service-account*.json|kubeconfig|*.p12|*.pfx|*.jks) return 0 ;;
   esac
+  case "/$1" in */.aws/credentials|*/.kube/config|*/.docker/config.json|*/gh/hosts.yml) return 0 ;; esac   # os que a guarda.py reconhece pelo caminho
   return 1
 }
 case "$spec" in *-comum) desrastreia "$spec" ;; esac   # antes da trava de segredo: a chave da página (quadro/.token) já versionada sai sozinha
@@ -132,12 +134,17 @@ while IFS= read -r -d '' f; do
   # além dos tokens de formato conhecido, o que o minerar_sessoes.py remove: JWT, Bearer, URL com usuário e senha
   # (Google OAuth, Stripe, SendGrid, npm, GitLab, Authorization: Basic, Token <40 hex>.) Na URL, senha que é palavra de
   # exemplo (postgres://user:senha@host/db) não conta; marcador (<…>, ${…}, $VAR, ***) já fica de fora pelo primeiro caractere.
-  if grep -Eq -e '-----BEGIN [A-Z ]*PRIVATE KEY( BLOCK)?-----' -e 'sk-ant-[A-Za-z0-9_-]{20,}' -e 'sk-[A-Za-z0-9]{32,}' -e 'gh[pousr]_[A-Za-z0-9]{30,}' \
-       -e 'github_pat_[A-Za-z0-9_]{30,}' -e 'AKIA[0-9A-Z]{16}' -e 'xox[baprs]-[A-Za-z0-9-]{10,}' -e 'AIza[0-9A-Za-z_-]{35}' \
+  # `sk-`, `hf_`, Twilio e Discord só no começo de palavra (task-<id> não é chave); o token do Slack precisa de um número
+  # (xoxb-token-aqui é exemplo). Hugging Face, webhook do Slack, AccountKey do Azure, Twilio (SK/AC + 32 hex) e bot do Discord.
+  if grep -Eq -e '-----BEGIN [A-Z ]*PRIVATE KEY( BLOCK)?-----' -e 'sk-ant-[A-Za-z0-9_-]{20,}' -e '(^|[^A-Za-z0-9_-])sk-[A-Za-z0-9]{32,}' -e '(^|[^A-Za-z0-9_-])sk-(proj|svcacct|admin)-[A-Za-z0-9_-]{20,}' -e 'gh[pousr]_[A-Za-z0-9]{30,}' \
+       -e 'github_pat_[A-Za-z0-9_]{30,}' -e 'AKIA[0-9A-Z]{16}' -e 'xox[baprs]-[A-Za-z-]*[0-9][A-Za-z0-9-]{8,}' -e 'AIza[0-9A-Za-z_-]{35}' \
        -e 'eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}' -e '[Bb]earer +[A-Za-z0-9._~+/-]{16,}' \
        -e 'ya29\.[A-Za-z0-9_-]{20,}' -e '[sr]k_live_[A-Za-z0-9]{10,}' -e 'SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}' \
        -e 'npm_[A-Za-z0-9]{36}' -e 'glpat-[A-Za-z0-9_-]{20,}' -e '[Tt]oken +[0-9a-fA-F]{40}' \
-       -e '[Aa]uthorization[^[:alnum:]]{1,6}[Bb]asic +[A-Za-z0-9+/=]{16,}' -- "$repo/$f" 2>/dev/null \
+       -e '[Aa]uthorization[^[:alnum:]]{1,6}[Bb]asic +[A-Za-z0-9+/=]{16,}' \
+       -e '(^|[^A-Za-z0-9_])hf_[A-Za-z0-9]{30,}' -e 'hooks\.slack\.com/services/T[A-Za-z0-9]+/B[A-Za-z0-9]+/[A-Za-z0-9]{16,}' \
+       -e 'AccountKey=[A-Za-z0-9+/]{40,}' -e '(^|[^A-Za-z0-9])(SK|AC)[0-9a-f]{32}([^A-Za-z0-9]|$)' \
+       -e '(^|[^A-Za-z0-9_.-])[MNO][A-Za-z0-9_-]{23,25}\.[A-Za-z0-9_-]{6}\.[A-Za-z0-9_-]{27,}' -- "$repo/$f" 2>/dev/null \
      || grep -Eo -e '://[^[:space:]/:@]*:[^][:space:]/@$<{*[][^[:space:]/@]*@' -- "$repo/$f" 2>/dev/null \
        | grep -Eivq ':(senha|password|passwd|pass|pwd|secret|segredo|x{3,}|changeme|example|exemplo)@$'; then
     suspeitos="$suspeitos"$'\n'"  $f (parece conter um token ou chave)"
@@ -146,8 +153,10 @@ while IFS= read -r -d '' f; do
   # api_key=settings.API_KEY passam, e senha só de letras também passa. `pwd` e `pass` só como palavra inteira (db_pass=, não bypass=).
   # Valor que é caminho em minúsculas com número só no fim de cada pedaço (secret_ref: vault/kv/app1) é referência, não senha.
   # Sem sinal (`the password is X`, `senha X`) o valor precisa de 8+. Se vazar uma fora disso, apertar aqui.
+  # Palavra que só começa igual (secretaria=, tokenizer:) não é a palavra-chave.
   elif grep -Eio "((senha|password|passwd|token|secret|segredo|api[_-]?key|access[_-]?key)[a-z0-9_.-]*|(^|[^a-z0-9])(pwd|pass)([_.-][a-z0-9_.-]*)?)( +[^[:space:]=:]+){0,3}[\"'*\`]*[[:space:]]*[=:][[:space:]]*[\"'\`]?[^][:space:]\"',;\$<{[][^[:space:]\"',;]{5,}" -- "$repo/$f" 2>/dev/null \
        | grep -Ev "^[^=:]*[=:][[:space:]]*[\"'\`]?/?[a-z_.-]+[0-9]*(/[a-z_.-]+[0-9]*)+/?[\"'\`.)]*\$" \
+       | grep -Eiv '^(secret[aá]ri|tokeniz)' \
        | grep -E '[=:].*[0-9]' | grep -Eq '[=:].*[A-Za-z]' \
      || grep -Eio "(senha|password|passwd)( +(is|é|eh))? +[\"'\`]?[a-z0-9!@#%^&*+._-]{8,}" -- "$repo/$f" 2>/dev/null \
        | grep -E '[0-9][^[:space:]]*$' | grep -Eq '[A-Za-z][^[:space:]]*$'; then

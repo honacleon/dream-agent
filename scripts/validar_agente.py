@@ -123,7 +123,10 @@ def main():
 
     cfg = le_config(a.kit) if a.kit else {}
 
-    texto = arq.read_text(encoding="utf-8-sig", errors="replace").replace("\r\n", "\n")
+    try:   # arquivo sem permissão de leitura: falha com frase, não traceback
+        texto = arq.read_text(encoding="utf-8-sig", errors="replace").replace("\r\n", "\n")
+    except OSError as e:
+        falha(f"não consegui ler o arquivo do agente: {arq} ({e.strerror or e}). Confira a permissão de leitura (chmod u+r)."); return fim()
     fm, corpo = frontmatter(texto)
     if fm is None:
         falha("sem frontmatter YAML"); return fim()
@@ -473,6 +476,11 @@ def autoteste():
         for ruim in (Path(tmp) / "nao-existe.md", Path(tmp)):   # arquivo que não existe; pasta no lugar do arquivo
             r = subprocess.run([sys.executable, os.path.abspath(__file__), str(ruim)], capture_output=True, text=True)
             assert r.returncode == 1 and "arquivo do agente não encontrado" in r.stdout and "Traceback" not in r.stderr, r
+        ag.write_text("x", encoding="utf-8"); ag.chmod(0)
+        if not os.access(ag, os.R_OK):   # como root (ou no Windows) o chmod não tira a leitura: não há o que testar
+            r = subprocess.run([sys.executable, os.path.abspath(__file__), str(ag)], capture_output=True, text=True)
+            assert r.returncode == 1 and "FALHA  não consegui ler" in r.stdout and "Traceback" not in r.stderr, r
+        ag.chmod(0o644)
     print("autoteste do validador: tudo OK")
 
 

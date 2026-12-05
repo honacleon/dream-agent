@@ -3077,6 +3077,9 @@ def principal(args: list[str]) -> int:
     except Recusa as r:
         print(r, file=sys.stderr)
         return r.codigo
+    except PermissionError as erro:  # pasta do quadro sem permissão de escrita: diz qual, sem traceback
+        print(f"quadro: sem permissão para ler ou gravar {erro.filename}. Confira o dono e as permissões da pasta.", file=sys.stderr)
+        return 3
     return 0
 
 

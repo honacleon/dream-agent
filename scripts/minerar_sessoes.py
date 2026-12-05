@@ -136,6 +136,7 @@ def textos(content):
 SEGREDO = re.compile(
     r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----.*?(?:-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|$)"
     r"|\bAKIA[0-9A-Z]{16}\b|\bsk-[\w-]{20,}|\bgh[pousr]_\w{20,}|\bgithub_pat_\w{20,}|\bxox[abprs]-[\w-]{10,}"
+    r"|\bhf_[A-Za-z0-9]{30,}|hooks\.slack\.com/services/T\w+/B\w+/\w{16,}|AccountKey=[A-Za-z0-9+/=]{40,}|\b(?:SK|AC)[0-9a-f]{32}\b"
     r"|\bAIza[\w-]{30,}|\beyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{5,}"
     # os mesmos formatos que o commit da memória barra: Google OAuth, Stripe, SendGrid, npm, GitLab, Basic e "Token <hex>"
     r"|\bya29\.[\w-]{20,}|\b[sr]k_live_[A-Za-z0-9]{10,}|\bSG\.[\w-]{16,}\.[\w-]{16,}|\bnpm_[A-Za-z0-9]{36}|\bglpat-[\w-]{20,}"
@@ -519,7 +520,8 @@ def main():
 
 
 def autoteste():
-    for s in ("use AKIAABCDEFGHIJKLMNOP aqui", "senha=hunter2", "DB_PASSWORD: abc123", "sk-ant-api03-abcdefghijklmnopqrstuv",
+    for s in ("use AKIAABCDEFGHIJKLMNOP aqui", "hf_" + "a1B2" * 9, "https://hooks.slack.com/services/T01AB/B02CD/" + "x9" * 10,
+              "AccountKey=" + "Ab1+" * 12, "SK" + "0a1b" * 8, "senha=hunter2", "DB_PASSWORD: abc123", "sk-ant-api03-abcdefghijklmnopqrstuv",
               "ghp_abcdefghijklmnopqrstuvwxyz0123", "Authorization: Bearer abcdefghijklmnop1234", "postgres://u:s3nh4@host/db",
               '"api_key": "zzzz9999"', "-----BEGIN RSA PRIVATE KEY----- MIIE -----END RSA PRIVATE KEY-----"):
         assert "[segredo removido]" in corta(s, 700), s

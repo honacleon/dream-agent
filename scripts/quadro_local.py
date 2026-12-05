@@ -128,6 +128,8 @@ def _validar(args: list[str]) -> None:
         raise Recusa(2, "quadro: chave só com a-z, 0-9 e '-', até 60")
     if coluna not in COLUNAS:
         raise Recusa(2, f"quadro: coluna é uma de {', '.join(COLUNAS)}")
+    if coluna == AGUARDANDO:
+        raise Recusa(2, f"quadro: `{AGUARDANDO}` é para onde o card vai sozinho quando o dono comenta; ao responder, escolha outra coluna")
     if not AGENTE.fullmatch(agente):
         raise Recusa(2, "quadro: agente é o nome do agente (letras, números, '-', '_', '.')")
     if not HASH.fullmatch(esperado):
@@ -136,7 +138,7 @@ def _validar(args: list[str]) -> None:
         raise Recusa(2, "quadro: título de 1 a 120 caracteres, uma linha, sem '-' no início")
     if not situacao or situacao.startswith("-") or len(situacao) > 1500:
         raise Recusa(2, "quadro: situação de 1 a 1500 caracteres, sem '-' no início")
-    if not linha or (linha.startswith("-") and not re.match(r"- \S", linha)) or len(linha) > 6000:
+    if not linha.strip() or (linha.lstrip().startswith("-") and not re.match(r"- \S", linha.lstrip())) or len(linha) > 6000:
         raise Recusa(2, "quadro: linha de hoje de 1 a 6000 caracteres; pode começar por lista (`- item`), não por `-opção`")
     if voce != "-" and (not voce or voce.startswith("-") or "\n" in voce or len(voce) > 300):
         raise Recusa(2, "quadro: você é `-` ou de 1 a 300 caracteres, uma linha")
@@ -308,8 +310,21 @@ class Quadro:
         arq = self.pasta / f"{chave}.json"
         if not CHAVE.fullmatch(str(chave)) or not arq.is_file():
             return None
-        card = json.loads(arq.read_text(encoding="utf-8"))
+        try:
+            card = json.loads(arq.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
         return card if _card_ok(card, chave) else None
+
+    def quebrados(self) -> list[str]:
+        """Cards cujo arquivo existe e não dá para ler: ficam fora do quadro, então o dono precisa saber."""
+        bons = {c["chave"] for c in self.cards()}
+        return sorted(f.stem for f in self.pasta.glob("*.json") if f.stem not in bons)
+
+    def _inteiro(self, chave: str) -> None:
+        if CHAVE.fullmatch(str(chave)) and (self.pasta / f"{chave}.json").is_file() and self._ler(chave) is None:
+            raise Recusa(3, f"quadro: o arquivo do card [{chave}] existe mas está ilegível ({self.pasta / (chave + '.json')}). "
+                            "Conserte ou apague o arquivo; nada foi escrito.")
 
     def _salvar(self, card: dict) -> None:
         if not CHAVE.fullmatch(str(card.get("chave"))):
@@ -324,6 +339,7 @@ class Quadro:
 
     def card(self, chave: str, coluna: str, agente: str, esperado: str, titulo: str,
              voce: str, situacao: str, linha: str) -> None:  # fmt: skip
+        self._inteiro(chave)
         atual = self._ler(chave)
         h = _hash(atual) if atual else "novo"
         if esperado != h:
@@ -339,6 +355,7 @@ class Quadro:
         print(f"card {'atualizado' if atual else 'criado'}: [{chave}] {titulo} [{coluna}]")
 
     def comentar(self, chave: str, texto: str, calado: bool = False, autoriza: bool = False) -> None:
+        self._inteiro(chave)
         card = self._ler(chave)
         if not card:
             raise Recusa(2, f"quadro: não existe o card [{chave}]")
@@ -361,7 +378,8 @@ class Quadro:
         wt = Path((card.get("execucao") or {}).get("worktree") or "")
         pasta = wt if wt.is_dir() and str(wt) != "." else self.origem
         script = ".claude/quadro.py" if (self.origem / ".claude" / "quadro.py").is_file() else os.path.abspath(__file__)
-        registro = f"cd {shlex.quote(str(self.origem))} && python3 {script} comentar {chave} \"<o que foi feito>\""
+        py = "python3" if shutil.which("python3") or not shutil.which("python") else "python"
+        registro = f"cd {shlex.quote(str(self.origem))} && {py} {script} comentar {chave} \"<o que foi feito>\""
         prompt = (f"Vou resolver com você o card [{chave}] do quadro: “{card.get('titulo', '')}” (agente {card.get('agente') or '-'}). "
                   f"Leia a conversa inteira em {self.pasta / (chave + '.json')} e me diga o que falta antes de mexer. "
                   f"Ao terminar, registre o que foi feito com:\n{registro}\n(o agente lê isso ao acordar e anota na memória dele).")
@@ -689,6 +707,8 @@ class Quadro:
         print(f"faxina: {len(velhos)} card(s) arquivado(s)")
 
     def ver(self) -> None:
+        if self.quebrados():
+            print(f"ATENÇÃO: card(s) com arquivo ilegível, fora do quadro: {', '.join(self.quebrados())} (em {self.pasta}). Avise o dono.\n---")
         for c in self.cards():
             pedidos = _pedidos(c)
             datas = f"desde {c.get('desde', '-')[:10]} · atualizado {c.get('atualizado', '-')[:10]}"
@@ -764,7 +784,9 @@ def _checkouts(raiz: Path) -> list[Path]:
 def _arquivos_agentes(raiz: Path) -> dict[str, Path]:
     """Agente → arquivo, olhando a checkout principal e todas as worktrees: há projeto em que os agentes vivem só numa branch.
     Vale o da principal; sem ele, o mexido por último."""
-    arquivos = [f for pasta in _checkouts(raiz) for f in (pasta / ".claude" / "agents").glob("*.md") if f.is_file()]
+    tarefas = raiz / ".claude" / "worktrees"
+    arquivos = [f for pasta in _checkouts(raiz) if tarefas not in pasta.parents
+                for f in (pasta / ".claude" / "agents").glob("*.md") if f.is_file()]
     achados: dict[str, Path] = {}
     for f in sorted(arquivos, key=lambda f: (f.parents[2] != raiz, -f.stat().st_mtime)):
         achados.setdefault(f.stem, f)
@@ -1318,6 +1340,7 @@ backdrop-filter:blur(14px) saturate(1.2);-webkit-backdrop-filter:blur(14px) satu
 .pn .ags{grid-template-columns:minmax(0,1fr);gap:8px;max-width:980px}
 .toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);z-index:9;max-width:min(580px,92vw);padding:11px 18px;border-radius:12px;
 background:#10141c;border:1px solid var(--lin);box-shadow:0 18px 50px -10px #000;font-size:13.5px;color:var(--tx)}.toast.ruim{border-color:var(--voce)}
+dialog .toast{top:14px;bottom:auto}
 #dlg-h{margin:0;padding:8px 18px;font-size:12.5px;color:var(--mut);border-top:1px solid var(--lin)}
 .antigas{justify-self:center;font-size:12px;color:var(--mut);padding:4px 12px;border:1px dashed var(--lin);border-radius:99px}
 .balao{overflow-wrap:anywhere}ol>li.b{list-style:disc}
@@ -1633,11 +1656,18 @@ def _tela(painel: "Painel", f: dict[str, str]) -> dict:
         miolo = _visao_agente(painel, p, a) if a in painel.projetos[p]["arquivos"] else '<h1 class="pg">Agentes</h1>' + _visao_projetos(painel, p)
     else:
         v, miolo = "status", '<h1 class="pg">Status</h1>' + _visao_status(painel, p)
+    if p != GLOBAIS:
+        arqs = _arquivos_agentes(painel.projetos[p]["raiz"])
+        painel.projetos[p].update(arquivos=arqs, agentes=list(arqs))
     arqs = painel.projetos[p]["arquivos"]
     onde = next(iter(arqs.values())).parents[2] if arqs and p != GLOBAIS else None  # a pasta de onde os agentes rodam
     if painel.projetos[p].get("erro_quadro"):
-        miolo = (f'<div class="alerta"><b>O quadro deste projeto não abriu.</b> {html.escape(painel.projetos[p]["erro_quadro"])} '
+        miolo = (f'<div class="alerta"><b>O quadro deste projeto não abriu.</b> {html.escape(painel.projetos[p]["erro_quadro"].rstrip(".") + ".")} '
                  "Conserte o arquivo e religue o painel.</div>") + miolo
+    ruins = painel.projetos[p]["quadro"].quebrados() if v == "quadro" and painel.projetos[p]["quadro"] else []
+    if ruins:
+        miolo = (f'<div class="alerta"><b>{len(ruins)} card{"s" if len(ruins) > 1 else ""} com arquivo ilegível, fora do quadro.</b> '
+                 f'{html.escape(", ".join(ruins))}: conserte ou apague em {html.escape(str(painel.projetos[p]["quadro"].pasta))}.</div>') + miolo
     if onde and _confiavel(onde) is False:
         miolo = f'<div class="alerta"><b>Guarda desligada neste projeto.</b> {_md_linha("A" + SEM_CONFIANCA.format(pasta=onde)[1:])}</div>' + miolo
     a = a if v == "agentes" and a in painel.projetos[p]["arquivos"] else ""
@@ -2076,7 +2106,12 @@ if (novo) novo.addEventListener('submit', async ev => {
   d.plano = novo.plano.checked; d.env = novo.env.checked; d.teto = d.teto === '' ? null : parseFloat(d.teto) || 0;
   uma(async () => {
     const r = await envia('/pedir', d);
-    if (r.ok) { novo.titulo.value = ''; novo.texto.value = ''; novo.closest('details').open = false; avisar('Pedido criado: acompanhe no card.'); await atualizar(); }
+    if (r.ok) {  // tudo volta ao padrão: "acesso ao .env" marcado não pode sobrar para o pedido seguinte
+      const pj = np ? np.value : null;
+      novo.reset();
+      if (np) { np.value = pj; enche(); }
+      novo.closest('details').open = false; avisar('Pedido criado: acompanhe no card.'); await atualizar();
+    }
     else await falhou(r);
   });
 });
@@ -2227,6 +2262,8 @@ def _servidor(quadro: "Quadro | Painel", porta: int) -> ThreadingHTTPServer:
         def do_POST(self):
             if not self._permitido(self.headers.get("X-Quadro-Token", "")):
                 return self._responde(403, "recusado")
+            if self.path not in ("/alinhar", "/editar", "/previa", "/gravar", "/pedir", "/responder", "/aprovar", "/terminal", "/comentar"):
+                return self._responde(404, "não existe")
             try:
                 tamanho = int(self.headers.get("Content-Length", "0"))
                 if tamanho > 200000:
@@ -2280,6 +2317,8 @@ def _servidor(quadro: "Quadro | Painel", porta: int) -> ThreadingHTTPServer:
                 return self._responde(400, str(r))
             except UnicodeDecodeError:
                 return self._responde(400, "o arquivo não está em UTF-8: converta antes de editar pelo painel")
+            except TimeoutError:
+                return self._responde(408, "o corpo do pedido não chegou")
             except (ValueError, TypeError, AttributeError):
                 return self._responde(400, "pedido inválido")
             except Exception as erro:
@@ -2778,7 +2817,7 @@ def _autoteste() -> int:
             # "Precisa de você" antigo não aparece em card que saiu dessa coluna
             resp = {"chave": "resp", "coluna": AGUARDANDO, "titulo": "t", "voce": "decidir algo", "eventos": []}
             assert "decidir algo" not in _colunas([resp], True) and "decidir algo" in _colunas([{**resp, "coluna": COLUNAS[0]}], True)
-            for linha_ruim in ("- ", "-", "-opcao"):
+            for linha_ruim in ("- ", "-", "-opcao", "  - ", "  -x", "   "):
                 try:
                     _validar(["card", "a", "Feito", "rev", "novo", "t", "-", "s", linha_ruim])
                     raise AssertionError(f"aceitou linha de hoje {linha_ruim!r}")
@@ -2786,6 +2825,28 @@ def _autoteste() -> int:
                     pass
             ml = _md("- a\n  - b\n    - c\n      - d")
             assert "<li>a</li><li class=r>b</li>" in ml and '<li class="r r2">c</li><li class="r r3">d</li>' in ml, ml
+            try:
+                _validar(["card", "a", AGUARDANDO, "rev", "novo", "t", "-", "s", "linha"])
+                raise AssertionError("agente escolheu a coluna do dono")
+            except Recusa:
+                pass
+            # card com arquivo ilegível: fica fora do quadro, o `ver` e o painel avisam, e `card`/`comentar` recusam sem sobrescrever
+            (q.pasta / "ruim.json").write_text("{quebr", encoding="utf-8")
+            (q.pasta / "lista.json").write_text("[1]", encoding="utf-8")
+            assert q.quebrados() == ["lista", "ruim"] and q._ler("ruim") is None
+            with contextlib.redirect_stdout(io.StringIO()) as visto:
+                q.ver()
+            assert "arquivo ilegível" in visto.getvalue() and "lista, ruim" in visto.getvalue()
+            for tenta in (lambda: q.card("lista", "Feito", "p-dev", "novo", "t", "-", "s", "l"), lambda: q.comentar("ruim", "oi", calado=True)):
+                try:
+                    tenta()
+                    raise AssertionError("mexeu em card ilegível")
+                except Recusa as r:
+                    assert r.codigo == 3
+            assert (q.pasta / "lista.json").read_text(encoding="utf-8") == "[1]"
+            for nome_r in ("ruim", "lista"):
+                (q.pasta / f"{nome_r}.json").unlink()
+            assert q.quebrados() == []
             longo = {"chave": "longo", "coluna": "Feito", "titulo": "t", "eventos": [{"quem": "agente", "nome": "a", "quando": "2026-01-01 10:00", "texto": f"m{i}"} for i in range(105)]}
             assert "5 mensagens mais antigas" in _colunas([longo], True) and ">m5<" in _colunas([longo], True) and ">m4<" not in _colunas([longo], True)
             q.faxina()
@@ -2846,9 +2907,15 @@ def principal(args: list[str]) -> int:
             if os.environ.get("KIT_DESPACHO"):
                 raise Recusa(2, "quadro: `pedir` é do humano")
             resto, op = args[4:], {"modelo": "", "esforco": "", "teto": str(quadro.teto)}
-            for nome in op:
-                if f"--{nome}" in resto[:-1]:
-                    op[nome] = resto[resto.index(f"--{nome}") + 1]
+            i = 0
+            while i < len(resto):  # cada opção conferida: nome errado ou valor faltando recusa, em vez de sumir
+                nome = resto[i][2:]
+                if resto[i] in ("--env", "--sem-plano"):
+                    i += 1
+                elif resto[i].startswith("--") and nome in op and i + 1 < len(resto) and not resto[i + 1].startswith("--"):
+                    op[nome], i = resto[i + 1], i + 2
+                else:
+                    raise Recusa(2, f"quadro: opção de `pedir` desconhecida ou sem valor: {resto[i]} (aceitas: --modelo <m>, --esforco <e>, --teto <US$>, --env, --sem-plano)")
             try:
                 teto = float(op["teto"])
             except ValueError:

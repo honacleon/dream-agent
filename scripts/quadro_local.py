@@ -1322,7 +1322,7 @@ background:radial-gradient(circle at 0 0,hsl(27deg 93% 60%),transparent),radial-
 .pn .fichas{gap:6px 22px;margin-bottom:24px}.pn .fichas span{padding:0;border:0;background:none;border-radius:0;font-size:13px}
 .pn .alinhar{padding:12px 16px;margin-bottom:30px;width:fit-content;max-width:100%}.pn #alinhar{background:transparent;color:var(--tx);border:1px solid var(--lin);font-weight:500}.pn #alinhar:hover{background:var(--gelo2)}
 .pn .duas{grid-template-columns:230px minmax(0,1fr);gap:32px}.pn .duas nav button{border-radius:9px}.pn .sec .balao{max-width:none;padding:22px 26px}
-.pn .sec h3{font-size:16px;margin-bottom:14px}.pn .editar{border-radius:9px}
+.pn .sec h3{font-size:16px;margin-bottom:14px}.pn .editar{border-radius:9px}.pn .sec details>.editar{float:none;display:block;margin:0 0 10px auto}
 .pn dialog{background:rgba(8,12,18,.86);backdrop-filter:blur(26px) saturate(1.3);-webkit-backdrop-filter:blur(26px) saturate(1.3);box-shadow:0 30px 80px -20px rgba(0,0,0,.85),inset 0 1px 0 rgba(255,255,255,.06)}
 .pn dialog[open]{animation:entra .22s cubic-bezier(.16,1,.3,1)}@keyframes entra{from{opacity:0;transform:translateY(8px) scale(.985)}}
 @media (prefers-reduced-motion:reduce){.pn dialog[open]{animation:none}.it,.prj,.prj i,.pil,.gl,.pn aside{transition:none}.orbe::before{animation:none}}
@@ -1866,7 +1866,7 @@ async function atualizar() {
       if (lado._h !== j.lado) { lado.innerHTML = lado._h = j.lado; deslizar(); }
       if (antes) {  // o formulário de pedido só no quadro de um projeto que aceita tarefas
         antes.hidden = est.v !== 'quadro' || !(est.p in mapa);
-        if (!antes.hidden && np.value !== est.p) { np.value = est.p; enche(); }
+        if (!antes.hidden && (np.value !== est.p || !novo.elements.agente.options.length)) { np.value = est.p; enche(); }
       }
     }
     if (main._h !== h) main.innerHTML = main._h = h;  // sem mudança, não redesenha: a seção aberta e a rolagem ficam onde estão
@@ -1950,7 +1950,7 @@ async function abreEdicao(d, alvo) {
   ed.querySelector('textarea').value = j.texto; etapa(false); ed.showModal(); ed.querySelector('textarea').focus();
 }
 if (ed) {
-  ed.addEventListener('click', ev => { if (ev.target === ed || ev.target.closest('.fechar')) ed.close(); });
+  ed.addEventListener('click', ev => { if (ev.target === ed || ev.target.closest('.fechar:not(#ed-voltar)')) ed.close(); });
   document.getElementById('ed-voltar').addEventListener('click', () => etapa(false));
   document.getElementById('ed-ver').addEventListener('click', async () => {
     const r = await envia('/previa', {...edicao, texto: ed.querySelector('textarea').value});

@@ -27,6 +27,10 @@ PADRAO = {"dreaming.min_dias": 1, "dreaming.max_dias": 5, "dreaming.min_diarios"
 TRAVA_VELHA = 6 * 3600        # trava de dreaming mais antiga que isso é de uma execução que morreu
 LIMITE_EXECUCAO = 3600        # o dreaming automático é interrompido depois disso
 ESCREVEU = re.compile(r'"name"\s*:\s*"(Edit|Write|MultiEdit|NotebookEdit)"')
+# nomes viram pasta e campo do mural: o mesmo padrão do quadro (sem `..`, barra, nova linha nem `|`)
+NOME_AGENTE = re.compile(r"[A-Za-z0-9_.-]{1,40}")
+NOME_PROJETO = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,59}")
+MAX_ONDE, MAX_TEXTO = 300, 1500   # linha do mural: os mesmos tetos do card do quadro (você / situação)
 LINHA_MURAL = re.compile(r"^- \[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}) \| ([^|\]]+) \| ([^\]]*)\] ")
 
 
@@ -80,9 +84,10 @@ def agentes(projeto, escopo):
 
 def le_json(arq):
     try:
-        return json.loads(Path(arq).read_text(encoding="utf-8"))
+        dados = json.loads(Path(arq).read_text(encoding="utf-8"))
     except Exception:
         return {}
+    return dados if isinstance(dados, dict) else {}   # `[]`, `null` ou lixo valem como vazio: quem chama usa .get
 
 
 def grava_json(arq, dados):
@@ -577,6 +582,20 @@ def autoteste():
                                       ("nota.md", "npm_" + "aB3dE6gH9jK2" * 3, True), ("nota.md", "glpat-" + "aB3dE6gH9jK2mN5pQ8sT", True),
                                       ("nota.md", "Authorization: Basic " + "dXNlcjpzZW5oYTEyMzQ1Ng==", True), ("nota.md", "Authorization: Token " + "9a4b" * 10, True),
                                       ("nota.md", "-----BEGIN PGP PRIVATE " + "KEY BLOCK-----", True),
+                                      # começo de palavra, exemplo sem número e palavra que só começa igual não barram (QA 8)
+                                      ("nota.md", "task-" + "1234567890" * 4 + "\ndisk-" + "ab12" * 9 + "\nsecretaria=Maria123\ntokenizer: cl100k_base\nxoxb-token-aqui", False),
+                                      ("nota.md", "sk-" + "aB3dE6gH9jK2" * 3, True), ("nota.md", "(sk-" + "aB3dE6gH9jK2" * 3 + ")", True),
+                                      ("nota.md", "xoxb-" + "123456789012-abcdefABCDEF", True), ("nota.md", "secret=" + "Maria123", True),
+                                      # formatos que passavam: OpenAI de projeto, Hugging Face, webhook do Slack, Azure, Twilio, Discord
+                                      ("nota.md", "sk-proj-" + "aB3_dE6-gH9jK2" * 3, True), ("nota.md", "hf_" + "aB3dE6gH9jK2" * 3, True),
+                                      ("nota.md", "https://hooks.slack.com/services/" + "T01ABCDEF/B01ABCDEF/" + "aB3dE6gH9jK2" * 2, True),
+                                      ("nota.md", "DefaultEndpointsProtocol=https;AccountName=x;AccountKey=" + "aB3dE6gH9jK2+/" * 6 + "==", True),
+                                      ("nota.md", "SK" + "0a1b2c3d" * 4, True), ("nota.md", "AC" + "0a1b2c3d" * 4, True),
+                                      ("nota.md", "M" + "aB3dE6gH9jK2" * 2 + "." + "Xy9_Zw" + "." + "aB3dE6gH9jK2" * 3, True),
+                                      ("nota.md", "webhook em hooks.slack.com/services/T…/B…/…\nMACADDR " + "0a1b2c3d" * 4 + "\nshelf_" + "a" * 32, False),
+                                      ("cert.p12", "x", True), ("loja.pfx", "x", True), ("app.jks", "x", True), ("service-account-prod.json", "x", True),
+                                      (".pypirc", "x", True), ("kubeconfig", "x", True), ("secret.yaml", "x", True), ("service.json", "x", False),
+                                      (".env.local.example", "API=", False), (".ENV", "API=1", True), ("prod.tfvars", "x", True), ("Secrets.yaml", "x", True),
                                       ("nota.md", "Authorization: Basic <credenciais>\ncommit " + "3f2a" * 10 + "\nnpm_config_cache=/tmp/x\n-----BEGIN PGP PUBLIC KEY BLOCK-----", False)):
                 n0 = commita()[0]
                 (mem / arq).write_text(texto + "\n", encoding="utf-8")
@@ -702,6 +721,28 @@ def autoteste():
         confere("mural com argumento a mais: recusa e não grava linha (1)", r.returncode == 1 and "a mais" in r.stderr and (comum / "mural.md").read_text(encoding="utf-8") == antes)
         r = eu("mural", "p-b", "p", "user", " ", "mudei o contrato")
         confere("mural com área vazia: recusa e não grava linha (1)", r.returncode == 1 and "vazia" in r.stderr and (comum / "mural.md").read_text(encoding="utf-8") == antes)
+        # nomes: projeto e agente validados em todo subcomando (nada de `..`, barra, nova linha, `|`)
+        for ruim in ("../../fora", "a/b", "..", "", "a\nb", "a|b", ".x"):
+            for args in (["mural", "p-b", ruim, "user", "x", "y"], ["novidades", "p-a", ruim, "user"], ["status", ruim, "user"],
+                         ["snapshot", ruim, "user"], ["arquivar-diarios", ruim, "user"], ["consolidado", ruim, "user", "+0 ~0 -0"]):
+                r = eu(*args)
+                confere(f"{args[0]} com projeto {ruim[:6]!r}: recusa (1)", r.returncode == 1 and "projeto inválido" in r.stderr and not r.stdout)
+        for ruim in ("a\nb", "a|b]", "../x"):
+            r = eu("mural", ruim, "p", "user", "x", "y")
+            confere(f"mural com agente {ruim[:6]!r}: recusa e não grava linha (1)", r.returncode == 1 and "agente inválido" in r.stderr and (comum / "mural.md").read_text(encoding="utf-8") == antes)
+        confere("nome inválido não criou pasta fora da memória", not (tmp / "fora-comum").exists() and not (cfg / "fora-comum").exists())
+        confere("hook com nome inválido não derruba a sessão (0)", eu("gatilho", "../x", "user").returncode == 0 and eu("parar", "../x", "user").returncode == 0)
+        r = eu("mural", "p-b", "p", "user", "src/api.py", "x" * (MAX_TEXTO + 1))
+        confere("mural com texto gigante: recusa com o limite e não grava linha (1)", r.returncode == 1 and str(MAX_TEXTO) in r.stderr and (comum / "mural.md").read_text(encoding="utf-8") == antes)
+        for c in ("status", "arquivar-diarios"):
+            r = eu(c, "naoexiste", "user")
+            confere(f"{c} de projeto que não existe: diz que não existe (1)", r.returncode == 1 and "não existe" in r.stderr and not r.stdout)
+        guardado = (comum / "dreaming.json").read_text(encoding="utf-8")
+        for lixo in ("[]", "null", "{", '"x"'):
+            (comum / "dreaming.json").write_text(lixo, encoding="utf-8")
+            r = eu("status", "p", "user")
+            confere(f"status com dreaming.json sendo {lixo}: vale como vazio, sem erro cru (0)", r.returncode == 0 and "Error" not in r.stderr and "nunca" in r.stdout)
+        (comum / "dreaming.json").write_text(guardado, encoding="utf-8")
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             rc_s, rc_c = snapshot("naoexiste", "user"), consolidado("naoexiste", "user", "+0 ~0 -0")
@@ -751,10 +792,18 @@ def main():
         if escopo not in ("user", "project", "local"):   # "local" passa: o commit_memoria.sh repassa o que o agente declarou
             print(f"memoria.py: escopo inválido: '{escopo}' (use user ou project)", file=sys.stderr)
             return 0 if cmd in ("parar", "gatilho") else 1
+        ag = a[1] if cmd in ("novidades", "mural", "parar") else None
+        pj = a[2] if cmd in ("novidades", "mural") else None if cmd == "parar" else a[1]
+        if ag is not None and (not NOME_AGENTE.fullmatch(ag) or not ag.strip(".")):
+            print(f"memoria.py {cmd}: nome de agente inválido (letras, números, ponto, hífen e sublinhado; até 40). Nada feito.", file=sys.stderr)
+            return 0 if cmd == "parar" else 1
+        if pj is not None and pj != "auto" and (not NOME_PROJETO.fullmatch(pj) or ".." in pj):
+            print(f"memoria.py {cmd}: nome de projeto inválido (letras, números, ponto, hífen e sublinhado; até 60, sem começar por ponto; ou `auto`). Nada feito.", file=sys.stderr)
+            return 0 if cmd == "gatilho" else 1
+        if cmd in ("status", "arquivar-diarios", "codigo") and not pasta_comum(pj, escopo).is_dir():   # sem isto respondia como se o projeto existisse
+            print(f"memoria.py {cmd}: pasta comum não existe ({pasta_comum(pj, escopo)}): nome do projeto ou escopo errado?", file=sys.stderr)
+            return 1
         if cmd == "novidades":
-            if not re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", a[1]) or not a[1].strip("."):
-                print("memoria.py novidades: nome de agente inválido (letras, números, ponto, hífen e sublinhado; até 40).", file=sys.stderr)
-                return 1
             novidades(a[1], a[2], a[3])
         elif cmd == "mural":
             if len(a) > 6:
@@ -765,6 +814,10 @@ def main():
                 return 1
             if not a[4].strip():
                 print("memoria.py mural: a área/arquivo (onde mudou) veio vazia. Nada gravado.", file=sys.stderr)
+                return 1
+            if len(a[4]) > MAX_ONDE or len(a[5]) > MAX_TEXTO:   # o mural é lido por todos os agentes ao começar: linha gigante custa a todos
+                print(f"memoria.py mural: a área vai até {MAX_ONDE} caracteres e o texto até {MAX_TEXTO} (vieram {len(a[4])} e {len(a[5])}). "
+                      "Resuma; o detalhe fica no diário. Nada gravado.", file=sys.stderr)
                 return 1
             mural(a[1], a[2], a[3], a[4], a[5])
         elif cmd == "status": print(situacao(a[1], a[2])[1])

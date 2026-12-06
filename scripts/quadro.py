@@ -34,6 +34,8 @@ Saídas: 2 argumento recusado (antes de tocar o `gh`), 3 configuração, Project
 achados, 4 card mudou desde o `ver`, o código do `gh` se ele falhar.
 """
 
+from __future__ import annotations  # anotações `X | None` não quebram no Python 3.9
+
 import hashlib
 import json
 import re
@@ -118,7 +120,12 @@ def _config() -> dict:
     for pasta in (Path.cwd(), *Path.cwd().parents):
         arq = pasta / ".claude" / "quadro.json"
         if arq.is_file():
-            conf = json.loads(arq.read_text(encoding="utf-8"))
+            try:   # arquivo vazio, cortado ou sem leitura: recusa com frase, como a versão local
+                conf = json.loads(arq.read_text(encoding="utf-8-sig"))
+            except (OSError, ValueError) as erro:
+                raise Recusa(3, f"quadro: {arq} não é um JSON válido ({erro}). Conserte o arquivo (guia 07, passo do quadro).") from None
+            if not isinstance(conf, dict):
+                raise Recusa(3, f"quadro: {arq} precisa ser um objeto JSON com `projeto` e `repo` (guia 07, passo do quadro).")
             if conf.get("projeto") and conf.get("repo"):
                 return conf
     raise Recusa(3, "quadro: sem .claude/quadro.json com `projeto` e `repo` (passo do quadro do kit)")
@@ -142,7 +149,10 @@ def _gh(*args: str) -> str:
 class Quadro:
     def __init__(self, criar: bool = False) -> None:
         conf = _config()
-        self.titulo, self.dias = conf["projeto"], int(conf.get("arquivar_dias", 14))
+        dias = conf.get("arquivar_dias", 14)
+        if isinstance(dias, bool) or not isinstance(dias, int) or dias < 0:
+            raise Recusa(3, "quadro: `arquivar_dias` no quadro.json é um número inteiro de dias, zero ou mais")
+        self.titulo, self.dias = conf["projeto"], dias
         self.repo = f"{_gh('api', 'user', '--jq', '.login').strip()}/{conf['repo']}"
         if criar and subprocess.run(["gh", "repo", "view", self.repo], capture_output=True,
                                     check=False).returncode != 0:  # fmt: skip
@@ -181,7 +191,7 @@ class Quadro:
             opcoes = ",".join(
                 "{" + (f'id:"{atuais[n]}",' if n in atuais else "")
                 + f'name:"{n}",color:{c},description:""' + "}"
-                for n, c in zip(COLUNAS, CORES, strict=True)
+                for n, c in zip(COLUNAS, CORES)
             )
             _gh("api", "graphql", "-f", f'query=mutation{{updateProjectV2Field(input:{{fieldId:"'
                 f'{status["id"]}",singleSelectOptions:[{opcoes}]}}){{clientMutationId}}}}')  # fmt: skip
@@ -271,6 +281,8 @@ class Quadro:
         print(f"faxina: {len(velhos)} card(s) arquivado(s)")
 
     def ver(self) -> None:
+        if not self.itens():
+            print("(quadro vazio: nenhum card)")
         for i in sorted(self.itens(), key=lambda i: i["atualizado"] or "", reverse=True):
             pedidos = _pedidos(i)
             datas = f"desde {i['desde'] or '-'} · atualizado {i['atualizado'] or '-'}"
@@ -308,6 +320,23 @@ def _autoteste() -> int:
         else:
             raise AssertionError(ruim)
     _validar(["card", "a", "Aguardando agente", "rev", "novo", "t", "-", "s", "várias\nlinhas"])
+    # quadro.json vazio, cortado, lista ou null: recusa com código 3, sem traceback
+    import os, tempfile
+    aqui = Path.cwd()
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / ".claude").mkdir()
+        os.chdir(tmp)
+        try:
+            for ruim in ("", "{", "[]", "null"):
+                (Path(tmp) / ".claude" / "quadro.json").write_text(ruim, encoding="utf-8")
+                try:
+                    _config()
+                except Recusa as r:
+                    assert r.codigo == 3 and "quadro.json" in str(r), (ruim, r)
+                else:
+                    raise AssertionError(ruim)
+        finally:
+            os.chdir(aqui)
     print("quadro: autoteste ok")
     return 0
 

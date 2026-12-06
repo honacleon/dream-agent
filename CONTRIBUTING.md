@@ -2,7 +2,7 @@
 
 ## Fluxo
 1. Ninguém envia direto para a `main`. Crie uma branch, abra um pull request.
-2. O CI roda a sintaxe e os autotestes em Python 3.10 e 3.13. Só entra com tudo verde.
+2. O CI roda a sintaxe e os autotestes em Python 3.9, 3.10 e 3.13. Só entra com tudo verde.
 3. O PR entra por **squash**: o título do PR vira a mensagem do commit na `main`.
 
 ## Título do PR (Conventional Commits)

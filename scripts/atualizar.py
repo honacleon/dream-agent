@@ -10,6 +10,8 @@ Não mexe no texto dos agentes: as partes novas do template entram pela manuten�
 "Sincronizar"), numa sessão do Claude Code na pasta. O relatório diz quais agentes precisam.
 Nunca commita na branch padrão (main/master) nem por cima de mudança não commitada.
 """
+from __future__ import annotations  # anotações `X | None` não quebram no Python 3.9
+
 import argparse, contextlib, io, os, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
 

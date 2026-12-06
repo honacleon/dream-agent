@@ -41,9 +41,7 @@ Resumo do que importa para criar agentes. Fontes: code.claude.com/docs/en/sub-ag
 - `isolation: worktree` no agente: worktree temporária, removida se não houver mudanças.
 
 ## Hooks no frontmatter do agente
-- Eventos: `PreToolUse`, `PostToolUse`, `Stop` (vira `SubagentStop`). Valem só enquanto o agente roda.
+- Todos os eventos de hook são aceitos no frontmatter (o kit usa `PreToolUse` e `Stop`, que vira `SubagentStop`). Valem só enquanto o agente roda.
 - Hooks de agente de projeto só rodam depois de aceitar o diálogo de confiança do workspace (`hasTrustDialogAccepted` em `~/.claude.json`, ou `$CLAUDE_CONFIG_DIR/.claude.json`). Sessão `-p` não conta como aceite.
-- Todos os eventos de hook são aceitos no frontmatter; `Stop` vira `SubagentStop`. Os hooks do agente valem só enquanto ele roda.
 - Com `CLAUDE_CONFIG_DIR` definida, **todo** caminho `~/.claude` (settings, agents, agent-memory, projects, hooks) passa a viver nessa pasta.
 - Entrada do PreToolUse (stdin): `session_id`, `cwd`, `hook_event_name`, `tool_name`, `tool_input`, `tool_use_id`…; exit 2 bloqueia e o stderr volta ao modelo.
-- Saída 2 no `PreToolUse` bloqueia a ferramenta; o stderr volta para o modelo.

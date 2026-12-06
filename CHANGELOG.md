@@ -1,0 +1,33 @@
+# Changelog
+
+## 0.1.0 (2026-12-06)
+
+
+### Features
+
+* botões Autorizar e Abrir no terminal no card do quadro ([#27](https://github.com/honacleon/dream-agent/issues/27)) ([1a3a3db](https://github.com/honacleon/dream-agent/commit/1a3a3db6056053ac2705bb70baea4af14f2f9ecd))
+* chave do painel só em memória e nível local oferecido na instalação ([#21](https://github.com/honacleon/dream-agent/issues/21)) ([037b0af](https://github.com/honacleon/dream-agent/commit/037b0af60f5935402f2d19fb17074fed2f7c0cc7))
+* comando atualizar leva o kit a todos os agentes da máquina ([#26](https://github.com/honacleon/dream-agent/issues/26)) ([6042485](https://github.com/honacleon/dream-agent/commit/60424855cd63028773a9cb82c549cdff630141c2))
+* cores por agente nos cards e barra lateral com orbes e holofote ([#28](https://github.com/honacleon/dream-agent/issues/28)) ([d324c52](https://github.com/honacleon/dream-agent/commit/d324c52a57c7fb9611196eaa43768a14f6a41631))
+* editar o agente pelo painel e alinhar a guarda ([#9](https://github.com/honacleon/dream-agent/issues/9)) ([02de0f2](https://github.com/honacleon/dream-agent/commit/02de0f20b852a2d8cd6093b668962c0f6f6413f5))
+* painel com barra lateral e telas por projeto ([#14](https://github.com/honacleon/dream-agent/issues/14)) ([f0c239e](https://github.com/honacleon/dream-agent/commit/f0c239e673ad30508de5d61495b6974d5ff27929))
+* painel global de todos os projetos, com filtros e sessões do herdr ([#2](https://github.com/honacleon/dream-agent/issues/2)) ([b09e871](https://github.com/honacleon/dream-agent/commit/b09e871777be7427007874f611315cde8368fda5))
+* report a partir do que o dono pergunta e regras de escrita dos agentes ([#24](https://github.com/honacleon/dream-agent/issues/24)) ([14f86c9](https://github.com/honacleon/dream-agent/commit/14f86c900759b34c9e9e27f7b1f12775bf61cdcc))
+* tela de status com relatório do dia e formato editável ([#13](https://github.com/honacleon/dream-agent/issues/13)) ([6a6bbc5](https://github.com/honacleon/dream-agent/commit/6a6bbc5828bad2756559f0e4f32459e1c7e5e3f4))
+* telas de projetos e de agente no painel ([#3](https://github.com/honacleon/dream-agent/issues/3)) ([6478148](https://github.com/honacleon/dream-agent/commit/6478148a01bfaf8188080edfe8aa0bf19c570261))
+
+
+### Bug Fixes
+
+* CONFIG.md volta ao padrão de fábrica; escolhas de cada instalação no CONFIG.local.md ([#32](https://github.com/honacleon/dream-agent/issues/32)) ([5c6dc25](https://github.com/honacleon/dream-agent/commit/5c6dc250212f97c59f02eb6251900bbc52a8f424))
+* defeitos médios e pequenos achados no QA ([#30](https://github.com/honacleon/dream-agent/issues/30)) ([790f322](https://github.com/honacleon/dream-agent/commit/790f322409c81a7697eb0dae4f7c995ddef068ef))
+* entrevista pergunta o quadro no primeiro agente do projeto ([#22](https://github.com/honacleon/dream-agent/issues/22)) ([d5076fa](https://github.com/honacleon/dream-agent/commit/d5076fa2515f4983ac996db5735e97f4be3b0a11))
+* hook do agente commita também a pasta comum do projeto (mural, cards e relatórios) ([#33](https://github.com/honacleon/dream-agent/issues/33)) ([c406323](https://github.com/honacleon/dream-agent/commit/c4063236748e377c57d3e613da8479da1b6a90b2))
+* o que sobrou da terceira rodada do QA ([#31](https://github.com/honacleon/dream-agent/issues/31)) ([9abf614](https://github.com/honacleon/dream-agent/commit/9abf6148bb8a15c59091dd472e8a9ad4cd295222))
+* oitava rodada do QA (trava de escrita do quadro, guarda, Python 3.9, documentação) ([#34](https://github.com/honacleon/dream-agent/issues/34)) ([015235e](https://github.com/honacleon/dream-agent/commit/015235e1215805d59f37be630131bf96678cdf1f))
+* os 8 defeitos graves achados no QA ([#29](https://github.com/honacleon/dream-agent/issues/29)) ([1358c07](https://github.com/honacleon/dream-agent/commit/1358c0709751bb1db1f13920cbbbbcc453dfb4d4))
+* painel e guarda resistem a card forjado, link simbólico e falhas do git ([#16](https://github.com/honacleon/dream-agent/issues/16)) ([39934b3](https://github.com/honacleon/dream-agent/commit/39934b3d8d55fec42779a7df91558f9fc6ad0780))
+* primeira versão sai como 0.1.0, não 1.0.0 ([#11](https://github.com/honacleon/dream-agent/issues/11)) ([a116016](https://github.com/honacleon/dream-agent/commit/a116016992e1d088de47d1e3498c2900aac3f5c7))
+* quadro local numa worktree usa os agentes e a branch dela ([#23](https://github.com/honacleon/dream-agent/issues/23)) ([94f44fc](https://github.com/honacleon/dream-agent/commit/94f44fc7bc2b8da034b377f44e649d34795bdce0))
+* segredo do histórico não chega à memória e commit da memória não falha calado ([#15](https://github.com/honacleon/dream-agent/issues/15)) ([d067130](https://github.com/honacleon/dream-agent/commit/d0671302338e26cb983118ec387fe89a3de78fee))
+* telas do painel legíveis (status, agentes) e barra lateral com glider ([#25](https://github.com/honacleon/dream-agent/issues/25)) ([d15f867](https://github.com/honacleon/dream-agent/commit/d15f867d68c2e573289d038e678ead43899e84f3))

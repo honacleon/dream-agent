@@ -1048,7 +1048,9 @@ def _pastas_conhecidas() -> list[Path]:
                             break
             except (OSError, ValueError):
                 continue
-    return pastas
+    # pasta temporária do sistema é teste descartável, não projeto do dono: sem isto, cada ensaio em /tmp vira um projeto no painel (medido)
+    tmp = {Path(tempfile.gettempdir()).resolve(), Path("/tmp").resolve()}
+    return [p for p in pastas if not tmp & {p.resolve(), *p.resolve().parents}]
 
 
 class Painel:
@@ -2779,6 +2781,13 @@ def _autoteste() -> int:
                 r413 = lig.getresponse()
                 assert r413.status == 413 and "200 mil" in r413.read().decode()
                 # confiança da pasta: sem ela os hooks não rodam; o painel avisa e o despacho recusa. Sem o arquivo, não acusa
+                # sessão do Claude Code numa pasta temporária não vira projeto do painel; fora dela, vira
+                for n_s, onde_s in enumerate((so_ag, Path.home() / "projeto-do-dono")):
+                    sess = Path(os.environ["CLAUDE_CONFIG_DIR"]) / "projects" / f"s{n_s}" / "s.jsonl"
+                    sess.parent.mkdir(parents=True, exist_ok=True)
+                    sess.write_text(json.dumps({"cwd": str(onde_s)}) + "\n", encoding="utf-8")
+                achadas = _pastas_conhecidas()
+                assert so_ag not in achadas and Path.home() / "projeto-do-dono" in achadas, achadas
                 cj = Path(os.environ["CLAUDE_CONFIG_DIR"]) / ".claude.json"
                 assert _confiavel(so_ag) is None and "Guarda desligada" not in tela(p="so-agentes", v="agentes")["miolo"]
                 cj.parent.mkdir(parents=True, exist_ok=True)

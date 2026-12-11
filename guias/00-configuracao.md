@@ -37,7 +37,7 @@ Se o usuário disser em texto livre "só para este agente": a base é a configur
 4. Vá para o Passo 4 (só a parte do `cleanupPeriodDays` e "para onde ir"). A pergunta do quadro, também do Passo 4, fica para depois da fase 2.
 
 ## Padrão de fábrica
-Valores usados na primeira vez (sem perguntar) e quando o usuário escolhe "Usar o padrão". Esta tabela não muda quando a sua configuração muda: é a referência fixa, e o `CONFIG.md` do kit traz estes mesmos valores. Quem usa o padrão quer rapidez, por isso a entrevista do agente é a `simples` (guia 03: o que ele faz, as regras do projeto e um resumo para aprovar) e o quadro é a página HTML, sem pergunta. Para mudar o padrão de fábrica, edite aqui e no `CONFIG.md`.
+Valores usados na primeira vez (sem perguntar) e quando o usuário escolhe "Usar o padrão". Esta tabela não muda quando a sua configuração muda: é a referência fixa, e o `CONFIG.md` do kit traz estes mesmos valores. Quem usa o padrão quer rapidez na parte técnica e controle sobre o agente, por isso a entrevista do agente é a `detalhada` (guia 03: por que você está criando o agente e até 16 perguntas sobre ele; o técnico vira linha do resumo) e o quadro é a página HTML, sem pergunta. Para mudar o padrão de fábrica, edite aqui e no `CONFIG.md`.
 
 | Chave | Padrão |
 |---|---|
@@ -57,7 +57,7 @@ Valores usados na primeira vez (sem perguntar) e quando o usuário escolhe "Usar
 | `sugestao.nota_minima` | 17 |
 | `sugestao.max` | 5 |
 | `entrevista.perguntas_por_rodada` | 4 |
-| `entrevista.modo` | simples |
+| `entrevista.modo` | detalhado |
 | `memoria.escopo_padrao` | user |
 | `memoria.quando_gravar` | na_hora |
 | `memoria.limite_memory_md` | 150 |
@@ -139,7 +139,7 @@ Quando perguntar cada uma:
 
 10. **Tamanho da entrevista do agente** (`entrevista.modo`)
     Explique: "Depois desta configuração, faço perguntas sobre o agente em si. Posso parar quando o básico estiver confirmado, ou seguir com detalhes até você dizer chega."
-    Opções: Simples (`simples`) (Recomendado: duas perguntas, o que ele faz e as regras do projeto, e um resumo do resto para você aprovar) · Só o essencial (`so_obrigatorias`: uma rodada por assunto obrigatório) · Até eu dizer chega (`ate_eu_parar`: agente mais afinado, muitas perguntas).
+    Opções: Detalhado (`detalhado`) (Recomendado: por que você está criando o agente e até 16 perguntas sobre ele; nada técnico) · Simples (`simples`: rápido, duas perguntas, o que ele faz e as regras do projeto, e um resumo do resto para você aprovar) · Só o essencial (`so_obrigatorias`: uma rodada por assunto obrigatório) · Até eu dizer chega (`ate_eu_parar`: agente mais afinado, muitas perguntas).
 
 11. **Guardar os arquivos do agente no git** (`git.versionar_gerados`)
     Explique: "No fim eu crio alguns arquivos no projeto (o agente e as travas dele). Guardar no git (commit) é o que faz o agente existir nas outras cópias do projeto e permite desfazer. O commit fica só no seu computador; não envio nada para fora."

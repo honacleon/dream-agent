@@ -8,11 +8,16 @@
 | Nome legível e papel em 1 frase | | | |
 | Descrição (`description`): quando acionar, em 1 a 2 frases | | | |
 | Cor (`color`) | blue | | |
+| Por que (abertura, palavras do usuário) | | | |
+| Tipo (relatório, revisor, desenvolvedor…) | | | |
+| Age / só reporta / só coleta | | | |
 | Objetivo | | | |
 | Gatilho (proativo / sob demanda) | | | |
 | Entregável / pronto quando | | | |
+| Passo a passo (vira `## Como trabalha`) | | | |
 | Escopo: pode mexer | | | |
 | Escopo: intocável | | | |
+| Perfil de liberdade (bem livre / médio / cauteloso; guia 04) | bem livre | | |
 | Autonomia 🟢 | | | |
 | Autonomia 🟡 | | | |
 | Autonomia 🟠 | | | |

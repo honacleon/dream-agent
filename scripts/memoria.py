@@ -188,6 +188,41 @@ def marca_mural_lido(mem):
         grava_json(mem / "visto.json", dados)
 
 
+FALA_DONO = re.compile(r"^- \*\*USUARIO\*\* (\d\d-\d\d \d\d:\d\d) \{([^}]*)\} (.+)$")
+SINAL_APRENDER = {"regra", "mudanca", "reclamacao", "preferencia"}
+
+
+def falas_do_dono(digest, desde):
+    """Linhas do digest em que o dono deu regra, correção, mudança de ideia ou preferência, depois de `desde` (AAAA-MM-DD HH:MM)."""
+    corte = desde[5:16]   # "MM-DD HH:MM": o --desde já cortou os dias anteriores; aqui sai o que veio antes da hora no mesmo dia
+    out = []
+    for l in digest.splitlines():
+        g = FALA_DONO.match(l)
+        if g and not g.group(3).startswith("Você está rodando sem ninguém na frente") and SINAL_APRENDER & set(g.group(2).split(",")) and not (g.group(1)[:5] == corte[:5] and g.group(1) < corte):
+            out.append(f"- {g.group(1)} {g.group(3)}")
+    return out
+
+
+def dono_disse(desde, comum):
+    """O que o dono disse nas sessões do projeto desde `desde`: é daqui que o agente aprende sem depender da sessão principal."""
+    # o kit gravado no dreaming.json; sem pasta comum (agente em ~/.claude/agents), o plugin instalado ou o kit ao lado deste arquivo
+    kit = kit_vivo(le_json(comum / "dreaming.json").get("kit", ""))
+    achados = ([Path(kit) / "scripts"] if kit else []) + [Path(__file__).resolve().parent]
+    script = next((p / "minerar_sessoes.py" for p in achados if (p / "minerar_sessoes.py").is_file()), None)
+    if not script:
+        return None
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            r = subprocess.run([sys.executable, str(script), "--repo", str(raiz_principal()), "--desde", desde[:10], "--n", "30",
+                                "--lote", "30", "--max-chars", "400", "--saida", tmp], stdin=subprocess.DEVNULL,
+                               capture_output=True, timeout=120)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        if r.returncode not in (0, 3):
+            return None
+        return falas_do_dono("\n".join(p.read_text(encoding="utf-8", errors="replace") for p in sorted(Path(tmp).glob("digest-*.md"))), desde)
+
+
 # ── comandos ──
 def novidades(agente, projeto, escopo):
     mem, comum, raiz = base(escopo) / agente, pasta_comum(projeto, escopo), raiz_trabalho()
@@ -213,6 +248,13 @@ def novidades(agente, projeto, escopo):
     marca_mural_lido(mem)
     print(f"== Mural do projeto: {len(novas)} linha(s) nova(s) de outros agentes" + (" (confira se alguma muda a sua área)" if novas else ""))
     print("\n".join(novas[-30:]))
+    # shortcut: sem marcador (primeira execução), olha só o dia de hoje; a entrevista de criação já pôs as regras no agente
+    falas = dono_disse(m.get("quando") or dt.datetime.now().strftime("%Y-%m-%d 00:00"), comum)
+    if falas:
+        print(f"== O dono disse nas sessões do projeto desde a sua última execução ({len(falas)}). O que for regra, correção, "
+              "preferência ou mudança de ideia sobre a sua área: grave agora na sua memória, com as palavras dele e a data "
+              "(regra que muda outra: a antiga vai para arquivo/, a nova entra datada; não pergunte de novo o que ele já disse).")
+        print("\n".join(falas[-20:]))
     pend = [l for l in ((comum / "pendencias.md").read_text(encoding="utf-8", errors="replace").splitlines()
                         if (comum / "pendencias.md").exists() else []) if l.startswith("- ")]
     if pend:
@@ -811,6 +853,13 @@ def autoteste():
         confere("kit vivo: pasta gravada que sumiu cai na versão instalada", kit_vivo(str(velha)) == str(nova))
         shutil.rmtree(cfg / "plugins")
         confere("kit vivo: sem plugin instalado, devolve o que estava gravado", kit_vivo(str(tmp / "sumiu")) == str(tmp / "sumiu"))
+        dig = ("- **USUARIO** 12-11 08:30 {regra} nunca usar float\n- **USUARIO** 12-11 09:10 use o agente x\n"
+               "- **USUARIO** 12-11 09:15 {mudanca,regra} agora é structlog\n- **USUARIO** 12-11 09:20 {acerto} perfeito\n"
+               "- **USUARIO** 12-11 09:30 {regra} Você está rodando sem ninguém na frente (modo automático)\n"
+               "- **USUARIO** 12-12 07:00 {preferencia} prefiro tabela\n- **ERRO** 12-12 07:01 {regra} nunca")
+        f = falas_do_dono(dig, "2026-12-11 09:00")
+        confere("dono disse: só regra/mudança/preferência depois do marcador, sem o prompt do dreaming",
+                f == ["- 12-11 09:15 agora é structlog", "- 12-12 07:00 prefiro tabela"])
     print(f"\nautoteste da memória: {'FALHOU: ' + '; '.join(falhas) if falhas else 'tudo OK'}")
     return 1 if falhas else 0
 

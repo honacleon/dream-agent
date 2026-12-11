@@ -51,7 +51,7 @@
 - `dreaming.min_diarios`: **3**: volume mínimo de notas novas (somando os agentes do projeto) para valer a pena rodar por tempo.
 - `dreaming.max_diarios`: **10**: com esse volume, roda sem esperar os dias (respeitando o intervalo mínimo).
 - `dreaming.max_sessoes`: **30**: teto de sessões lidas por dreaming.
-- `dreaming.aplicar_sozinho`: **mesclar, contadores, mover_diarios, estado_atual**: o que o dreaming aplica sem pedir (além de distribuir os avisos do mural entre os agentes). O resto (regras novas, substituições, podas de regra) sempre pede aprovação; rodando sozinho, fica em `pendencias.md` esperando você.
+- `dreaming.aplicar_sozinho`: **mesclar, contadores, mover_diarios, estado_atual, regras_do_dono**: o que o dreaming aplica sem pedir (além de distribuir os avisos do mural entre os agentes). `regras_do_dono` = regra, correção ou mudança de ideia que você mesmo disse numa sessão entra (ou substitui a antiga) na memória do agente da área, com as suas palavras, e o dreaming avisa o que aprendeu. O resto (regra que o dreaming deduziu sem você dizer, podas de regra) pede aprovação; rodando sozinho, fica em `pendencias.md` esperando você.
 
 ## Autonomia padrão (ponto de partida da entrevista)
 - `autonomia.moeda`: **USD**: moeda dos tetos abaixo (ex.: `USD`, `BRL`).

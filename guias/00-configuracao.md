@@ -72,7 +72,7 @@ Valores usados na primeira vez (sem perguntar) e quando o usuário escolhe "Usar
 | `dreaming.min_diarios` | 3 |
 | `dreaming.max_diarios` | 10 |
 | `dreaming.max_sessoes` | 30 |
-| `dreaming.aplicar_sozinho` | mesclar, contadores, mover_diarios, estado_atual |
+| `dreaming.aplicar_sozinho` | mesclar, contadores, mover_diarios, estado_atual, regras_do_dono |
 | `autonomia.moeda` | USD |
 | `autonomia.teto_por_acao` | 10 |
 | `autonomia.teto_por_dia` | 30 |
@@ -134,7 +134,7 @@ Quando perguntar cada uma:
    Opções: Branch `teste/<tema>` (`branch`) (Recomendado) · Worktree (`worktree`) · Pasta `sandbox/` (`pasta`).
 
 9. **Faxina da memória (dreaming)** (`dreaming.min_dias`, `dreaming.max_dias`, `dreaming.min_diarios`, `dreaming.max_diarios`)
-   Explique: "Com o tempo a memória acumula repetições e regras velhas, e um agente não fica sabendo do que o outro mudou. O dreaming é a faxina do projeto inteiro: relê as conversas e o código recentes, junta o repetido, aposenta o que mudou e leva a cada agente o que os outros avisaram. Ele roda sozinho, em segundo plano, quando você abre o Claude Code no projeto e já está na hora (se o computador estava desligado, roda na próxima vez). Ele só aplica sozinho o que é seguro; regra nova ou trocada fica esperando o seu ok. Rodar gasta tokens, então dois números controlam a frequência: tempo e volume de notas dos agentes (cada execução de um agente gera uma nota)."
+   Explique: "Com o tempo a memória acumula repetições e regras velhas, e um agente não fica sabendo do que o outro mudou. O dreaming é a faxina do projeto inteiro: relê as conversas e o código recentes, junta o repetido, aposenta o que mudou e leva a cada agente o que os outros avisaram. Ele roda sozinho, em segundo plano, quando você abre o Claude Code no projeto e já está na hora (se o computador estava desligado, roda na próxima vez). O que você mesmo disse (regra, correção, mudança de ideia) ele grava sozinho na memória do agente e avisa; o que ele só deduziu fica esperando o seu ok. Rodar gasta tokens, então dois números controlam a frequência: tempo e volume de notas dos agentes (cada execução de um agente gera uma nota)."
    Opções (grave os quatro números): Equilibrado: no mínimo 1 dia entre faxinas; roda aos 5 dias se houver 3 notas, ou antes se juntar 10 (`1 / 5 / 3 / 10`) (Recomendado) · Frequente, para muitos agentes ativos: `1 / 2 / 3 / 6` (memória mais em dia, gasta mais) · Econômico: `3 / 14 / 5 / 20` · Só quando eu pedir (`max_dias` = 0; os outros ficam como estão). O usuário pode digitar os próprios números.
 
 10. **Tamanho da entrevista do agente** (`entrevista.modo`)

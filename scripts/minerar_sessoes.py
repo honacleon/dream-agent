@@ -32,7 +32,7 @@ from pathlib import Path
 
 SINAIS = {
     "reclamacao": r"\b(de novo|outra vez|j[aá] (te )?(falei|disse|pedi)|quantas vezes|errad[oa]s?|n[aã]o era isso|parou de|quebrou|piorou|n[aã]o funciona|again|wrong|i told you|stop doing)\b",
-    "regra": r"\b(sempre|nunca|jamais|regra|obrigat[oó]ri[oa]|proibid[oa]|n[aã]o (pode|quero|fa[cç]a|use|mexa)|always|never|must|don'?t)\b",
+    "regra": r"\b(sempre|nunca|jamais|regra|obrigat[oó]ri[oa]|proibid[oa]|n[aã]o (pode|quero|fa[cç]a|use|mexa|fica|deve)|tem (que|de)|precisa(m)? (ter|ser|usar|de)|deve(m)? (ser|ter|usar|ficar)|nada de|fica (no|na|em)|always|never|must|don'?t)\b",
     "mudanca": r"\b(mudei de ideia|a partir de agora|agora (vamos|quero|[eé])\b|n[aã]o (vale|usa|fazemos) mais|esquece\b|em vez de|ao inv[eé]s|substitu\w*|deprecad\w*|from now on|instead)",
     "teste": r"\b(s[oó] (quero )?test\w*|test(e|ar|ando|ei|a)\b|experiment\w*|s[oó] pra ver|prova de conceito|poc\b|rascunho|n[aã]o (precisa )?(vira|virar|ser) regra|just (try|test))",
     "preferencia": r"\b(prefiro|gosto (mais )?de|fica melhor|do jeito que|formato|estilo|i prefer|i like)\b",

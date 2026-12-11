@@ -31,6 +31,17 @@ Agente existe para **decidir sozinho**. O trabalho aqui é desenhar onde termina
 | Ler/mostrar/commitar segredos (.env, chaves) | 🔴 | |
 | Alterar a própria definição do agente ou os `PRINCIPIOS.md` | 🔴 | Pode **propor** a mudança |
 
+## Perfis de liberdade (a pergunta da entrevista)
+O agente existe para agir pelo usuário: a recomendação é **Bem livre**. O perfil escolhido ajusta a matriz acima só para este agente; a guarda (hook) continua bloqueando o 🔴 em qualquer perfil.
+
+| Perfil | O que muda na matriz padrão |
+|---|---|
+| **Bem livre (Recomendado)** | Tudo o que dá para desfazer ele faz: dependência de dev e commit local 🟢; refatoração ampla, mexer fora do escopo, push da própria branch e abrir PR 🟡 (faz e avisa no fim, com como desfazer). Continuam 🟠: mensagens externas (e-mail, Slack), custo acima do teto e configs de produção. 🔴 sem mudança. |
+| **Médio** | A matriz padrão, como está. |
+| **Cauteloso** | Todo 🟡 da matriz vira 🟠 (pergunta antes). |
+
+Agente que **só reporta** ou **só coleta** não edita o projeto em nenhum perfil: o perfil vale para o que ele faz (rodar, coletar, publicar o relatório).
+
 ## Dinheiro
 - **Projeto sem ponto de custo** (guia 00, "O que o projeto dispensa"): não pergunte. Teto 0, as duas linhas de custo da matriz viram uma ("qualquer ação paga → 🟠") e o agente não ganha `custos.md`. O resto desta seção vale só quando há custo.
 - Perguntar na entrevista: **teto por ação** e **teto por dia**, propondo `autonomia.teto_por_acao` e `autonomia.teto_por_dia` em `autonomia.moeda`.

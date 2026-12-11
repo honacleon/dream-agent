@@ -37,7 +37,7 @@ Se o usuário disser em texto livre "só para este agente": a base é a configur
 4. Vá para o Passo 4 (só a parte do `cleanupPeriodDays` e "para onde ir"). A pergunta do quadro, também do Passo 4, fica para depois da fase 2.
 
 ## Padrão de fábrica
-Valores usados na primeira vez (sem perguntar) e quando o usuário escolhe "Usar o padrão". Esta tabela não muda quando a sua configuração muda: é a referência fixa, e o `CONFIG.md` do kit traz estes mesmos valores. Quem usa o padrão quer rapidez na parte técnica e controle sobre o agente, por isso a entrevista do agente é a `detalhada` (guia 03: por que você está criando o agente e até 16 perguntas sobre ele; o técnico vira linha do resumo) e o quadro é a página HTML, sem pergunta. Para mudar o padrão de fábrica, edite aqui e no `CONFIG.md`.
+Valores usados na primeira vez (sem perguntar) e quando o usuário escolhe "Usar o padrão". Esta tabela não muda quando a sua configuração muda: é a referência fixa, e o `CONFIG.md` do kit traz estes mesmos valores. Quem usa o padrão quer rapidez na parte técnica e controle sobre o agente, por isso a entrevista do agente é a do modo `detalhado` (guia 03: por que você está criando o agente e até 16 perguntas sobre ele; o técnico vira linha do resumo) e o quadro é a página HTML, sem pergunta. Para mudar o padrão de fábrica, edite aqui e no `CONFIG.md`.
 
 | Chave | Padrão |
 |---|---|

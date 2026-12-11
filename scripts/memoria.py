@@ -205,9 +205,10 @@ def falas_do_dono(digest, desde):
 
 def dono_disse(desde, comum):
     """O que o dono disse nas sessões do projeto desde `desde`: é daqui que o agente aprende sem depender da sessão principal."""
-    # o kit gravado no dreaming.json; sem pasta comum (agente em ~/.claude/agents), o plugin instalado ou o kit ao lado deste arquivo
+    # o kit gravado no dreaming.json; sem pasta comum (agente em ~/.claude/agents): o plugin instalado, o kit ao lado deste arquivo ou a skill instalada à mão
     kit = kit_vivo(le_json(comum / "dreaming.json").get("kit", ""))
-    achados = ([Path(kit) / "scripts"] if kit else []) + [Path(__file__).resolve().parent]
+    cfg = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    achados = ([Path(kit) / "scripts"] if kit else []) + [Path(__file__).resolve().parent, cfg / "skills" / "criar-agente" / "scripts"]
     script = next((p / "minerar_sessoes.py" for p in achados if (p / "minerar_sessoes.py").is_file()), None)
     if not script:
         return None
@@ -253,8 +254,13 @@ def novidades(agente, projeto, escopo):
     if falas:
         print(f"== O dono disse nas sessões do projeto desde a sua última execução ({len(falas)}). O que for regra, correção, "
               "preferência ou mudança de ideia sobre a sua área: grave agora na sua memória, com as palavras dele e a data "
-              "(regra que muda outra: a antiga vai para arquivo/, a nova entra datada; não pergunte de novo o que ele já disse).")
+              "(regra que muda outra, mesmo só em parte: reescreva numa regra só, a antiga vai para arquivo/ e a nova entra datada; nunca deixe duas regras vigentes sobre o mesmo assunto; não pergunte de novo o que ele já disse).")
         print("\n".join(falas[-20:]))
+    n_regras = sum(l.startswith("- ") for p in (mem / "regras.md", comum / "regras.md") if p.is_file()
+                   for l in p.read_text(encoding="utf-8", errors="replace").splitlines())
+    if n_regras:
+        print(f"== Regras vigentes: {n_regras} (em {mem / 'regras.md'} e {comum / 'regras.md'}). Leia as duas inteiras, não só o que "
+              "bate com a tarefa, e antes do resumo final confira o resultado contra cada uma, uma por uma.")
     pend = [l for l in ((comum / "pendencias.md").read_text(encoding="utf-8", errors="replace").splitlines()
                         if (comum / "pendencias.md").exists() else []) if l.startswith("- ")]
     if pend:

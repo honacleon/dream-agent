@@ -1224,6 +1224,7 @@ backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);overflow-wrap:anyw
 .topo{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--mut);margin-bottom:8px}
 .topo time{margin-left:auto;white-space:nowrap}
 .ag{display:inline-flex;align-items:center;gap:7px;font-weight:500;color:var(--mut);min-width:0}
+svg.av{display:block;width:74%;height:74%}
 .ag i{flex:none;display:grid;place-items:center;width:22px;height:22px;border-radius:50%;font-style:normal;font-size:9.5px;font-weight:650;
 color:var(--tx);background:var(--gelo2);border:1px solid var(--lin)}
 .card h3{font-size:15.5px;font-weight:600;line-height:1.35;margin:0 0 6px;letter-spacing:-.01em}
@@ -1407,6 +1408,9 @@ backdrop-filter:blur(14px) saturate(1.2);-webkit-backdrop-filter:blur(14px) satu
 .esperam{list-style:none;margin:0;padding:0;display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(min(100%,440px),1fr))}
 .esperam li{display:grid;gap:2px;padding:12px 16px;border:1px solid color-mix(in srgb,var(--voce) 34%,var(--lin));border-radius:12px;background:color-mix(in srgb,var(--voce) 7%,transparent)}
 .esperam small{color:var(--mut);font-size:13px}.voce,.esperam>*,.esperam small{overflow-wrap:anywhere;min-width:0}.esperam .elo{overflow-wrap:anywhere;min-width:0;justify-self:start;text-align:left;font-weight:600;font-size:15px;color:var(--tx);text-decoration-color:rgba(206,228,255,.35)}
+.filtros{display:flex;flex-wrap:wrap;gap:14px;margin:-8px 0 22px}
+.filtros label{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--fraco)}
+.filtros select{font:inherit;padding:6px 10px;border:1px solid var(--lin);border-radius:10px;background:var(--gelo);color:var(--tx)}
 .rels{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,440px),1fr));gap:14px;align-items:start;margin-bottom:14px}
 .pn .rel{max-width:none;padding:18px 20px;margin:0}
 .rel h3 i{display:grid;place-items:center;width:28px;height:28px;border-radius:8px;background:var(--gelo2);font-style:normal;font-size:13px;font-weight:700;color:var(--ac2)}
@@ -1647,13 +1651,23 @@ def _visao_projetos(painel: "Painel", projeto: str = "", agente: str = "") -> st
             rel = f"relatório {ult[0][8:10]}/{ult[0][5:7]}" if ult else ("sem relatório" if p["quadro"] else "")
             meta = " · ".join(x for x in (cab.get("model", ""), f'memória {cab["memory"]}' if cab.get("memory") else "", rel) if x)
             itens += (f'<button type="button" class="agc" style="--c:{_cor(p, a)}" data-nav data-np="{e(nome)}" data-nv="agentes" data-na="{e(a)}">'
-                      f'<span class="agt"><i>{e(a[:1].upper())}</i><b>{e(a)}</b></span>'
+                      f'<span class="agt"><i>{_avatar(a)}</i><b>{e(a)}</b></span>'
                       f'<span class="agd">{e(cab.get("description", "") or "Sem descrição no arquivo do agente.")}</span>'
                       f'<small>{e(meta)}</small></button>')  # fmt: skip
         onde = "valem em todos os projetos" if nome == GLOBAIS else str(p["raiz"])
         blocos.append(f'<section class="proj"><h2>{e(nome)}<small>{e(onde)}</small></h2>'
                       f'<div class="ags">{itens or "<div class=vazio>Nenhum agente neste projeto</div>"}</div></section>')  # fmt: skip
     return "".join(blocos) or '<div class="vazio">Nenhum projeto com esse filtro</div>'
+
+
+def _avatar(nome: str) -> str:
+    """A carinha do agente: 81 combinações de cabeça, topo, olhos e boca tiradas do nome, então cada agente tem sempre a mesma."""
+    h = hashlib.sha256(nome.encode()).digest()
+    topo = ("M12 6V3M12 2.6v.01", "M7 6V3.5M17 6V3.5", "")[h[1] % 3]
+    olhos = ("M9 12v.01M15 12v.01", "M8 12h2M14 12h2", "M9 11v2M15 11v2")[h[2] % 3]
+    boca = ("M9 16q3 2 6 0", "M10 16.5h4", "M9 17q3-2 6 0")[h[3] % 3]
+    return (f'<svg class="av" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">'
+            f'<rect x="3.5" y="6" width="17" height="14" rx="{(3, 5, 7)[h[0] % 3]}"/><path d="{topo}{olhos}{boca}"/></svg>')
 
 
 def _cor(p: dict, agente: str) -> str:
@@ -1707,7 +1721,7 @@ def _lado(painel: "Painel", projeto: str, visao: str, agente: str) -> str:
         f'{ICONES[t]}<span>{t.capitalize()}</span>{bola(esp[projeto]) if t == "quadro" else ""}</button>' for t in telas)  # fmt: skip
     agentes = "".join(
         f'<button type="button" data-nav data-nv="agentes" data-na="{e(a)}" class="it sub{" sel" if visao == "agentes" and a == agente else ""}"'
-        f'{" aria-current=true" if visao == "agentes" and a == agente else ""} style="--c:{_cor(p, a)}"><i>{e(a[:1].upper())}</i><span>{e(a)}</span>'
+        f'{" aria-current=true" if visao == "agentes" and a == agente else ""} style="--c:{_cor(p, a)}"><i>{_avatar(a)}</i><span>{e(a)}</span>'
         + (f'<s{"" if a in hoje else " class=n"} title="{"relatou hoje" if a in hoje else "sem relatório hoje"}"></s>' if p["quadro"] else "") + "</button>"
         for a in p["agentes"])  # fmt: skip
     n, q = len(p["agentes"]), esp[projeto]
@@ -1731,6 +1745,8 @@ def _aviso_ruins(q: "Quadro | None") -> str:
 def _tela(painel: "Painel", f: dict[str, str]) -> dict:
     """O que a página do painel mostra para um endereço: a barra lateral, o miolo e o projeto que acabou valendo."""
     p, v, a = f.get("p", ""), f.get("v", "status"), f.get("a", "")
+    sa = f.get("sa", "") if re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", f.get("sa", "")) else ""  # os filtros da tela de Status: agente e dia
+    sd = f.get("sd", "") if re.fullmatch(r"\d{4}-\d{2}-\d{2}", f.get("sd", "")) else ""
     if GLOBAIS not in painel.projetos and any((_config() / "agents").glob("*.md")):  # o primeiro agente global criado com o painel ligado
         painel.projetos[GLOBAIS] = {"raiz": _config(), "quadro": None, "agentes": [], "arquivos": {}}
     if not painel.projetos:
@@ -1745,7 +1761,7 @@ def _tela(painel: "Painel", f: dict[str, str]) -> dict:
     elif v == "agentes":
         miolo = _visao_agente(painel, p, a) if a in painel.projetos[p]["arquivos"] else '<h1 class="pg">Agentes</h1>' + _visao_projetos(painel, p)
     else:
-        v, miolo = "status", '<h1 class="pg">Status</h1>' + _visao_status(painel, p)
+        v, miolo = "status", '<h1 class="pg">Status</h1>' + _visao_status(painel, p, sa, sd)
     arqs = painel.projetos[p]["arquivos"]
     onde = next(iter(arqs.values())).parents[2] if arqs and p != GLOBAIS else None  # a pasta de onde os agentes rodam
     if painel.projetos[p].get("erro_quadro"):
@@ -1756,7 +1772,8 @@ def _tela(painel: "Painel", f: dict[str, str]) -> dict:
     if onde and _confiavel(onde) is False:
         miolo = f'<div class="alerta"><b>Guarda desligada neste projeto.</b> {_md_linha("A" + SEM_CONFIANCA.format(pasta=onde)[1:])}</div>' + miolo
     a = a if v == "agentes" and a in painel.projetos[p]["arquivos"] else ""
-    return {"p": p, "v": v, "a": a, "lado": _lado(painel, p, v, a), "miolo": miolo}
+    sa, sd = (sa, sd) if v == "status" else ("", "")
+    return {"p": p, "v": v, "a": a, "sa": sa, "sd": sd, "lado": _lado(painel, p, v, a), "miolo": miolo}
 
 
 def _quebra_linhas(texto: str) -> str:
@@ -1766,35 +1783,40 @@ def _quebra_linhas(texto: str) -> str:
     return re.sub(r"\s+(?=-\s)", "\n", re.sub(r"\s*(#{1,6}\s)", r"\n\n\1", texto)).strip()
 
 
-def _visao_status(painel: "Painel", projeto: str = "", agente: str = "") -> str:
-    """O relatório do dia de cada agente, por projeto, e o que está parado esperando o dono. Chave de card citada vira link para o card."""
-    e, hoje, blocos = html.escape, date.today(), []
+def _visao_status(painel: "Painel", projeto: str = "", agente: str = "", dia: str = "") -> str:
+    """O relatório de cada agente, por projeto, e o que está parado esperando o dono. Chave de card citada vira link para o card.
+    Sem `dia`, vale o relatório mais recente de cada agente; com `dia`, o daquele dia (o histórico fica em `status/`, um arquivo por agente por dia)."""
+    e, hoje, blocos, todos, dias_com = html.escape, date.today(), [], set(), set()
     for nome, p in sorted(painel.projetos.items(), key=lambda par: par[0].lower()):
         q = p["quadro"]
         if not q or projeto not in ("", nome):
             continue
-        cards = q.cards()
+        cards, rels = q.cards(), q.relatorios()
         chaves = {c.get("chave") for c in cards}
+        dias_com |= {d for d, _, _ in rels}
 
         def liga(m: re.Match) -> str:
             return f'<button type="button" class="elo" data-card="{m.group(1)}" data-j="{e(nome)}">{m.group(1)}</button>' if m.group(1) in chaves else m.group(0)
 
         relatos, calados = "", []
-        for a in sorted({*p["agentes"], *(a for _, a, _ in q.relatorios()), *(c.get("agente") or "-" for c in cards)} - {"-", "dono"}):
+        for a in sorted({*p["agentes"], *(a for _, a, _ in rels), *(c.get("agente") or "-" for c in cards)} - {"-", "dono"}):
+            todos.add(a)
             if agente not in ("", a):
                 continue
-            ult = q.ultimo_status(a)
-            if not ult:
+            arqs = sorted(f for d, quem, f in rels if quem == a and dia in ("", d))
+            if not arqs:
                 calados.append(a)
                 continue
-            dias = (hoje - date.fromisoformat(ult[0])).days
-            quando = "hoje" if dias == 0 else "ontem" if dias == 1 else f"há {dias} dias"
-            texto = re.sub(r"\[([a-z0-9-]{1,60})\]", liga, _md(_quebra_linhas(ult[1])))  # fora da f-string: Python 3.10 não aceita `\` dentro dela
-            relatos += (f'<article class="rel{"" if dias == 0 else " velho"}" style="--c:{_cor(p, a)}"><h3><i>{e(a[:1].upper())}</i>{e(a)}'
-                        f'<span title="{ult[0]}">{quando} · {ult[0][8:10]}/{ult[0][5:7]}</span></h3>'
+            feito = arqs[-1].name[:10]
+            dias = (hoje - date.fromisoformat(feito)).days
+            quando = "hoje" if dias == 0 else "ontem" if dias == 1 else f"há {dias} dias" if dias > 0 else "adiantado"
+            texto = re.sub(r"\[([a-z0-9-]{1,60})\]", liga, _md(_quebra_linhas(arqs[-1].read_text(encoding="utf-8", errors="replace"))))  # fora da f-string: Python 3.10 não aceita `\` dentro dela
+            relatos += (f'<article class="rel{"" if dias == 0 else " velho"}" style="--c:{_cor(p, a)}"><h3><i>{_avatar(a)}</i>{e(a)}'
+                        f'<span title="{feito}">{quando} · {feito[8:10]}/{feito[5:7]}</span></h3>'
                         f'<div class="balao">{texto}</div></article>')  # fmt: skip
+        sem = f"Sem relatório em {dia[8:10]}/{dia[5:7]}" if dia else "Sem relatório ainda"
         relatos = (f'<div class="rels">{relatos}</div>' if relatos else "") + (
-            f'<p class="calmo">Sem relatório ainda: {e(", ".join(calados))}</p>' if calados else "")
+            f'<p class="calmo">{sem}: {e(", ".join(calados))}</p>' if calados else "")
         pedem = "".join(
             f'<li style="--c:{_cor(p, c.get("agente") or "-")}"><button type="button" class="elo" data-card="{e(c["chave"])}" data-j="{e(nome)}">{e(c.get("titulo", ""))}</button>'
             f'<small>{e(c.get("agente", ""))} · {e(c.get("voce", "") if c.get("voce", "-") != "-" else c.get("situacao", ""))}</small></li>'
@@ -1803,11 +1825,18 @@ def _visao_status(painel: "Painel", projeto: str = "", agente: str = "") -> str:
             f'<section class="proj" data-p="{e(nome)}"><h2>{e(nome)}</h2>'
             '<button type="button" class="editar" data-ed="f:formato do relatório">Editar formato do relatório</button>'
             + (f'<h3 class="tit">Esperando você</h3><ul class="esperam">{pedem}</ul>' if pedem else '<p class="calmo">Nada esperando você neste projeto.</p>')
-            + '<h3 class="tit">Relatório de cada agente</h3>'
+            + f'<h3 class="tit">Relatório de cada agente{f" em {dia[8:10]}/{dia[5:7]}/{dia[:4]}" if dia else ""}</h3>'
             + (relatos or '<div class="vazio">Nenhum agente neste projeto</div>') + "</section>")
     if not blocos and projeto in painel.projetos:
         return '<div class="vazio">Este projeto não usa o quadro local, então não há relatórios nem cards para mostrar. Os agentes dele estão na tela Agentes.</div>'
-    return "".join(blocos) or '<div class="vazio">Nenhum projeto com quadro local nesse filtro</div>'
+
+    def escolha(chave: str, rotulo: str, vazio: str, atual: str, itens: list) -> str:
+        ops = "".join(f'<option value="{e(v)}"{" selected" if v == atual else ""}>{e(t)}</option>' for v, t in [("", vazio), *itens])
+        return f'<label>{rotulo}<select data-f="{chave}">{ops}</select></label>'
+
+    filtros = '<div class="filtros">' + escolha("sa", "Agente", "Todos", agente, [(a, a) for a in sorted(todos | ({agente} - {""}))]) + escolha(
+        "sd", "Dia", "Mais recente", dia, [(d, f"{d[8:10]}/{d[5:7]}/{d[:4]}") for d in sorted(dias_com | ({dia} - {""}), reverse=True)]) + "</div>"
+    return filtros + "".join(blocos) if blocos else '<div class="vazio">Nenhum projeto com quadro local nesse filtro</div>'
 
 
 GRUPOS = (  # a tela do agente na ordem em que o dono procura: o que ele faz, o que você define, o que ele aprendeu, a mecânica do kit
@@ -1910,7 +1939,7 @@ def _visao_agente(painel: "Painel", projeto: str, agente: str) -> str:
         nav += f'<button type="button" data-sec="{i}"{" class=ativa" if i == 0 else ""}>{e(titulo)}</button>'
     return (
         f'<div class="agente" data-p="{e(projeto)}" data-a="{e(agente)}" style="--c:{_cor(painel.projetos[projeto], agente)}"><button type="button" class="voltar" data-nav data-nv="agentes">Agentes</button>'
-        f'<section class="topo"><div class="cab"><i>{e((cab.get("name") or agente)[:1].upper())}</i><div><h2>{e(cab.get("name") or agente)}</h2>'
+        f'<section class="topo"><div class="cab"><i>{_avatar(agente)}</i><div><h2>{e(cab.get("name") or agente)}</h2>'
         f'<p class="desc">{e(cab.get("description", ""))}</p>'
         '<div class="fichas">' + "".join(f"<span><b>{e(k)}</b>{e(v)}</span>" for k, v in fichas if v) + "</div></div></div>" + acoes + "</section>"
         + _agora(painel, projeto, agente, mem)
@@ -1928,7 +1957,7 @@ def _colunas(cards: list[dict], interativo: bool = False) -> str:
         blocos = []
         for c in (c for c in cards if c.get("coluna") == nome):
             pend, agente, chave = _pedidos(c), c.get("agente") or "-", e(c.get("chave", ""))
-            sigla = e(agente[:1].upper())
+            sigla = _avatar(agente) if agente != "-" else "-"
             matiz = int(hashlib.sha256(agente.encode()).hexdigest()[:4], 16) % 360
             conversa = "".join(
                 f'<div class="msg {"dono" if ev["quem"] == "dono" else "agente"}{" aut" if ev.get("autoriza") or ev.get("terminal") or ev.get("resolvido") else ""}"><div class="quem">'
@@ -2002,14 +2031,14 @@ const lado = document.getElementById('lado'), antes = document.querySelector('.a
 const novo = document.getElementById('novo'), np = novo && novo.elements.projeto, mapa = np ? JSON.parse(np.dataset.ag) : {};
 const enche = () => novo.elements.agente.replaceChildren(...(mapa[np.value] || []).map(a => new Option(a)));  // painel: os agentes do pedido são os do projeto
 // painel: projeto (p), tela (v) e agente aberto (a) ficam no endereço: recarregar abre no mesmo lugar
-const est = {p: P.get('p') || '', v: lado ? P.get('v') || 'status' : 'quadro', a: P.get('a') || ''};
+const est = {p: P.get('p') || '', v: lado ? P.get('v') || 'status' : 'quadro', a: P.get('a') || '', sa: P.get('sa') || '', sd: P.get('sd') || ''};
 const consulta = () => lado ? Object.entries(est).map(([k, x]) => x ? '&' + k + '=' + encodeURIComponent(x) : '').join('') : '';
 const endereco = () => '?t=' + encodeURIComponent(t) + consulta();
 const mostra = empurra => atualizar(empurra);
 addEventListener('popstate', () => {
   if (!lado) return;
   const q = new URLSearchParams(location.search), era = {...est};
-  est.p = q.get('p') || ''; est.v = q.get('v') || 'status'; est.a = q.get('a') || '';
+  est.p = q.get('p') || ''; est.v = q.get('v') || 'status'; est.a = q.get('a') || ''; est.sa = q.get('sa') || ''; est.sd = q.get('sd') || '';
   atualizar().then(ok => { if (!ok) { Object.assign(est, era); history.pushState(null, '', endereco()); } });
 });
 document.addEventListener('click', ev => {  // toda navegação do painel: projeto, tela e agente
@@ -2018,7 +2047,7 @@ document.addEventListener('click', ev => {  // toda navegação do painel: proje
   const d = b.dataset, era = {...est};
   if ('np' in d) { est.p = d.np; gav.ab = false; }
   if ('nv' in d) est.v = d.nv;
-  est.a = d.na || '';
+  est.a = d.na || ''; est.sa = est.sd = '';  // trocar de projeto ou de tela zera os filtros do Status
   scrollTo(0, 0); mostra(true).then(ok => { if (!ok) Object.assign(est, era); });
 });
 function pintar(rolar) {  // o diálogo mostra o card aberto; a cada atualização só troca o que mudou e não mexe no que está sendo escrito
@@ -2093,7 +2122,7 @@ async function atualizar(empurra) {
     let h = await r.text();
     if (lado) {
       const j = JSON.parse(h);
-      h = j.miolo; est.p = j.p; est.v = j.v; est.a = j.a;
+      h = j.miolo; est.p = j.p; est.v = j.v; est.a = j.a; est.sa = j.sa; est.sd = j.sd;
       if (location.search !== endereco()) history[empurra === true ? 'pushState' : 'replaceState'](null, '', endereco());
       if (lado._h !== j.lado) { lado.innerHTML = lado._h = j.lado; deslizar(); }
       if (antes) {  // o formulário de pedido só no quadro de um projeto que aceita tarefas
@@ -2123,6 +2152,10 @@ async function atualizar(empurra) {
     return false;
   }
 }
+main.addEventListener('change', ev => {  // filtros do Status: agente e dia
+  const f = ev.target.closest('select[data-f]');
+  if (f) { est[f.dataset.f] = f.value; mostra(true); }
+});
 main.addEventListener('click', ev => {
   const sec = ev.target.closest('button[data-sec]'), bed = ev.target.closest('button[data-ed]');
   if (bed) return abreEdicao(bed.closest('[data-p]').dataset, bed.dataset.ed);
@@ -2331,7 +2364,7 @@ def _servidor(quadro: "Quadro | Painel", porta: int) -> ThreadingHTTPServer:
             recebido = next((p[2:] for p in consulta.split("&") if p.startswith("t=")), "")
             if not self._permitido(recebido):
                 return self._responde(403, "recusado: use o endereço completo que o `quadro.py servir` imprimiu")
-            f = {k: v[0] for k, v in urllib.parse.parse_qs(consulta).items() if k in ("p", "a", "v")} if painel else {}
+            f = {k: v[0] for k, v in urllib.parse.parse_qs(consulta).items() if k in ("p", "a", "v", "sa", "sd")} if painel else {}
             if painel and caminho == "/tela":
                 return self._responde(200, json.dumps(_tela(painel, f), ensure_ascii=False), "application/json")
             cards = painel.cards(f.get("p", ""), f.get("a", "")) if painel else quadro.cards()
@@ -2717,6 +2750,7 @@ def _autoteste() -> int:
                 assert 'data-mais' not in tela(p="p")["lado"]  # poucos projetos: todos na doca, sem gaveta
                 assert 'class="agente"' in ta["miolo"] and 'data-na="x" class="it sub sel"' in ta["lado"] and f'class="agc" style="--c:{CORES[0]}"' in tela(p="so-agentes", v="agentes")["miolo"]
                 assert tela(p="nao-existe")["p"] == "b" and pede("GET", "/tela")[0] == 403
+                assert tela(p="b", sa="b-dev", sd="2020-01-01")["sa"] == "b-dev" and tela(p="b", sd="2020-01-01")["sd"] == "2020-01-01"
                 fm = {"projeto": "b", "alvo": "f:formato do relatório"}
                 assert pede("POST", "/gravar", {**fm, "base": json.loads(pede("POST", "/editar", fm, tk)[1])["base"], "texto": "## Por segmento"}, tk)[0] == 200
                 assert Quadro(b).modelo_status() == "## Por segmento\n"
@@ -2894,7 +2928,17 @@ def _autoteste() -> int:
             vs = _visao_status(pn)
             assert re.search(r'<article class="rel" style="--c:#[0-9a-f]{6}">', vs)  # cada relatório na cor do agente
             assert ">hoje · " in vs and 'data-card="api" data-j="p"' in vs and "[nao-existe]" in vs and "&lt;b&gt;ok" in vs
-            assert "Sem relatório ainda: b-dev" in _visao_status(pn, "b") and "p-dev" not in _visao_status(pn, "p", "outro") and "so-agentes" not in vs
+            assert "Sem relatório ainda: b-dev" in _visao_status(pn, "b") and 'class="rel' not in _visao_status(pn, "p", "outro") and "so-agentes" not in vs
+            # filtros: agente e dia. O dia antigo traz o relatório daquele dia; dia sem relatório diz quem faltou
+            antigo = _visao_status(pn, "p", "p-dev", "2020-01-01")
+            assert "velho</" in antigo.replace("<p>", "").replace("\n", "") or ">velho" in antigo, antigo[:400]
+            assert '<option value="2020-01-01" selected>01/01/2020</option>' in antigo and '<option value="p-dev" selected>' in antigo and "em 01/01/2020" in antigo
+            assert "Sem relatório em 02/01: p-dev" in _visao_status(pn, "p", "p-dev", "2020-01-02") and ">hoje · " in _visao_status(pn, "p", "p-dev")
+            tf = _tela(pn, {"p": "p", "sa": "p-dev", "sd": "2020-01-01"})
+            assert (tf["sa"], tf["sd"]) == ("p-dev", "2020-01-01") and "em 01/01/2020" in tf["miolo"]
+            tf = _tela(pn, {"p": "p", "sa": "<x>", "sd": "ontem"})
+            assert (tf["sa"], tf["sd"]) == ("", "") and _tela(pn, {"p": "p", "v": "quadro", "sa": "p-dev"})["sa"] == ""
+            assert _avatar("p-dev") == _avatar("p-dev") != _avatar("b-dev") and _avatar("p-dev").startswith("<svg")
             assert _quebra_linhas("## Ontem - a: 10 - b ## Hoje - c") == "## Ontem\n- a: 10\n- b\n\n## Hoje\n- c" and _quebra_linhas("## A\n- x - y") == "## A\n- x - y"
             alvo_f = _alvo_edicao(pn, "p", "", "f:formato do relatório")
             assert alvo_f[1] == MODELO_STATUS and alvo_f[2] == MODELO_STATUS and alvo_f[3]("## Coleta por segmento") == "## Coleta por segmento\n"

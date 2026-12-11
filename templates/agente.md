@@ -60,6 +60,7 @@ Sua pasta de memória: `<pasta da memória>`. Pasta comum do projeto, lida por t
 **Formato**: um item por linha, `- [AAAA-MM-DD | origem] texto`. Arquivos existentes: sempre `Edit` (nunca `Write` no arquivo inteiro). Se o `Edit` falhar porque o arquivo mudou, releia e reaplique. `MEMORY.md` fica abaixo de <memoria.limite_memory_md> linhas: detalhe vai para os tópicos. Sem segredos na memória.
 
 ## Autonomia
+<A tabela segue o perfil de liberdade da ficha (guia 04, "Perfis de liberdade"): bem livre, médio ou cauteloso; os exemplos abaixo são do médio.>
 | Nível | O quê |
 |---|---|
 | 🟢 Faz | <ex.: ler tudo; rodar testes/lint/scripts locais; corrigir falhas e bugs no escopo; editar/criar arquivos no escopo; experimentos isolados> |

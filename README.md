@@ -3,15 +3,28 @@
 Faz o Claude Code criar agentes sob medida para qualquer projeto, no estilo que a Lamis Mukta (Anthropic) mostrou: memória em Markdown, aprendizado a partir das sessões passadas, consolidação periódica (dreaming), e com regras de trabalho embutidas (não esquecer, não repetir erro, regra mais recente vale, teste não é regra, autonomia sem destruição).
 
 ## Como usar
-**Instalar uma vez** (a pasta inteira já é uma skill do Claude Code). Precisa do Claude Code (o comando `claude` no terminal), `git`, `bash` (no Windows, o Git Bash serve) e **Python 3.9 ou mais novo** (confira com `python3 --version`). No Windows, use `python` onde este texto diz `python3` e escreva numa linha só os comandos que aqui ocupam várias (sem as `\`). O `gh` logado só é preciso se você escolher o quadro no GitHub.
+**Instalar.** Precisa do Claude Code 2.1.275 ou mais novo, `git` e **Python 3.9 ou mais novo** (confira com `python3 --version`; no Windows, também o Git Bash). Dentro do Claude Code, digite:
+```
+/plugin install criar-agente --marketplace honacleon/dream-agent
+```
+Ou no terminal: `claude plugin install criar-agente --marketplace honacleon/dream-agent`. Se não sabe o que é isso, cole no Claude Code: "Instale o kit criar-agente rodando `claude plugin install criar-agente --marketplace honacleon/dream-agent` e me diga se deu certo."
 
-**O jeito mais simples: peça ao Claude Code.** Abra o Claude Code em qualquer pasta e cole:
+**Pronto.** Abra o Claude Code no seu projeto e peça:
+> crie um agente para revisar o código e apontar bugs
 
-> Instale o kit criar-agente de https://github.com/honacleon/dream-agent: clone em `~/Downloads/criar-agente` na última versão publicada (se ainda não houver versão, fique na `main`), ligue essa pasta como skill em `~/.claude/skills/criar-agente` com link ou junção (um atalho para a pasta, não cópia) e copie `templates/kit-analista.md` para `~/.claude/agents/`. Confira que deu certo e me avise para abrir uma sessão nova.
+Ele **não pergunta nada de configuração**: pergunta o que o agente faz e as regras do seu projeto, mostra um resumo do resto e cria quando você aprova. Para conferir a instalação, digite `/plugin` e veja `criar-agente` na aba Installed.
 
-Depois abra uma sessão nova do Claude Code no seu projeto e peça o primeiro agente: é ali que ele faz as perguntas de configuração.
+O padrão de fábrica: memória fora do projeto e que sobrevive a worktrees, faxina automática da memória a cada 1 a 5 dias, leituras no Sonnet 5.5, 100 conversas antigas, US$ 10 por ação sem perguntar se o projeto tiver custo, página HTML para acompanhar os agentes. Quem quiser decidir cada item pede "revisar configuração do criar-agente": são 2 perguntas antes de o kit ler o projeto (modelo e quantas conversas ler) e, depois da leitura, só as que fazem sentido para ele (projeto sem serviço pago não ouve pergunta de gasto, sem remote não ouve de push). As escolhas ficam em `${CLAUDE_CONFIG_DIR:-~/.claude}/criar-agente/CONFIG.local.md`, que sobrepõe o `CONFIG.md` (o padrão de fábrica) chave por chave e não se perde ao atualizar.
 
-**À mão**, se preferir, em dois passos. **1. Baixe** uma versão publicada, não a `main`:
+**Atualizar**: em `/plugin`, aba Installed, `criar-agente`, **Update now** (ou `claude plugin update criar-agente@criar-agente` no terminal). Depois peça ao Claude Code "atualize os agentes" para levar os scripts novos aos agentes que você já tem. O que mudou em cada versão está nas [releases](https://github.com/honacleon/dream-agent/releases).
+
+O `kit-analista` é o agente que faz as leituras pesadas (sessões, projeto grande) num modelo mais barato (padrão: Sonnet 5.5, esforço médio), para não gastar o modelo principal nisso. A skill o copia para `~/.claude/agents/` na primeira execução e sincroniza modelo e esforço com a configuração sempre que roda.
+
+<details><summary>Instalação manual (sem plugin: clonar e ligar a pasta como skill)</summary>
+
+No Windows, use `python` onde este texto diz `python3` e escreva numa linha só os comandos que aqui ocupam várias (sem as `\`). O `gh` logado só é preciso se você escolher o quadro no GitHub.
+
+Em dois passos. **1. Baixe** uma versão publicada, não a `main`:
 ```bash
 git clone https://github.com/honacleon/dream-agent.git ~/Downloads/criar-agente
 cd ~/Downloads/criar-agente && git checkout "$(git describe --tags --abbrev=0 2>/dev/null || echo main)"   # a última versão publicada; sem nenhuma ainda, a main
@@ -33,13 +46,11 @@ ls ~/.claude/skills/criar-agente/SKILL.md   # conferir: tem de mostrar o arquivo
 ```
 No WSL, instale do lado em que você roda o `claude`: se é dentro do WSL, use lá o bloco do Linux.
 
-O `kit-analista` é o agente que faz as leituras pesadas (sessões, projeto grande) num modelo mais barato (padrão: Sonnet 5.5, esforço médio; mude pedindo "revisar configuração"), para não gastar o modelo principal nisso. Se você esquecer de copiar, a skill copia na primeira execução, e ela sincroniza modelo/esforço com a configuração sempre que roda.
+> Use link/junção, não cópia: com cópia, o que você editar aqui não chega à skill instalada.
 
-> Use link/junção, não cópia: com cópia, o que você editar aqui (inclusive o `CONFIG.local.md`) não chega à skill instalada.
+**Para atualizar depois**: `git fetch --tags` e `git checkout <versão>`; depois peça ao Claude Code "atualize os agentes" (ou rode `python3 <pasta do kit>/scripts/atualizar.py`) para ver quais agentes da máquina ficaram para trás e levar os scripts novos até eles; o que mudou em cada versão está nas [releases](https://github.com/honacleon/dream-agent/releases). Atualizar não apaga as suas escolhas: elas ficam no `CONFIG.local.md`, em `${CLAUDE_CONFIG_DIR:-~/.claude}/criar-agente/CONFIG.local.md` (numa instalação antiga, na pasta do kit, fora do git), e o `CONFIG.md` que vem com o kit é só o padrão de fábrica. Se você editou o `CONFIG.md` numa versão antiga do kit, o git vai reclamar na atualização: copie-o antes para `CONFIG.local.md` (na mesma pasta), rode `git checkout CONFIG.md` e atualize.
 
-**Para atualizar depois**: `git fetch --tags` e `git checkout <versão>`; depois peça ao Claude Code "atualize os agentes" (ou rode `python3 <pasta do kit>/scripts/atualizar.py`) para ver quais agentes da máquina ficaram para trás e levar os scripts novos até eles; o que mudou em cada versão está nas [releases](https://github.com/honacleon/dream-agent/releases). Atualizar não apaga as suas escolhas: elas ficam no `CONFIG.local.md`, fora do git, e o `CONFIG.md` que vem com o kit é só o padrão de fábrica. Se você editou o `CONFIG.md` numa versão antiga do kit, o git vai reclamar na atualização: copie-o antes para `CONFIG.local.md` (na mesma pasta), rode `git checkout CONFIG.md` e atualize.
-
-Na primeira criação de agente você escolhe: **configurar você mesmo** (recomendado) ou **usar o padrão** (rápido: Sonnet 5.5, 100 conversas, faxina automática da memória a cada 1 a 5 dias, US$ 10 por ação, entrevista curta). Configurando, são 2 perguntas antes de o kit ler o projeto (modelo e quantas conversas ler) e, depois da leitura, só as que fazem sentido para ele: projeto sem serviço pago não ouve pergunta de gasto, sem remote não ouve de push, sem experimentos no histórico não ouve de modo teste. O que é pulado recebe o valor mais cauteloso e você é avisado em uma linha. Das próximas vezes o kit usa a configuração salva sem perguntar. As respostas ficam no `CONFIG.local.md`, ao lado do `CONFIG.md` (o padrão de fábrica, que o kit nunca altera): o `CONFIG.local.md` sobrepõe o `CONFIG.md` chave por chave (o que faltar nele vale o do `CONFIG.md`). Para refazer depois: "revisar configuração do criar-agente".
+</details>
 
 Depois, em qualquer projeto, abra o Claude Code e peça:
 > crie um agente para monitorar e corrigir os scripts de ingestão
@@ -56,11 +67,11 @@ Depois, em qualquer projeto, abra o Claude Code e peça:
 
 Sem instalar também funciona: "leia `<caminho desta pasta>/SKILL.md` e crie um agente para X".
 
-**Sem ninguém na frente** (`claude -p`): primeiro, abra o `claude` na pasta do projeto uma vez e aceite o diálogo de confiança (item abaixo; sessão `-p` não conta). Sem isso o Claude Code nega a escrita em `.claude/` e nada é criado. Depois, só `--permission-mode acceptEdits` não basta, porque a skill, os agentes e a memória ficam fora da pasta do projeto e a sessão não pode rodar comandos. Libere as três pastas e as ferramentas, e ponha as respostas da entrevista já no pedido (não há quem responda):
+**Sem ninguém na frente** (`claude -p`): primeiro, abra o `claude` na pasta do projeto uma vez e aceite o diálogo de confiança (item abaixo; sessão `-p` não conta). Sem isso o Claude Code nega a escrita em `.claude/` e nada é criado. Depois, só `--permission-mode acceptEdits` não basta, porque a skill, os agentes e a memória ficam fora da pasta do projeto e a sessão não pode rodar comandos. Libere as pastas e as ferramentas, e ponha as respostas da entrevista já no pedido (não há quem responda). A pasta do kit é `~/.claude/plugins/cache/criar-agente/criar-agente/<versão>` no plugin, ou a pasta onde você clonou:
 ```bash
-mkdir -p ~/.claude/agent-memory   # em máquina nova a pasta ainda não existe, e o --add-dir precisa dela
+mkdir -p ~/.claude/agent-memory ~/.claude/criar-agente   # em máquina nova as pastas ainda não existem, e o --add-dir precisa delas
 claude -p "crie um agente para X. Respostas da entrevista: ..." \
-  --add-dir ~/.claude/skills/criar-agente --add-dir ~/.claude/agents --add-dir ~/.claude/agent-memory \
+  --add-dir <pasta do kit> --add-dir ~/.claude/agents --add-dir ~/.claude/agent-memory --add-dir ~/.claude/criar-agente \
   --allowedTools Bash Read Write Edit Glob Grep Skill Agent --permission-mode acceptEdits
 ```
 Recomendado (uma vez por máquina), no `settings.json` da pasta de configuração do Claude Code (`~/.claude/`, ou `$CLAUDE_CONFIG_DIR` se você usa essa variável): `"cleanupPeriodDays": 3650` (valor de `mineracao.reter_historico_dias` na configuração). O padrão do Claude Code apaga o histórico de sessões com mais de 30 dias, e o histórico é a matéria-prima do kit.
@@ -78,7 +89,7 @@ O resto vira pergunta: nome e e-mail do git quando faltarem (`git.identidade_fal
 |---|---|---|
 | `SKILL.md` | Roteiro que o Claude segue: os modos (criar, diagnosticar, manutenção, atualizar todos, sugerir, dreaming, configuração) e as 8 fases da criação (0 a 7) | humano |
 | `PRINCIPIOS.md` | Regras inegociáveis, herdadas por todo agente (edite para as suas) | **humano** |
-| `CONFIG.md` | Os botões no padrão de fábrica: modelos, nº de sessões, memória, dreaming, tetos de gasto, modo teste. As suas escolhas ficam ao lado, no `CONFIG.local.md` (fora do git), que sobrepõe este chave por chave (o que faltar lá vale o daqui) | ninguém (você edita o `CONFIG.local.md`) |
+| `CONFIG.md` | Os botões no padrão de fábrica: modelos, nº de sessões, memória, dreaming, tetos de gasto, modo teste. As suas escolhas ficam no `CONFIG.local.md`, em `${CLAUDE_CONFIG_DIR:-~/.claude}/criar-agente/CONFIG.local.md`, que sobrepõe este chave por chave (o que faltar lá vale o daqui) | ninguém (você edita o `CONFIG.local.md`) |
 | `guias/00..10` | Os guias. De 00 a 07, como criar: configuração, ler projeto, minerar, entrevistar, autonomia, memória, dreaming, checklist | humano |
 | `guias/08-diagnosticar.md` | Raio-x de qualquer agente (15 itens) e tunagem para o padrão do kit, preservando as regras de negócio | humano |
 | `guias/09-manutencao.md` | Ajustes em agentes do kit: achar a causa do erro e mexer no menor lugar possível | humano |

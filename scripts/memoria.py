@@ -96,22 +96,38 @@ def grava_json(arq, dados):
     os.replace(tmp, arq)
 
 
+def config_local(kit):
+    """O CONFIG.local.md (as escolhas do usuário): na pasta do kit, se uma instalação antiga o deixou lá; senão, na pasta de
+    configuração do Claude Code, que sobrevive à atualização do kit (instalado como plugin, o kit troca de pasta a cada versão)."""
+    no_kit = Path(kit) / "CONFIG.local.md"
+    return no_kit if no_kit.is_file() else Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "criar-agente" / "CONFIG.local.md"
+
+
 def le_config(kit):
-    """Configuração do kit: o CONFIG.md é o padrão de fábrica e o CONFIG.local.md, se existe, sobrepõe chave por chave
+    """Configuração do kit: o CONFIG.md é o padrão de fábrica e o CONFIG.local.md (ver `config_local`), se existe, sobrepõe chave por chave
     (chave que falta no local vale a de fábrica; assim chave nova do kit chega a quem já configurou). Sem os dois: vazio."""
     cfg = {}
-    for nome in ("CONFIG.md", "CONFIG.local.md"):
-        arq = Path(kit) / nome
+    for arq in (Path(kit) / "CONFIG.md", config_local(kit)):
         if arq.is_file():
             cfg.update(re.findall(r"`([\w.]+)`:\s*\*\*(.*?)\*\*", arq.read_text(encoding="utf-8", errors="replace")))
     cfg.pop("chave", None)   # o exemplo de formato no cabeçalho do CONFIG não é configuração
     return cfg
 
 
+def kit_vivo(kit):
+    """A pasta do kit gravada no dreaming.json; se ela sumiu (o plugin troca de pasta a cada versão), a versão instalada mais nova."""
+    if kit and (Path(kit) / "scripts" / "memoria.py").is_file():
+        return str(kit)
+    cache = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "plugins" / "cache"
+    achados = [s.parent for s in cache.glob("*/*/*/SKILL.md") if (s.parent / "scripts" / "memoria.py").is_file()
+               and re.search(r"^name:\s*criar-agente\s*$", s.read_text(encoding="utf-8", errors="replace"), re.M)]
+    return str(max(achados, key=lambda p: p.stat().st_mtime)) if achados else str(kit or "")
+
+
 def limites(comum):
     """Limites do dreaming: valem os da configuração do kit (caminho em dreaming.json); sem ela, o padrão."""
     lim = dict(PADRAO)
-    kit = le_json(comum / "dreaming.json").get("kit")
+    kit = kit_vivo(le_json(comum / "dreaming.json").get("kit"))
     try:
         cfg = le_config(kit)
         for k in lim:
@@ -324,7 +340,7 @@ def codigo(projeto, escopo):
 
 def minerar(projeto, escopo):
     comum = pasta_comum(projeto, escopo)
-    kit = le_json(comum / "dreaming.json").get("kit", "")
+    kit = kit_vivo(le_json(comum / "dreaming.json").get("kit", ""))
     script = Path(kit) / "scripts" / "minerar_sessoes.py"
     if not script.exists():
         print(f"minerar: {script} não existe (confira `kit` em {comum / 'dreaming.json'})"); return 1
@@ -415,7 +431,7 @@ def rodar(projeto, escopo):
     with open(comum / "dreaming.log", "a", encoding="utf-8") as log:
         log.write(f"\n=== {dt.datetime.now():%Y-%m-%d %H:%M} dreaming automático: início\n"); log.flush()
         try:
-            r = subprocess.run(comando_dreaming(projeto, escopo, est.get("kit", ""), comum), cwd=str(raiz_trabalho()), stdin=subprocess.DEVNULL,
+            r = subprocess.run(comando_dreaming(projeto, escopo, kit_vivo(est.get("kit", "")), comum), cwd=str(raiz_trabalho()), stdin=subprocess.DEVNULL,
                                stdout=log, stderr=subprocess.STDOUT, timeout=LIMITE_EXECUCAO, env=dict(os.environ, KIT_DREAMING="1"))
             erro = "" if r.returncode == 0 else f"claude saiu com código {r.returncode}"
         except FileNotFoundError:
@@ -775,6 +791,26 @@ def autoteste():
         (kit / "CONFIG.local.md").write_bytes(b"- `dreaming.max_dias`: **8**: x\n\xff\xfe lixo\n")
         confere("configuração: CONFIG.local.md com byte fora de UTF-8 não derruba, e as chaves legíveis valem", le_config(kit)["dreaming.max_dias"] == "8")
         confere("configuração: pasta sem nenhum dos dois dá vazio", le_config(tmp / "nao-existe") == {})
+        # o CONFIG.local.md fora do kit (instalação nova, plugin): vale quando o kit não tem um; o do kit (instalação antiga) vence
+        fora = cfg / "criar-agente" / "CONFIG.local.md"; fora.parent.mkdir(parents=True, exist_ok=True)
+        fora.write_text("- `dreaming.max_dias`: **6**: x\n", encoding="utf-8")
+        confere("configuração: o CONFIG.local.md da pasta do kit vence o de fora", le_config(kit)["dreaming.max_dias"] == "8")
+        (kit / "CONFIG.local.md").unlink()
+        confere("configuração: sem CONFIG.local.md no kit, vale o de fora (sobrevive à troca de versão do plugin)",
+                le_config(kit)["dreaming.max_dias"] == "6" and le_config(kit)["mineracao.por_lote"] == "11" and config_local(kit) == fora)
+        fora.unlink()
+        # a pasta do kit no dreaming.json sumiu (o plugin mudou de versão): cai na versão instalada mais nova
+        (kit / "scripts" / "memoria.py").write_text("", encoding="utf-8")
+        confere("kit vivo: a pasta gravada existe e vale", kit_vivo(str(kit)) == str(kit))
+        velha, nova = (cfg / "plugins" / "cache" / "loja" / "criar-agente" / v for v in ("0.1.0", "0.2.0"))
+        for v in (velha, nova):
+            (v / "scripts").mkdir(parents=True); (v / "scripts" / "memoria.py").write_text("", encoding="utf-8")
+            (v / "SKILL.md").write_text("---\nname: criar-agente\n---\n", encoding="utf-8")
+        os.utime(velha / "SKILL.md", (1, 1))
+        shutil.rmtree(velha)
+        confere("kit vivo: pasta gravada que sumiu cai na versão instalada", kit_vivo(str(velha)) == str(nova))
+        shutil.rmtree(cfg / "plugins")
+        confere("kit vivo: sem plugin instalado, devolve o que estava gravado", kit_vivo(str(tmp / "sumiu")) == str(tmp / "sumiu"))
     print(f"\nautoteste da memória: {'FALHOU: ' + '; '.join(falhas) if falhas else 'tudo OK'}")
     return 1 if falhas else 0
 

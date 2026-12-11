@@ -83,12 +83,18 @@ MARCA = re.compile(r"<!-- criar-agente[^\n]*-->")
 COMENTARIO_MOLDE = re.compile(r"# (?:remova o bloco[^\n]*|mínimo necessário|inherit \| sonnet \| opus \| haiku|(?:low \| )?medium \| high|user \| project)")
 
 
+def config_local(kit):
+    """O CONFIG.local.md (as escolhas do usuário): na pasta do kit, se uma instalação antiga o deixou lá; senão, na pasta de
+    configuração do Claude Code, que sobrevive à atualização do kit (instalado como plugin, o kit troca de pasta a cada versão)."""
+    no_kit = Path(kit) / "CONFIG.local.md"
+    return no_kit if no_kit.is_file() else Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "criar-agente" / "CONFIG.local.md"
+
+
 def le_config(kit):
-    """Configuração do kit: o CONFIG.md é o padrão de fábrica e o CONFIG.local.md, se existe, sobrepõe chave por chave
+    """Configuração do kit: o CONFIG.md é o padrão de fábrica e o CONFIG.local.md (ver `config_local`), se existe, sobrepõe chave por chave
     (chave que falta no local vale a de fábrica; assim chave nova do kit chega a quem já configurou). Sem os dois: vazio."""
     cfg = {}
-    for nome in ("CONFIG.md", "CONFIG.local.md"):
-        arq = Path(kit) / nome
+    for arq in (Path(kit) / "CONFIG.md", config_local(kit)):
         if arq.is_file():
             cfg.update(re.findall(r"`([\w.]+)`:\s*\*\*(.*?)\*\*", arq.read_text(encoding="utf-8", errors="replace")))
     cfg.pop("chave", None)   # o exemplo de formato no cabeçalho do CONFIG não é configuração

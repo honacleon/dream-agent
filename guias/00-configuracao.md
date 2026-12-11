@@ -1,8 +1,8 @@
 # 00 · Configuração guiada
 
-O usuário decide como o kit vai trabalhar, **uma vez**. Regra: **só pergunte o que o projeto torna necessário.** Antes de ler o projeto vão só as duas perguntas que mudam a leitura; o resto vem depois da leitura, e o que o projeto não tem (custo, remote, experimentos, git) recebe um valor seguro sem pergunta (seção "O que o projeto dispensa"). Muita gente não sabe o que é "esforço", "escopo de memória" ou "dreaming", então **você explica cada item em linguagem simples, sugere um valor e pergunta uma coisa por vez**. As respostas são gravadas no `CONFIG.local.md`.
+**Na primeira vez, o kit não pergunta nada de configuração**: aplica o padrão de fábrica e avisa em uma linha (Passo 1). As perguntas deste guia só aparecem quando o usuário pede ("revisar configuração", "quero configurar"). Quando aparecem, a regra é: **só pergunte o que o projeto torna necessário.** Antes de ler o projeto vão só as duas perguntas que mudam a leitura; o resto vem depois da leitura, e o que o projeto não tem (custo, remote, experimentos, git) recebe um valor seguro sem pergunta (seção "O que o projeto dispensa"). Muita gente não sabe o que é "esforço", "escopo de memória" ou "dreaming", então **você explica cada item em linguagem simples, sugere um valor e pergunta uma coisa por vez**. As respostas são gravadas no `CONFIG.local.md`.
 
-**Onde a configuração mora.** Regra única: o `CONFIG.local.md` da pasta do kit **sobrepõe** o `CONFIG.md` chave por chave: vale o que está no local, e a chave que faltar nele vale a do `CONFIG.md` (o padrão de fábrica). Toda leitura deste guia ("valor atual", `configuracao.feita`, configuração salva) segue essa regra. Toda gravação vai no `CONFIG.local.md`: se ele ainda não existe, crie-o copiando o `CONFIG.md` inteiro, troque o aviso do topo ("Padrão de fábrica do kit. Não edite este arquivo…") por "Suas escolhas. Este arquivo sobrepõe o `CONFIG.md` chave por chave; pode editar." e só então mude os valores. **Nunca altere o `CONFIG.md`.**
+**Onde a configuração mora.** As escolhas ficam em `${CLAUDE_CONFIG_DIR:-~/.claude}/criar-agente/CONFIG.local.md`, fora da pasta do kit, porque atualizar o kit troca a pasta dele. Exceção: instalação antiga que já tem um `CONFIG.local.md` na pasta do kit continua usando esse (leia e grave lá). Regra única: o `CONFIG.local.md` **sobrepõe** o `CONFIG.md` chave por chave: vale o que está no local, e a chave que faltar nele vale a do `CONFIG.md` (o padrão de fábrica). Toda leitura deste guia ("valor atual", `configuracao.feita`, configuração salva) segue essa regra. Toda gravação vai no `CONFIG.local.md`: se ele ainda não existe, crie a pasta e o arquivo copiando o `CONFIG.md` inteiro, troque o aviso do topo ("Padrão de fábrica do kit. Não edite este arquivo…") por "Suas escolhas. Este arquivo sobrepõe o `CONFIG.md` chave por chave; pode editar." e só então mude os valores. **Nunca altere o `CONFIG.md`.**
 
 ## Como perguntar
 - **Uma pergunta por chamada** da ferramenta de perguntas (sem a ferramenta: uma pergunta em texto por vez, opções numeradas). Nunca agrupe.
@@ -13,12 +13,14 @@ O usuário decide como o kit vai trabalhar, **uma vez**. Regra: **só pergunte o
 - Se o usuário responder "tanto faz" ou "não sei": aplique a recomendada e siga.
 - Grave cada resposta no `CONFIG.local.md` **na hora**, trocando só o valor em negrito da chave (exceto no modo "só para este agente": aí vai para a ficha).
 
-## Passo 1: primeira pergunta
-Quando esta pergunta roda: nos modos criar e manutenção, se `configuracao.feita` = `nao`; em "revisar configuração", sempre. Dreaming, diagnosticar, sugerir e atualizar todos nunca passam por aqui: sem configuração feita, usam o padrão de fábrica sem gravar nada e avisam em uma linha (SKILL.md, passo 3).
+## Passo 1: primeira vez
+**Modos criar e manutenção com `configuracao.feita` = `nao`: não pergunte nada.** Aplique o padrão de fábrica (Passo 1b) e siga. O aviso é uma linha, sem ser pergunta: "Usei a configuração padrão: memória fora do projeto, faxina automática da memória, leituras no Sonnet, até US$ 10 por ação sem perguntar (só se o projeto tiver custo). Para mudar: 'revisar configuração do criar-agente'." Exceção: se o pedido já diz que o usuário quer configurar ("quero configurar antes", "configure comigo"), faça a escolha abaixo.
+
+Dreaming, diagnosticar, sugerir e atualizar todos nunca passam por aqui: sem configuração feita, usam o padrão de fábrica sem gravar nada e avisam em uma linha (SKILL.md, passo 3).
 
 **Com configuração salva, o modo criar não pergunta nada aqui.** Diga em uma linha: "Usando sua configuração de <data>. Para mudar: 'revisar configuração' ou 'só para este agente'." e vá para a fase 1. Depois da fase 2, aplique "O que o projeto dispensa" e faça a pergunta do quadro (Passo 4). Criação encadeada do modo sugerir (guia 10): igual, sem a linha.
 
-Antes de qualquer outra pergunta, uma única escolha. O texto da pergunta explica: "Posso usar uma configuração padrão pronta (Sonnet 5.5 para as leituras, 100 conversas antigas, memória compartilhada entre worktrees, faxina automática da memória a cada 1 a 5 dias, até US$ 10 por ação sem perguntar) ou você mesmo decide cada item: 2 perguntas agora e, depois que eu ler o projeto, só as que fizerem sentido para ele (no máximo mais 9, e até 3 no fim: guardar o histórico por mais tempo e onde acompanhar os agentes)."
+**A escolha** (só em "revisar configuração" ou quando o usuário pediu para configurar): antes de qualquer outra pergunta, uma única escolha. O texto da pergunta explica: "Posso usar uma configuração padrão pronta (Sonnet 5.5 para as leituras, 100 conversas antigas, memória compartilhada entre worktrees, faxina automática da memória a cada 1 a 5 dias, até US$ 10 por ação sem perguntar) ou você mesmo decide cada item: 2 perguntas agora e, depois que eu ler o projeto, só as que fizerem sentido para ele (no máximo mais 9, e até 3 no fim: guardar o histórico por mais tempo e onde acompanhar os agentes)."
 
 Opções, nesta ordem (em "revisar configuração" com `configuracao.feita` já com data: a opção 3 vem primeiro e só ela leva "(Recomendado)"; tire o rótulo da opção 1 e comece o texto da pergunta por "Você já tem uma configuração salva (resumo acima)."):
 1. **Configurar eu mesmo (Recomendado)**: o agente fica do seu jeito. Até 11 perguntas de configuração, uma por vez (as que o projeto não precisa são puladas), e até 3 no fim (histórico e quadro). → Passo 2.
@@ -35,7 +37,7 @@ Se o usuário disser em texto livre "só para este agente": a base é a configur
 4. Vá para o Passo 4 (só a parte do `cleanupPeriodDays` e "para onde ir"). A pergunta do quadro, também do Passo 4, fica para depois da fase 2.
 
 ## Padrão de fábrica
-Valores usados quando o usuário escolhe "Usar o padrão". Esta tabela não muda quando a sua configuração muda: é a referência fixa, e o `CONFIG.md` do kit traz estes mesmos valores. Quem escolhe o padrão quer rapidez, por isso a entrevista do agente fica só nas perguntas obrigatórias. Para mudar o padrão de fábrica, edite aqui e no `CONFIG.md`.
+Valores usados na primeira vez (sem perguntar) e quando o usuário escolhe "Usar o padrão". Esta tabela não muda quando a sua configuração muda: é a referência fixa, e o `CONFIG.md` do kit traz estes mesmos valores. Quem usa o padrão quer rapidez, por isso a entrevista do agente é a `simples` (guia 03: o que ele faz, as regras do projeto e um resumo para aprovar) e o quadro é a página HTML, sem pergunta. Para mudar o padrão de fábrica, edite aqui e no `CONFIG.md`.
 
 | Chave | Padrão |
 |---|---|
@@ -55,7 +57,7 @@ Valores usados quando o usuário escolhe "Usar o padrão". Esta tabela não muda
 | `sugestao.nota_minima` | 17 |
 | `sugestao.max` | 5 |
 | `entrevista.perguntas_por_rodada` | 4 |
-| `entrevista.modo` | so_obrigatorias |
+| `entrevista.modo` | simples |
 | `memoria.escopo_padrao` | user |
 | `memoria.quando_gravar` | na_hora |
 | `memoria.limite_memory_md` | 150 |
@@ -70,11 +72,11 @@ Valores usados quando o usuário escolhe "Usar o padrão". Esta tabela não muda
 | `dreaming.min_diarios` | 3 |
 | `dreaming.max_diarios` | 10 |
 | `dreaming.max_sessoes` | 30 |
-| `dreaming.aplicar_sozinho` | mesclar, contadores, mover_diarios, estado_atual |
+| `dreaming.aplicar_sozinho` | mesclar, contadores, mover_diarios, estado_atual, regras_do_dono |
 | `autonomia.moeda` | USD |
 | `autonomia.teto_por_acao` | 10 |
 | `autonomia.teto_por_dia` | 30 |
-| `quadro.usar` | perguntar |
+| `quadro.usar` | html |
 | `quadro.nome` | projeto |
 | `quadro.vigia` | perguntar |
 | `quadro.teto_pedido` | 5 |
@@ -132,12 +134,12 @@ Quando perguntar cada uma:
    Opções: Branch `teste/<tema>` (`branch`) (Recomendado) · Worktree (`worktree`) · Pasta `sandbox/` (`pasta`).
 
 9. **Faxina da memória (dreaming)** (`dreaming.min_dias`, `dreaming.max_dias`, `dreaming.min_diarios`, `dreaming.max_diarios`)
-   Explique: "Com o tempo a memória acumula repetições e regras velhas, e um agente não fica sabendo do que o outro mudou. O dreaming é a faxina do projeto inteiro: relê as conversas e o código recentes, junta o repetido, aposenta o que mudou e leva a cada agente o que os outros avisaram. Ele roda sozinho, em segundo plano, quando você abre o Claude Code no projeto e já está na hora (se o computador estava desligado, roda na próxima vez). Ele só aplica sozinho o que é seguro; regra nova ou trocada fica esperando o seu ok. Rodar gasta tokens, então dois números controlam a frequência: tempo e volume de notas dos agentes (cada execução de um agente gera uma nota)."
+   Explique: "Com o tempo a memória acumula repetições e regras velhas, e um agente não fica sabendo do que o outro mudou. O dreaming é a faxina do projeto inteiro: relê as conversas e o código recentes, junta o repetido, aposenta o que mudou e leva a cada agente o que os outros avisaram. Ele roda sozinho, em segundo plano, quando você abre o Claude Code no projeto e já está na hora (se o computador estava desligado, roda na próxima vez). O que você mesmo disse (regra, correção, mudança de ideia) ele grava sozinho na memória do agente e avisa; o que ele só deduziu fica esperando o seu ok. Rodar gasta tokens, então dois números controlam a frequência: tempo e volume de notas dos agentes (cada execução de um agente gera uma nota)."
    Opções (grave os quatro números): Equilibrado: no mínimo 1 dia entre faxinas; roda aos 5 dias se houver 3 notas, ou antes se juntar 10 (`1 / 5 / 3 / 10`) (Recomendado) · Frequente, para muitos agentes ativos: `1 / 2 / 3 / 6` (memória mais em dia, gasta mais) · Econômico: `3 / 14 / 5 / 20` · Só quando eu pedir (`max_dias` = 0; os outros ficam como estão). O usuário pode digitar os próprios números.
 
 10. **Tamanho da entrevista do agente** (`entrevista.modo`)
     Explique: "Depois desta configuração, faço perguntas sobre o agente em si. Posso parar quando o básico estiver confirmado, ou seguir com detalhes até você dizer chega."
-    Opções: Até eu dizer chega (`ate_eu_parar`) (Recomendado: agente mais afinado) · Só o essencial (`so_obrigatorias`).
+    Opções: Simples (`simples`) (Recomendado: duas perguntas, o que ele faz e as regras do projeto, e um resumo do resto para você aprovar) · Só o essencial (`so_obrigatorias`: uma rodada por assunto obrigatório) · Até eu dizer chega (`ate_eu_parar`: agente mais afinado, muitas perguntas).
 
 11. **Guardar os arquivos do agente no git** (`git.versionar_gerados`)
     Explique: "No fim eu crio alguns arquivos no projeto (o agente e as travas dele). Guardar no git (commit) é o que faz o agente existir nas outras cópias do projeto e permite desfazer. O commit fica só no seu computador; não envio nada para fora."

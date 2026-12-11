@@ -7,8 +7,16 @@ O usuário quer ser perguntado **até não aguentar mais**, mas cada pergunta te
 - Em cada pergunta: opção recomendada primeiro, com o porquê ("visto em 3 sessões", "padrão do projeto").
 - Em **toda** rodada, inclua uma saída: "Já está bom, pode criar com os palpites para o resto".
 - Ordem: o que muda a natureza do agente primeiro (objetivo, autonomia, custo se o projeto tiver), detalhes depois.
-- Pare quando o usuário pedir. Fora isso, siga `entrevista.modo`: `ate_eu_parar` continua com as importantes e opcionais; `so_obrigatorias` para quando as obrigatórias estiverem confirmadas.
+- Pare quando o usuário pedir. Fora isso, siga `entrevista.modo`: `simples` (seção abaixo, o padrão de fábrica); `so_obrigatorias` para quando as obrigatórias estiverem confirmadas; `ate_eu_parar` continua com as importantes e opcionais.
 - Anote cada resposta na ficha (`templates/ficha.md`) na hora.
+
+## Modo `simples`
+Para quem quer o agente sem conhecer o kit: **duas perguntas e um resumo**, nesta ordem. Nada mais vira pergunta.
+1. **O que o agente faz**: uma pergunta que confirma juntos objetivo, quando ele age, o que conta como terminado e onde pode mexer (obrigatórias 1 a 4), com os seus palpites já escritos. Se o pedido já disse isso, não pergunte: diga em uma linha o que entendeu e siga.
+2. **Regras do projeto**: liste as regras e mudanças achadas no histórico (obrigatórias 7 e 8) e pergunte "Mantenho estas? Quer acrescentar alguma regra?". Sem nada no histórico: "Tem alguma regra deste projeto que o agente precisa seguir?". Regra que o usuário já deu no pedido ou numa resposta não se pergunta de novo.
+3. **Resumo para aprovar**: em até 12 linhas, o que vai valer, com os seus palpites para o resto: nome (8b), o que ele faz sozinho, o que pergunta antes e o que nunca faz (5, em linguagem simples, sem as cores), dinheiro (6, só se o projeto tem custo: os tetos do CONFIG), memória e modelo (8c), quadro (8d: o de `quadro.usar`; `perguntar` vira `html` neste modo), relatório do dia (8e, se houver rascunho) e o commit dos arquivos do agente (`git.versionar_gerados`: com `perguntar`, a linha diz "faço o commit no seu computador, nada sai dele" e a aprovação do resumo vale para ele; com `nao`, diz que não commita). Nenhuma outra pergunta: o que for técnico vira linha do resumo, nunca pergunta à parte. Termine com "Posso criar assim? Se quiser mudar algo, diga o quê." Aprovação ("pode", "sim", "cria") = criar; correção = ajuste e mostre só o que mudou.
+
+Se o usuário já disse "pode criar" antes do resumo, crie com os palpites e mostre o resumo no fim, dizendo como mudar ("ajuste o agente X: …"). A pergunta do `cleanupPeriodDays` (guia 00, Passo 4) continua: uma vez por máquina, só se faltar.
 
 ## O que já foi decidido na fase 0
 Modelos, quantidade de sessões, memória, tetos de gasto, push/PR, modo teste e dreaming já estão na configuração (o `CONFIG.local.md` sobre o `CONFIG.md`, chave por chave). **Não pergunte de novo do zero.** Nas perguntas 5, 6 e 8c abaixo (a 8c cobre a 10, a 12 e a 14), mostre o valor do CONFIG e pergunte só se **este agente** precisa de algo diferente ("Uso o padrão de US$ 10 por ação, ou este agente precisa de outro limite?"). Pode juntar essas confirmações numa pergunta só.
@@ -28,7 +36,7 @@ Modelos, quantidade de sessões, memória, tetos de gasto, push/PR, modo teste e
 8. **Mudanças de regra**: "Em <data> você trocou X por Y. Y é o que vale hoje?"
 8b. **Nome**: confirme o nome proposto (`<prefixo>-<funcao>`, prefixo da checkout principal).
 8c. **Valores herdados do CONFIG** (modelo/esforço do agente, escopo da memória e, só se o histórico tem experimentos, modo teste): **uma** pergunta confirmando todos juntos, mesmo no modo `so_obrigatorias`. Ela **substitui** as perguntas 10, 12 e 14 abaixo (não repita).
-8d. **Quadro** (só se `quadro.usar` é `perguntar` e nenhuma checkout do projeto tem `.claude/quadro.json`; confira com `git worktree list`): é a pergunta "Onde acompanhar os agentes" do guia 00, Passo 4, com o texto, as opções e a ordem de lá (inclusive o teto por pedido e o vigia). **Se ela já foi respondida nesta execução (a ficha tem a resposta), não repita.** Pergunta **obrigatória** no primeiro agente do projeto, mesmo no modo `so_obrigatorias`: sem ela o passo 4b do checklist fica sem resposta e o projeto nasce sem quadro.
+8d. **Quadro** (só se `quadro.usar` é `perguntar` e nenhuma checkout do projeto tem `.claude/quadro.json`; confira com `git worktree list`): é a pergunta "Onde acompanhar os agentes" do guia 00, Passo 4, com o texto, as opções e a ordem de lá (inclusive o teto por pedido e o vigia). **Se ela já foi respondida nesta execução (a ficha tem a resposta), não repita.** Pergunta **obrigatória** no primeiro agente do projeto, mesmo no modo `so_obrigatorias` (no `simples`, vira uma linha do resumo): sem ela o passo 4b do checklist fica sem resposta e o projeto nasce sem quadro.
 8e. **Report** (só se a mineração achou perguntas que se repetem): mostre o rascunho do relatório (guia 02, passo 3) com as contagens ao lado ("você perguntou 'o que falta?' em 14 sessões"). Pergunte: "É isto que você quer ver no fim de cada ciclo?" Ajuste até ele aprovar. Uma pergunta só, mesmo no modo `so_obrigatorias`: é o que o agente vai entregar todo dia.
 
 ### Importantes

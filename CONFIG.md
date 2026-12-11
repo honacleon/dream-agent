@@ -1,8 +1,8 @@
 # Configuração do kit
 
-> **Padrão de fábrica do kit.** Não edite este arquivo: o kit nunca o altera, e atualizar o kit o substitui. As suas escolhas ficam no `CONFIG.local.md`, ao lado deste (mesmo formato, fora do git). Regra: o `CONFIG.local.md` sobrepõe este arquivo chave por chave: vale o que está lá, e a chave que faltar lá vale a daqui. O Claude lê a configuração no início de toda execução do kit, e o valor dela vale mais do que qualquer número escrito nos guias.
+> **Padrão de fábrica do kit.** Não edite este arquivo: o kit nunca o altera, e atualizar o kit o substitui. As suas escolhas ficam no `CONFIG.local.md`, em `${CLAUDE_CONFIG_DIR:-~/.claude}/criar-agente/CONFIG.local.md` (mesmo formato; numa instalação antiga, ao lado deste). Regra: o `CONFIG.local.md` sobrepõe este arquivo chave por chave: vale o que está lá, e a chave que faltar lá vale a daqui. O Claude lê a configuração no início de toda execução do kit, e o valor dela vale mais do que qualquer número escrito nos guias.
 > Formato: `chave`: **valor**, seguido do que a chave faz. Não renomeie as chaves.
-> Você não precisa editar à mão: na primeira vez, o Claude pergunta se você quer configurar (perguntas uma por uma, com explicação, só as que fazem sentido para o projeto) ou usar o padrão de fábrica (tabela no `guias/00-configuracao.md`), e grava no `CONFIG.local.md`. Depois disso ele usa o que está salvo sem perguntar. Para refazer, peça "revisar configuração".
+> Você não precisa editar à mão: na primeira vez, o Claude grava o padrão de fábrica (tabela no `guias/00-configuracao.md`) no `CONFIG.local.md` sem perguntar e avisa em uma linha. Para decidir cada item (perguntas uma por uma, com explicação, só as que fazem sentido para o projeto), peça "revisar configuração".
 > O que muda na configuração afeta os **próximos** agentes e dreamings. Agentes já criados não mudam sozinhos: peça "aplique o CONFIG no agente X".
 
 ## Estado
@@ -31,7 +31,7 @@
 
 ## Entrevista
 - `entrevista.perguntas_por_rodada`: **4**: máximo de perguntas por rodada.
-- `entrevista.modo`: **so_obrigatorias**: `ate_eu_parar` = segue com as opcionais até você dizer chega; `so_obrigatorias` = para quando as obrigatórias forem confirmadas. O padrão de fábrica é o curto, porque quem escolhe o padrão quer rapidez; na configuração guiada, o recomendado é `ate_eu_parar`.
+- `entrevista.modo`: **simples**: `simples` = duas perguntas (o que o agente faz e as regras do projeto) e um resumo do resto para você aprovar antes de criar; `so_obrigatorias` = pergunta cada assunto obrigatório (autonomia, nome, memória, quadro…); `ate_eu_parar` = segue com as opcionais até você dizer chega.
 
 ## Memória
 - `memoria.escopo_padrao`: **user**: `user` = fora do repo, a mesma em todas as worktrees (recomendado); `project` = dentro do repo, versionada com o projeto.
@@ -51,7 +51,7 @@
 - `dreaming.min_diarios`: **3**: volume mínimo de notas novas (somando os agentes do projeto) para valer a pena rodar por tempo.
 - `dreaming.max_diarios`: **10**: com esse volume, roda sem esperar os dias (respeitando o intervalo mínimo).
 - `dreaming.max_sessoes`: **30**: teto de sessões lidas por dreaming.
-- `dreaming.aplicar_sozinho`: **mesclar, contadores, mover_diarios, estado_atual**: o que o dreaming aplica sem pedir (além de distribuir os avisos do mural entre os agentes). O resto (regras novas, substituições, podas de regra) sempre pede aprovação; rodando sozinho, fica em `pendencias.md` esperando você.
+- `dreaming.aplicar_sozinho`: **mesclar, contadores, mover_diarios, estado_atual, regras_do_dono**: o que o dreaming aplica sem pedir (além de distribuir os avisos do mural entre os agentes). `regras_do_dono` = regra, correção ou mudança de ideia que você mesmo disse numa sessão entra (ou substitui a antiga) na memória do agente da área, com as suas palavras, e o dreaming avisa o que aprendeu. O resto (regra que o dreaming deduziu sem você dizer, podas de regra) pede aprovação; rodando sozinho, fica em `pendencias.md` esperando você.
 
 ## Autonomia padrão (ponto de partida da entrevista)
 - `autonomia.moeda`: **USD**: moeda dos tetos abaixo (ex.: `USD`, `BRL`).
@@ -67,7 +67,7 @@
 - `git.versionar_gerados`: **perguntar**: o que fazer com os arquivos criados (agente, hooks, memória `project`). `perguntar` = o kit pergunta antes de commitar; `commitar` = commita e avisa; `nao` = deixa sem commit e lembra você no resumo.
 
 ## Quadro (acompanhar os agentes)
-- `quadro.usar`: **perguntar**: onde você acompanha os agentes (o que precisa de você, o que estão fazendo, o que vão fazer, o que já fizeram). `html` = uma página no seu computador, só de leitura, que se atualiza sozinha (o mais simples; sem conta nem login); `github` = um quadro do GitHub Projects, privado, na sua conta: você conversa com o agente nos comentários de cada card, também pelo celular (precisa do `gh` logado); `nao` = só o resumo no terminal; `perguntar` = o kit pergunta ao criar o primeiro agente de cada projeto (os outros agentes do projeto herdam). (`sim`, de versões antigas, vale como `github`. Um terceiro nível, `local`, com pedidos e respostas pela própria página, = a mesma página ligada por `quadro.py servir`: você pede tarefas, responde dúvidas e aprova planos por ela, e o agente trabalha sozinho numa cópia separada (precisa do comando `claude`; desenho em `docs/desenho-quadro-local.md`).)
+- `quadro.usar`: **html**: onde você acompanha os agentes (o que precisa de você, o que estão fazendo, o que vão fazer, o que já fizeram). `html` = uma página no seu computador, só de leitura, que se atualiza sozinha (o mais simples; sem conta nem login); `github` = um quadro do GitHub Projects, privado, na sua conta: você conversa com o agente nos comentários de cada card, também pelo celular (precisa do `gh` logado); `nao` = só o resumo no terminal; `perguntar` = o kit pergunta ao criar o primeiro agente de cada projeto (os outros agentes do projeto herdam). (`sim`, de versões antigas, vale como `github`. Um terceiro nível, `local`, com pedidos e respostas pela própria página, = a mesma página ligada por `quadro.py servir`: você pede tarefas, responde dúvidas e aprova planos por ela, e o agente trabalha sozinho numa cópia separada (precisa do comando `claude`; desenho em `docs/desenho-quadro-local.md`).)
 - `quadro.nome`: **projeto**: título do Project e nome do repositório privado que guarda os cards (`<nome>-quadro`). `projeto` = slug da pasta do repositório (um quadro por projeto, dividido pelos agentes dele); ou um nome fixo.
 - `quadro.vigia`: **perguntar**: o vigia de 5 em 5 minutos (cron / Agendador do Windows, sem Claude) que move para `Aguardando agente` o card em que você comentou. `perguntar` = pergunta junto com o quadro; `sim`; `nao` (o agente move ao começar cada sessão).
 - `quadro.teto_pedido`: **5**: no nível `local`, o máximo em dólares que um pedido feito pela página pode gastar quando você não diz outro valor no próprio pedido. `0` = sem teto.

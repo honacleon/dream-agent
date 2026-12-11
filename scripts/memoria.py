@@ -96,22 +96,38 @@ def grava_json(arq, dados):
     os.replace(tmp, arq)
 
 
+def config_local(kit):
+    """O CONFIG.local.md (as escolhas do usuário): na pasta do kit, se uma instalação antiga o deixou lá; senão, na pasta de
+    configuração do Claude Code, que sobrevive à atualização do kit (instalado como plugin, o kit troca de pasta a cada versão)."""
+    no_kit = Path(kit) / "CONFIG.local.md"
+    return no_kit if no_kit.is_file() else Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "criar-agente" / "CONFIG.local.md"
+
+
 def le_config(kit):
-    """Configuração do kit: o CONFIG.md é o padrão de fábrica e o CONFIG.local.md, se existe, sobrepõe chave por chave
+    """Configuração do kit: o CONFIG.md é o padrão de fábrica e o CONFIG.local.md (ver `config_local`), se existe, sobrepõe chave por chave
     (chave que falta no local vale a de fábrica; assim chave nova do kit chega a quem já configurou). Sem os dois: vazio."""
     cfg = {}
-    for nome in ("CONFIG.md", "CONFIG.local.md"):
-        arq = Path(kit) / nome
+    for arq in (Path(kit) / "CONFIG.md", config_local(kit)):
         if arq.is_file():
             cfg.update(re.findall(r"`([\w.]+)`:\s*\*\*(.*?)\*\*", arq.read_text(encoding="utf-8", errors="replace")))
     cfg.pop("chave", None)   # o exemplo de formato no cabeçalho do CONFIG não é configuração
     return cfg
 
 
+def kit_vivo(kit):
+    """A pasta do kit gravada no dreaming.json; se ela sumiu (o plugin troca de pasta a cada versão), a versão instalada mais nova."""
+    if kit and (Path(kit) / "scripts" / "memoria.py").is_file():
+        return str(kit)
+    cache = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "plugins" / "cache"
+    achados = [s.parent for s in cache.glob("*/*/*/SKILL.md") if (s.parent / "scripts" / "memoria.py").is_file()
+               and re.search(r"^name:\s*criar-agente\s*$", s.read_text(encoding="utf-8", errors="replace"), re.M)]
+    return str(max(achados, key=lambda p: p.stat().st_mtime)) if achados else str(kit or "")
+
+
 def limites(comum):
     """Limites do dreaming: valem os da configuração do kit (caminho em dreaming.json); sem ela, o padrão."""
     lim = dict(PADRAO)
-    kit = le_json(comum / "dreaming.json").get("kit")
+    kit = kit_vivo(le_json(comum / "dreaming.json").get("kit"))
     try:
         cfg = le_config(kit)
         for k in lim:
@@ -172,6 +188,42 @@ def marca_mural_lido(mem):
         grava_json(mem / "visto.json", dados)
 
 
+FALA_DONO = re.compile(r"^- \*\*USUARIO\*\* (\d\d-\d\d \d\d:\d\d) \{([^}]*)\} (.+)$")
+SINAL_APRENDER = {"regra", "mudanca", "reclamacao", "preferencia"}
+
+
+def falas_do_dono(digest, desde):
+    """Linhas do digest em que o dono deu regra, correção, mudança de ideia ou preferência, depois de `desde` (AAAA-MM-DD HH:MM)."""
+    corte = desde[5:16]   # "MM-DD HH:MM": o --desde já cortou os dias anteriores; aqui sai o que veio antes da hora no mesmo dia
+    out = []
+    for l in digest.splitlines():
+        g = FALA_DONO.match(l)
+        if g and not g.group(3).startswith("Você está rodando sem ninguém na frente") and SINAL_APRENDER & set(g.group(2).split(",")) and not (g.group(1)[:5] == corte[:5] and g.group(1) < corte):
+            out.append(f"- {g.group(1)} {g.group(3)}")
+    return out
+
+
+def dono_disse(desde, comum):
+    """O que o dono disse nas sessões do projeto desde `desde`: é daqui que o agente aprende sem depender da sessão principal."""
+    # o kit gravado no dreaming.json; sem pasta comum (agente em ~/.claude/agents): o plugin instalado, o kit ao lado deste arquivo ou a skill instalada à mão
+    kit = kit_vivo(le_json(comum / "dreaming.json").get("kit", ""))
+    cfg = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    achados = ([Path(kit) / "scripts"] if kit else []) + [Path(__file__).resolve().parent, cfg / "skills" / "criar-agente" / "scripts"]
+    script = next((p / "minerar_sessoes.py" for p in achados if (p / "minerar_sessoes.py").is_file()), None)
+    if not script:
+        return None
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            r = subprocess.run([sys.executable, str(script), "--repo", str(raiz_principal()), "--desde", desde[:10], "--n", "30",
+                                "--lote", "30", "--max-chars", "400", "--saida", tmp], stdin=subprocess.DEVNULL,
+                               capture_output=True, timeout=120)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        if r.returncode not in (0, 3):
+            return None
+        return falas_do_dono("\n".join(p.read_text(encoding="utf-8", errors="replace") for p in sorted(Path(tmp).glob("digest-*.md"))), desde)
+
+
 # ── comandos ──
 def novidades(agente, projeto, escopo):
     mem, comum, raiz = base(escopo) / agente, pasta_comum(projeto, escopo), raiz_trabalho()
@@ -197,6 +249,18 @@ def novidades(agente, projeto, escopo):
     marca_mural_lido(mem)
     print(f"== Mural do projeto: {len(novas)} linha(s) nova(s) de outros agentes" + (" (confira se alguma muda a sua área)" if novas else ""))
     print("\n".join(novas[-30:]))
+    # shortcut: sem marcador (primeira execução), olha só o dia de hoje; a entrevista de criação já pôs as regras no agente
+    falas = dono_disse(m.get("quando") or dt.datetime.now().strftime("%Y-%m-%d 00:00"), comum)
+    if falas:
+        print(f"== O dono disse nas sessões do projeto desde a sua última execução ({len(falas)}). O que for regra, correção, "
+              "preferência ou mudança de ideia sobre a sua área: grave agora na sua memória, com as palavras dele e a data "
+              "(regra que muda outra, mesmo só em parte: reescreva numa regra só, a antiga vai para arquivo/ e a nova entra datada; nunca deixe duas regras vigentes sobre o mesmo assunto; não pergunte de novo o que ele já disse).")
+        print("\n".join(falas[-20:]))
+    n_regras = sum(l.startswith("- ") for p in (mem / "regras.md", comum / "regras.md") if p.is_file()
+                   for l in p.read_text(encoding="utf-8", errors="replace").splitlines())
+    if n_regras:
+        print(f"== Regras vigentes: {n_regras} (em {mem / 'regras.md'} e {comum / 'regras.md'}). Leia as duas inteiras, não só o que "
+              "bate com a tarefa, e antes do resumo final confira o resultado contra cada uma, uma por uma.")
     pend = [l for l in ((comum / "pendencias.md").read_text(encoding="utf-8", errors="replace").splitlines()
                         if (comum / "pendencias.md").exists() else []) if l.startswith("- ")]
     if pend:
@@ -324,7 +388,7 @@ def codigo(projeto, escopo):
 
 def minerar(projeto, escopo):
     comum = pasta_comum(projeto, escopo)
-    kit = le_json(comum / "dreaming.json").get("kit", "")
+    kit = kit_vivo(le_json(comum / "dreaming.json").get("kit", ""))
     script = Path(kit) / "scripts" / "minerar_sessoes.py"
     if not script.exists():
         print(f"minerar: {script} não existe (confira `kit` em {comum / 'dreaming.json'})"); return 1
@@ -415,7 +479,7 @@ def rodar(projeto, escopo):
     with open(comum / "dreaming.log", "a", encoding="utf-8") as log:
         log.write(f"\n=== {dt.datetime.now():%Y-%m-%d %H:%M} dreaming automático: início\n"); log.flush()
         try:
-            r = subprocess.run(comando_dreaming(projeto, escopo, est.get("kit", ""), comum), cwd=str(raiz_trabalho()), stdin=subprocess.DEVNULL,
+            r = subprocess.run(comando_dreaming(projeto, escopo, kit_vivo(est.get("kit", "")), comum), cwd=str(raiz_trabalho()), stdin=subprocess.DEVNULL,
                                stdout=log, stderr=subprocess.STDOUT, timeout=LIMITE_EXECUCAO, env=dict(os.environ, KIT_DREAMING="1"))
             erro = "" if r.returncode == 0 else f"claude saiu com código {r.returncode}"
         except FileNotFoundError:
@@ -775,6 +839,33 @@ def autoteste():
         (kit / "CONFIG.local.md").write_bytes(b"- `dreaming.max_dias`: **8**: x\n\xff\xfe lixo\n")
         confere("configuração: CONFIG.local.md com byte fora de UTF-8 não derruba, e as chaves legíveis valem", le_config(kit)["dreaming.max_dias"] == "8")
         confere("configuração: pasta sem nenhum dos dois dá vazio", le_config(tmp / "nao-existe") == {})
+        # o CONFIG.local.md fora do kit (instalação nova, plugin): vale quando o kit não tem um; o do kit (instalação antiga) vence
+        fora = cfg / "criar-agente" / "CONFIG.local.md"; fora.parent.mkdir(parents=True, exist_ok=True)
+        fora.write_text("- `dreaming.max_dias`: **6**: x\n", encoding="utf-8")
+        confere("configuração: o CONFIG.local.md da pasta do kit vence o de fora", le_config(kit)["dreaming.max_dias"] == "8")
+        (kit / "CONFIG.local.md").unlink()
+        confere("configuração: sem CONFIG.local.md no kit, vale o de fora (sobrevive à troca de versão do plugin)",
+                le_config(kit)["dreaming.max_dias"] == "6" and le_config(kit)["mineracao.por_lote"] == "11" and config_local(kit) == fora)
+        fora.unlink()
+        # a pasta do kit no dreaming.json sumiu (o plugin mudou de versão): cai na versão instalada mais nova
+        (kit / "scripts" / "memoria.py").write_text("", encoding="utf-8")
+        confere("kit vivo: a pasta gravada existe e vale", kit_vivo(str(kit)) == str(kit))
+        velha, nova = (cfg / "plugins" / "cache" / "loja" / "criar-agente" / v for v in ("0.1.0", "0.2.0"))
+        for v in (velha, nova):
+            (v / "scripts").mkdir(parents=True); (v / "scripts" / "memoria.py").write_text("", encoding="utf-8")
+            (v / "SKILL.md").write_text("---\nname: criar-agente\n---\n", encoding="utf-8")
+        os.utime(velha / "SKILL.md", (1, 1))
+        shutil.rmtree(velha)
+        confere("kit vivo: pasta gravada que sumiu cai na versão instalada", kit_vivo(str(velha)) == str(nova))
+        shutil.rmtree(cfg / "plugins")
+        confere("kit vivo: sem plugin instalado, devolve o que estava gravado", kit_vivo(str(tmp / "sumiu")) == str(tmp / "sumiu"))
+        dig = ("- **USUARIO** 12-11 08:30 {regra} nunca usar float\n- **USUARIO** 12-11 09:10 use o agente x\n"
+               "- **USUARIO** 12-11 09:15 {mudanca,regra} agora é structlog\n- **USUARIO** 12-11 09:20 {acerto} perfeito\n"
+               "- **USUARIO** 12-11 09:30 {regra} Você está rodando sem ninguém na frente (modo automático)\n"
+               "- **USUARIO** 12-12 07:00 {preferencia} prefiro tabela\n- **ERRO** 12-12 07:01 {regra} nunca")
+        f = falas_do_dono(dig, "2026-12-11 09:00")
+        confere("dono disse: só regra/mudança/preferência depois do marcador, sem o prompt do dreaming",
+                f == ["- 12-11 09:15 agora é structlog", "- 12-12 07:00 prefiro tabela"])
     print(f"\nautoteste da memória: {'FALHOU: ' + '; '.join(falhas) if falhas else 'tudo OK'}")
     return 1 if falhas else 0
 

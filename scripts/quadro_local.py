@@ -24,6 +24,16 @@ quando o nível do quadro é `html` ou `local` (guia 07, 4b).
                                            (só o humano) abre um pedido de tarefa pontual para um agente
     python3 .claude/quadro.py despachar    (só o humano) roda os pedidos e respostas pendentes, cada um
                                            na sua worktree, sem ninguém na frente
+    python3 .claude/quadro.py agendar <agente> "<quando>" <título> <pedido> [--teto US$] [--perdido ao_ligar|proximo]
+                                           (só o humano) tarefa que se repete. <quando>: "diario 08:00", "seg-sex 08:00",
+                                           "seg,qua,sex 09:00" ou "a-cada 4h". Horário perdido (PC desligado): `ao_ligar`
+                                           roda uma vez assim que der (vários perdidos = uma execução); `proximo` só roda
+                                           com até 20 min de atraso. Liga o despacho no quadro.json se estiver desligado
+    python3 .claude/quadro.py agenda       lista a agenda com a próxima execução de cada item
+    python3 .claude/quadro.py desagendar <n>   tira o item <n> da agenda
+    python3 .claude/quadro.py tique        (o agendador do sistema chama a cada 15 min e ao ligar) abre o pedido
+                                           de cada item que chegou na hora e despacha. A agenda fica em
+                                           `<pasta comum>/quadro/agenda.json`
 
 Tarefa pontual (só com `"despacho": true` no quadro.json, nível `local`): cada pedido roda com
 `claude -p --agent <agente>` numa worktree `<projeto>/.claude/worktrees/<chave>`, branch
@@ -93,6 +103,7 @@ FERRAMENTAS = ("Bash", "Read", "Edit", "Write", "Grep", "Glob", "Agent")
 USO = (
     "uso: quadro.py criar | ver | pedidos | faxina | servir [--global] [porta] | despachar | --autoteste | comentar <chave> <texto> | nota <chave> bom|ruim [comentário] | status-modelo | status <agente> <relatório> |"
     " pedir <agente> <título> <pedido> [--modelo M] [--esforco E] [--teto US$] [--env] [--sem-plano] |"
+    ' agendar <agente> "<quando>" <título> <pedido> [--teto US$] [--perdido ao_ligar|proximo] | agenda | desagendar <n> | tique |'
     ' pergunta <chave do pedido> <pergunta> --opcao "<título>|<explicação>" (2 a 6) --recomendo <n> | responder <chave> <n|0> [comentário] |'
     " card <chave> <coluna> <agente> <hash|novo> <título> <você|-> <situação> <linha de hoje>"
 )
@@ -113,6 +124,8 @@ def _validar(args: list[str]) -> None:
     if sub == "servir":
         raise Recusa(2, "quadro: porta inválida. Use `servir [--global] [porta]` com um número de 1024 a 65535 (ex.: servir 8765)")
     if (sub == "despachar" and len(args) == 1) or (sub == "_executar" and len(args) == 2) or (sub == "pedir" and len(args) >= 4):
+        return
+    if (sub == "agendar" and len(args) >= 5) or (sub in ("agenda", "tique") and len(args) == 1) or (sub == "desagendar" and len(args) == 2 and args[1].isdigit()):
         return
     if (sub == "pergunta" and len(args) >= 9) or (sub == "responder" and len(args) in (3, 4) and args[2].isdigit()):
         return
@@ -262,6 +275,47 @@ def _gravar(arq: Path, texto: str, nl: str | None = None) -> None:
     os.replace(tmp, arq)
 
 
+DIAS = ("seg", "ter", "qua", "qui", "sex", "sab", "dom")
+QUANDO_USO = 'quadro: quando é "diario HH:MM", "seg-sex HH:MM", dias com vírgula ("seg,qua,sex 09:00") ou "a-cada Nh" (N de 1 a 24)'
+
+
+def _horarios(quando: str, dia: date) -> list[datetime] | None:
+    """Os horários de `quando` num dia (hora local). None = `quando` inválido. `a-cada Nh` conta a partir da meia-noite."""
+    q = unicodedata.normalize("NFKD", quando.lower()).encode("ascii", "ignore").decode().split()  # "diário", "sáb" valem
+    if len(q) != 2:
+        return None
+    m = re.fullmatch(r"(\d{1,2})h", q[1]) if q[0] == "a-cada" else None
+    if m:
+        n = int(m.group(1))
+        return [datetime(dia.year, dia.month, dia.day, h) for h in range(0, 24, n)] if 1 <= n <= 24 else None
+    m = re.fullmatch(r"(\d{1,2}):(\d{2})", q[1])
+    if not m or int(m.group(1)) > 23 or int(m.group(2)) > 59:
+        return None
+    dias = DIAS if q[0] == "diario" else DIAS[:5] if q[0] == "seg-sex" else q[0].split(",")
+    if not all(d in DIAS for d in dias):
+        return None
+    return [datetime(dia.year, dia.month, dia.day, int(m.group(1)), int(m.group(2)))] if DIAS[dia.weekday()] in dias else []
+
+
+def ultimo_previsto(quando: str, agora: datetime) -> datetime | None:
+    """O último horário de `quando` que já chegou (≤ agora). None = `quando` inválido."""
+    for k in range(8):
+        hs = _horarios(quando, (agora - timedelta(days=k)).date())
+        if hs is None:
+            return None
+        if [t for t in hs if t <= agora]:
+            return max(t for t in hs if t <= agora)
+    return None
+
+
+def _proximo(quando: str, agora: datetime) -> datetime | None:
+    for k in range(8):
+        hs = [t for t in _horarios(quando, (agora + timedelta(days=k)).date()) or [] if t > agora]
+        if hs:
+            return min(hs)
+    return None
+
+
 def _avaliavel(card: dict) -> bool:
     """Só leva nota do dono o card em que um agente entregou algo (recado do próprio quadro e dúvida não contam)."""
     return card.get("tipo") != "pergunta" and any(e["quem"] == "agente" and e.get("nome") != "quadro" for e in card.get("eventos", []))
@@ -355,7 +409,7 @@ class Quadro:
     def quebrados(self) -> list[str]:
         """Cards cujo arquivo existe e não dá para ler: ficam fora do quadro, então o dono precisa saber."""
         bons = {c["chave"] for c in self.cards()}
-        return sorted(f.stem for f in self.pasta.glob("*.json") if f.stem not in bons)
+        return sorted(f.stem for f in self.pasta.glob("*.json") if f.stem not in bons and f.stem != "agenda")
 
     def _inteiro(self, chave: str) -> None:
         if CHAVE.fullmatch(str(chave)) and (self.pasta / f"{chave}.json").is_file() and self._ler(chave) is None:
@@ -521,6 +575,79 @@ class Quadro:
             "eventos": [{"quem": "dono", "nome": "dono", "quando": agora, "texto": texto, "lido": False}],
         })  # fmt: skip
         return chave
+
+    # ── agenda: no horário, um pedido sem plano e uma passada do despachante (worktree, guarda, teto e trava de graça) ──
+    def _agenda(self) -> list[dict]:
+        arq = self.pasta / "agenda.json"
+        try:
+            itens = json.loads(arq.read_text(encoding="utf-8")) if arq.is_file() else []
+        except ValueError:
+            raise Recusa(3, f"quadro: {arq} não é um JSON válido. Conserte ou apague o arquivo; nada foi agendado nem rodado.") from None
+        return itens if isinstance(itens, list) else []
+
+    def _gravar_agenda(self, itens: list[dict]) -> None:
+        _gravar(self.pasta / "agenda.json", json.dumps(itens, ensure_ascii=False, indent=1))
+
+    @_travado
+    def agendar(self, agente: str, quando: str, titulo: str, texto: str, teto: float, perdido: str = "ao_ligar") -> int:
+        if _horarios(quando, date.today()) is None:
+            raise Recusa(2, QUANDO_USO)
+        if perdido not in ("ao_ligar", "proximo"):
+            raise Recusa(2, "quadro: --perdido é `ao_ligar` (roda assim que o PC ligar) ou `proximo` (espera o próximo horário)")
+        if agente not in self.agentes():
+            raise Recusa(2, f"quadro: agente desconhecido; os deste projeto: {', '.join(self.agentes()) or 'nenhum'}")
+        titulo, texto = " ".join(titulo.split()), texto.strip()
+        if not 1 <= len(titulo) <= 120 or not 1 <= len(texto) <= 6000 or not 0 < teto <= 10000:
+            raise Recusa(2, "quadro: título de 1 a 120 caracteres, pedido de 1 a 6000 e --teto maior que zero (sem ninguém na frente, sempre há teto)")
+        if not self.despacho:  # a agenda roda pelo despacho: liga no quadro.json desta checkout
+            arq = self.origem / ".claude" / "quadro.json"
+            _gravar(arq, json.dumps({**json.loads(arq.read_text(encoding="utf-8-sig")), "despacho": True}, ensure_ascii=False, indent=1) + "\n")
+            self.despacho = True
+            print(f"liguei o despacho em {arq} (commite esse arquivo)")
+        itens = self._agenda()
+        itens.append({"agente": agente, "quando": quando, "titulo": titulo, "pedido": texto, "teto_usd": teto, "perdido": perdido, "ultima": None})
+        self._gravar_agenda(itens)
+        return len(itens)
+
+    def agenda(self, agora: datetime | None = None) -> list[str]:
+        agora = agora or datetime.now()
+        return [f"{n}. {it['agente']} · {it['quando']} · {it['titulo']} · teto US$ {it['teto_usd']:.2f} · "
+                f"{'perdeu o horário: roda ao ligar' if it['perdido'] == 'ao_ligar' else 'perdeu o horário: espera o próximo'} · "
+                f"próxima: {(_proximo(it['quando'], agora) or agora).strftime('%Y-%m-%d %H:%M')}"
+                for n, it in enumerate(self._agenda(), 1)]  # fmt: skip
+
+    @_travado
+    def desagendar(self, n: int) -> dict:
+        itens = self._agenda()
+        if not 1 <= n <= len(itens):
+            raise Recusa(2, f"quadro: não há o item {n} na agenda (veja os números com `agenda`)")
+        item = itens.pop(n - 1)
+        self._gravar_agenda(itens)
+        return item
+
+    def tique(self, agora: datetime | None = None, espera: bool = False) -> list[str]:
+        """O que o agendador do sistema chama a cada 15 min e ao ligar. Devolve as chaves dos pedidos abertos."""
+        agora, chaves = agora or datetime.now(), []
+        with self._trava():  # dois tiques ao mesmo tempo: o segundo espera e já acha `ultima` gravada
+            itens, rodar = self._agenda(), []
+            antes = json.dumps(itens)
+            for it in itens:
+                prev = ultimo_previsto(str(it.get("quando")), agora)
+                if prev is None or (it.get("ultima") and prev <= datetime.fromisoformat(it["ultima"])):
+                    continue
+                it["ultima"] = prev.isoformat(timespec="minutes")  # vários horários perdidos = uma execução
+                if it.get("perdido") == "ao_ligar" or agora - prev <= timedelta(minutes=20):
+                    rodar.append(it)
+            if json.dumps(itens) != antes:
+                self._gravar_agenda(itens)  # antes do despacho: se algo cair daqui em diante, não roda duas vezes
+            for it in rodar:
+                try:
+                    chaves.append(self.pedir(it["agente"], it["titulo"], it["pedido"], teto=float(it["teto_usd"]), plano=False))
+                except (Recusa, KeyError, TypeError, ValueError) as r:
+                    print(f"agenda: não abri [{it.get('titulo')}]: {r}", file=sys.stderr)
+        if itens and self.despacho:  # sempre que há agenda: pedido da agenda que esperou o agente ficar livre sai no tique seguinte
+            self.despachar(espera)
+        return chaves
 
     # ── dúvidas: uma por card, com opções explicadas e a recomendação do agente ──
     def _pega(self, chave: str, tipo: str) -> dict:
@@ -2524,6 +2651,16 @@ def _autoteste() -> int:
     assert "<h4>Plano</h4>" in m and "<b>um</b> <code>a&lt;b</code>" in m and '<li value=2>dois</li><li class="r b">sub</li></ol>' in m
     assert "<th>a</th>" in m and "<td><i>2</i></td>" in m and "<pre><code>&lt;x&gt;</code></pre>" in m
     assert 'href="https://e.x/?a=1&amp;b=2"' in m and "javascript" not in m.split("<a ")[1].split("</a>")[0] and m.count("<a ") == 1 and "<script>" not in m
+    # agenda: o último horário previsto (14/12/2026 é segunda)
+    seg = datetime(2026, 12, 14, 10, 0)
+    assert ultimo_previsto("diario 08:00", seg) == datetime(2026, 12, 14, 8) and ultimo_previsto("diário 11:00", seg) == datetime(2026, 12, 13, 11)
+    assert ultimo_previsto("seg-sex 08:00", datetime(2026, 12, 13, 20)) == datetime(2026, 12, 11, 8)  # domingo: a última foi sexta
+    assert ultimo_previsto("seg-sex 11:00", seg) == datetime(2026, 12, 11, 11) and _proximo("seg-sex 08:00", datetime(2026, 12, 12, 9)) == datetime(2026, 12, 14, 8)
+    assert ultimo_previsto("ter,qui 09:00", seg) == datetime(2026, 12, 10, 9) and ultimo_previsto("seg,qua,sáb 09:00", seg) == datetime(2026, 12, 14, 9)
+    assert ultimo_previsto("a-cada 4h", seg) == datetime(2026, 12, 14, 8) and ultimo_previsto("a-cada 1h", datetime(2026, 12, 14, 0, 0)) == datetime(2026, 12, 14, 0)
+    assert _proximo("a-cada 5h", datetime(2026, 12, 14, 21)) == datetime(2026, 12, 15, 0)
+    for ruim in ("toda hora", "diario", "diario 24:00", "diario 8h", "a-cada 0h", "a-cada 25h", "ter,xyz 10:00", "seg-sex 08:60", ""):
+        assert ultimo_previsto(ruim, seg) is None, ruim
     antes, cwd = dict(os.environ), Path.cwd()
     with tempfile.TemporaryDirectory(prefix="quadro-autoteste-") as tmp:
         try:
@@ -2741,6 +2878,42 @@ def _autoteste() -> int:
                 assert r.codigo == 2
             assert q._ler(k)["pedido"]["plano_aprovado"] and q._ler(k)["coluna"] == AGUARDANDO and 'data-p="1"' not in _colunas(q.cards(), True)
             q.despachar(espera=True)  # teto esgotado: volta para o dono sem chamar o claude
+            # agenda: `agendar` liga o despacho; o tique abre pedido sem plano, com teto, e despacha; nunca roda duas vezes o mesmo horário
+            (proj / ".claude" / "quadro.json").write_text('{"projeto": "p"}', encoding="utf-8")
+            q = Quadro()
+            for ruim in (lambda: q.agendar("p-dev", "toda hora", "t", "x", 1.0), lambda: q.agendar("p-dev", "diario 08:00", "t", "x", 0),
+                         lambda: q.agendar("p-dev", "diario 08:00", "t", "x", 1.0, "nunca"), lambda: q.agendar("outro", "diario 08:00", "t", "x", 1.0),
+                         lambda: q.desagendar(1)):  # fmt: skip
+                try:
+                    ruim()
+                except Recusa as r:
+                    assert r.codigo == 2
+                else:
+                    raise AssertionError("agenda aceitou entrada ruim")
+            assert principal(["agendar", "p-dev", "diario 25:00", "t", "x"]) == 2 and principal(["agendar", "p-dev", "diario 08:00", "t", "x", "--teto"]) == 2
+            assert q.agendar("p-dev", "diario 08:00", "Resumo", "faça o resumo", 0.5) == 1 and q.despacho
+            assert json.loads((proj / ".claude" / "quadro.json").read_text(encoding="utf-8"))["despacho"] is True
+            assert q.agendar("p-dev", "diario 08:00", "Atrasado", "x", 0.5, "proximo") == 2 and q.agendar("p-dev", "a-cada 1h", "Pontual", "y", 0.5, "proximo") == 3
+            n0 = len(log())
+            ks = q.tique(seg, espera=True)  # 2 h depois das 08:00: o `ao_ligar` roda, o `proximo` não; o das 10:00 roda
+            assert [q._ler(x)["titulo"] for x in ks] == ["Resumo", "Pontual"] and len(log()) == n0 + 2
+            assert "NÃO escreva código" not in log()[-2][1] and log()[-2][log()[-2].index("--max-budget-usd") + 1] == "0.50" and q._ler(ks[0])["coluna"] == COLUNAS[0]
+            assert [it["ultima"] for it in q._agenda()] == ["2026-12-14T08:00", "2026-12-14T08:00", "2026-12-14T10:00"]
+            assert q.tique(seg, espera=True) == [] and q.tique(seg + timedelta(minutes=15), espera=True) == [] and len(log()) == n0 + 2  # não roda duas vezes
+            assert [q._ler(x)["titulo"] for x in q.tique(datetime(2026, 12, 14, 11, 20), espera=True)] == ["Pontual"]  # 20 min de atraso: ainda roda
+            assert q.tique(datetime(2026, 12, 14, 13, 30), espera=True) == [] and q._agenda()[2]["ultima"] == "2026-12-14T13:00"  # 30 min: só marca
+            assert [q._ler(x)["titulo"] for x in q.tique(datetime(2026, 12, 17, 9, 30), espera=True)] == ["Resumo"]  # 3 dias desligado: uma execução
+            q.desagendar(3)
+            assert [q._ler(x)["titulo"] for x in q.tique(datetime(2026, 12, 18, 8, 5), espera=True)] == ["Resumo", "Atrasado"]
+            ks = []
+            fios = [threading.Thread(target=lambda: ks.extend(q.tique(datetime(2026, 12, 19, 8, 1), espera=True))) for _ in range(2)]
+            for f in fios:
+                f.start()
+            for f in fios:
+                f.join()
+            assert sorted(q._ler(x)["titulo"] for x in ks) == ["Atrasado", "Resumo"]  # dois tiques ao mesmo tempo: cada horário uma vez só
+            assert len(q.agenda(seg)) == 2 and "próxima: 2026-12-14 08:00" not in q.agenda(seg)[0] and "próxima: 2026-12-15 08:00" in q.agenda(seg)[0]
+            assert q.quebrados() == [] and "agenda" not in [c["chave"] for c in q.cards()]
             os.environ["KIT_DESPACHO"] = "1"
             assert principal(["comentar", k, "eu mesmo aprovo"]) == 2 and principal(["responder", d1, "1"]) == 2
             try:
@@ -3197,6 +3370,27 @@ def principal(args: list[str]) -> int:
                 raise Recusa(2, "quadro: --teto é um número em dólares") from None
             chave = quadro.pedir(args[1], args[2], args[3], op["modelo"], op["esforco"], teto, "--env" in resto, "--sem-plano" not in resto)
             print(f"pedido aberto: [{chave}] para {args[1]}. Ele roda quando o quadro despachar (`servir` ligado, ou `despachar`).")
+        elif args[0] in ("agendar", "desagendar", "tique") and os.environ.get("KIT_DESPACHO"):
+            raise Recusa(2, f"quadro: `{args[0]}` é do humano")
+        elif args[0] == "agendar":
+            resto, op = args[5:], {"teto": str(quadro.teto or 1.0), "perdido": "ao_ligar"}
+            if len(resto) % 2 or any(resto[i][2:] not in op or not resto[i].startswith("--") for i in range(0, len(resto), 2)):
+                raise Recusa(2, "quadro: agendar <agente> \"<quando>\" <título> <pedido> [--teto US$] [--perdido ao_ligar|proximo]")
+            op.update({resto[i][2:]: resto[i + 1] for i in range(0, len(resto), 2)})
+            try:
+                teto = float(op["teto"])
+            except ValueError:
+                raise Recusa(2, "quadro: --teto é um número em dólares") from None
+            n = quadro.agendar(args[1], args[2], args[3], args[4], teto, op["perdido"])
+            print(f"agendado (item {n}). Ele roda quando o agendador do sistema chamar `tique` (guia 07). Veja com `agenda`.")
+        elif args[0] == "agenda":
+            print("\n".join(quadro.agenda()) or "(agenda vazia)")
+        elif args[0] == "desagendar":
+            item = quadro.desagendar(int(args[1]))
+            print(f"tirei da agenda: {item.get('agente')} · {item.get('quando')} · {item.get('titulo')}")
+        elif args[0] == "tique":
+            chaves = quadro.tique()
+            print(f"tique: {len(chaves)} pedido(s) da agenda aberto(s){': ' + ', '.join(chaves) if chaves else ''}")
         elif args[0] == "despachar":
             print(f"despachar: {quadro.despachar()} execução(ões) iniciada(s) em segundo plano")
         elif args[0] == "_executar":

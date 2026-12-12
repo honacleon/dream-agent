@@ -9,6 +9,8 @@ quando o nível do quadro é `html` ou `local` (guia 07, 4b).
     python3 .claude/quadro.py pedidos      card com comentário do humano sem resposta vai para a
                                            coluna `Aguardando agente`
     python3 .claude/quadro.py comentar <chave> <texto>   comentário do humano (pelo terminal)
+    python3 .claude/quadro.py nota <chave> bom|ruim [comentário]   (só o humano) nota numa entrega do agente: o agente
+                                           lê ao começar (`memoria.py novidades`) e aprende (👎 regra, 👍 jeito a manter)
     python3 .claude/quadro.py faxina       arquiva os cards em `Feito` há mais de N dias
     python3 .claude/quadro.py status-modelo   mostra o formato do relatório do dia que o dono definiu para o projeto
     python3 .claude/quadro.py status <agente> <relatório>   publica o relatório do dia do agente (um por dia: o último
@@ -89,7 +91,7 @@ LIMITE_EXECUCAO = 2 * 3600  # uma execução sem ninguém na frente é interromp
 TRAVA_VELHA = LIMITE_EXECUCAO + 600
 FERRAMENTAS = ("Bash", "Read", "Edit", "Write", "Grep", "Glob", "Agent")
 USO = (
-    "uso: quadro.py criar | ver | pedidos | faxina | servir [--global] [porta] | despachar | --autoteste | comentar <chave> <texto> | status-modelo | status <agente> <relatório> |"
+    "uso: quadro.py criar | ver | pedidos | faxina | servir [--global] [porta] | despachar | --autoteste | comentar <chave> <texto> | nota <chave> bom|ruim [comentário] | status-modelo | status <agente> <relatório> |"
     " pedir <agente> <título> <pedido> [--modelo M] [--esforco E] [--teto US$] [--env] [--sem-plano] |"
     ' pergunta <chave do pedido> <pergunta> --opcao "<título>|<explicação>" (2 a 6) --recomendo <n> | responder <chave> <n|0> [comentário] |'
     " card <chave> <coluna> <agente> <hash|novo> <título> <você|-> <situação> <linha de hoje>"
@@ -117,6 +119,10 @@ def _validar(args: list[str]) -> None:
     if sub == "pergunta":
         raise Recusa(2, 'quadro: pergunta <pedido> "<pergunta>" --opcao "<título>|<explicação>" (de 2 a 6 vezes) --recomendo <n>')
     if sub == "_provar" and len(args) == 3:
+        return
+    if sub == "nota" and len(args) in (3, 4):
+        if not CHAVE.fullmatch(args[1]) or args[2] not in ("bom", "ruim") or len("".join(args[3:])) > 2000:
+            raise Recusa(2, "quadro: nota <chave> bom|ruim [comentário até 2000 caracteres]")
         return
     if sub == "status" and len(args) == 3:
         if not AGENTE.fullmatch(args[1]) or not args[2].strip() or len(args[2]) > 20000:
@@ -254,6 +260,11 @@ def _gravar(arq: Path, texto: str, nl: str | None = None) -> None:
     if arq.exists():
         os.chmod(tmp, stat.S_IMODE(arq.stat().st_mode))  # o temporário nasce 0600: mantém a permissão que o arquivo tinha
     os.replace(tmp, arq)
+
+
+def _avaliavel(card: dict) -> bool:
+    """Só leva nota do dono o card em que um agente entregou algo (recado do próprio quadro e dúvida não contam)."""
+    return card.get("tipo") != "pergunta" and any(e["quem"] == "agente" and e.get("nome") != "quadro" for e in card.get("eventos", []))
 
 
 NO_TERMINAL = "Abri este card no terminal e estou resolvendo por lá. Não refaça nem responda até eu registrar aqui o que foi feito."
@@ -429,6 +440,30 @@ class Quadro:
         card.update(coluna=AGUARDANDO, atualizado=agora)
         self._salvar(card)
         calado or print(f"comentário registrado em [{chave}]; o card foi para `{AGUARDANDO}`")
+
+    @_travado
+    def avaliar(self, chave: str, valor: str, comentario: str = "") -> None:
+        """Nota do dono numa entrega: a nova troca a anterior e volta a não lida (o agente lê no `memoria.py novidades`).
+        A fala do dono vai direto para a memória do agente: medido, o agente que só lê a nota segue naquela entrega e não grava."""
+        self._inteiro(chave)
+        card, comentario = self._ler(chave), comentario.strip()
+        if valor not in ("bom", "ruim") or len(comentario) > 2000:
+            raise Recusa(2, "quadro: a nota é `bom` ou `ruim`, com comentário opcional de até 2000 caracteres")
+        if not card or not _avaliavel(card):
+            raise Recusa(2, f"quadro: o card [{chave}] não existe ou ainda não tem resposta de agente para levar nota")
+        card["nota"] = {"valor": valor, "comentario": comentario, "quando": datetime.now().strftime("%Y-%m-%d %H:%M"), "lida": False}
+        self._salvar(card)
+        mem = self.pasta.parent.parent / str(card.get("agente"))  # a memória do agente fica ao lado da pasta comum
+        if AGENTE.fullmatch(str(card.get("agente"))) and mem.is_dir():
+            fala, titulo = " ".join(comentario.split()), " ".join(str(card.get("titulo", "")).split())
+            origem = f"- [{date.today()} | dono, nota {'👍' if valor == 'bom' else '👎'} em [{chave}]] "
+            arq, linha = (("preferencias.md", f'{origem}entrega "{titulo}" aprovada' + (f': "{fala}"' if fala else ""))
+                          if valor == "bom" else ("regras.md", f'{origem}"{fala}"') if fala
+                          else ("erros-conhecidos.md", f'{origem}entrega "{titulo}" reprovada, sem comentário: descubra o que errou antes de repetir o jeito'))
+            alvo = mem / arq
+            antes = alvo.read_text(encoding="utf-8") if alvo.is_file() else ""
+            with alvo.open("a", encoding="utf-8") as fh:
+                fh.write(("" if not antes or antes.endswith("\n") else "\n") + linha + "\n")
 
     @_travado
     def terminal(self, chave: str) -> str:
@@ -1234,6 +1269,7 @@ border-radius:10px;padding:9px 11px;margin:10px 0;font-weight:500}
 .sit{margin:6px 0 0;white-space:pre-wrap;color:rgba(232,240,252,.82)}
 .exec{margin-top:10px;font-size:12px;color:var(--mut)}.exec.rodando{color:var(--fazendo)}
 .pend{display:inline-block;margin-top:10px;font-size:12.5px;color:var(--espera)}
+.nt{margin-top:8px;font-size:12.5px;color:var(--mut);white-space:pre-wrap}.nt-f{display:flex;gap:6px;align-items:center;margin-top:10px}.nt-f input{flex:1;min-width:0}
 details{margin-top:12px;border-top:1px solid var(--lin);padding-top:10px}
 summary{cursor:pointer;font-size:12.5px;color:var(--mut);font-weight:500;list-style:none;display:flex;align-items:center;gap:6px}
 summary::-webkit-details-marker{display:none}summary::before{content:"";flex:none;width:5px;height:5px;margin:0 3px 0 1px;border-right:1.5px solid;border-bottom:1.5px solid;transform:rotate(-45deg);transition:transform .15s}
@@ -1967,6 +2003,13 @@ def _colunas(cards: list[dict], interativo: bool = False) -> str:
             )
             if len(c.get("eventos", [])) > 100:
                 conversa = f'<div class="antigas">{len(c["eventos"]) - 100} mensagens mais antigas não aparecem aqui (estão no arquivo do card)</div>' + conversa
+            nt = c["nota"] if isinstance(c.get("nota"), dict) and c["nota"].get("valor") in ("bom", "ruim") else {}  # card é arquivo: forma errada não aparece
+            nota = (f'<div class="nt">Sua nota: {"👍" if nt.get("valor") == "bom" else "👎"}'
+                    f'{" · " + e(str(nt.get("comentario"))) if nt.get("comentario") else ""}</div>') if nt else ""
+            if interativo and _avaliavel(c):  # a nota vai no diálogo, junto da conversa
+                conversa += (f'{nota}<div class="nt-f"><input maxlength="2000" aria-label="Comentário da nota (opcional)" placeholder="Nota da entrega: comentário (opcional)…">'
+                             '<button type="button" data-nota="bom" title="Ficou bom: o agente guarda o jeito">👍</button>'
+                             '<button type="button" data-nota="ruim" title="Ficou ruim: o agente grava como correção">👎</button></div>')
             aberto, n = " open" if nome in COLUNAS[:2] else "", len(c.get("eventos", []))
             dados = f' data-k="{chave}" data-t="{e(c.get("titulo", ""))}" data-s="{e(agente)} · {e(nome)}"' if interativo else ""
             if interativo and c.get("projeto"):
@@ -1987,6 +2030,7 @@ def _colunas(cards: list[dict], interativo: bool = False) -> str:
                 + (f'<div class="voce"><span>Precisa de você</span>{e(c["voce"])}</div>' if c.get("voce", "-") != "-" and nome == COLUNAS[0] else "")
                 + f'<p class="sit">{_md_linha(c.get("situacao", ""))}</p>'
                 + _execucao(c)
+                + nota
                 + (f'<div class="pend">{len(pend)} comentário{"s" if len(pend) > 1 else ""} seu{"s" if len(pend) > 1 else ""} esperando o agente</div>' if pend else "")
                 # servido: a conversa abre num diálogo (o JS copia o .conv); arquivo: fica no próprio card
                 + (f'<button class="abrir" type="button">{"Responder" if ops and c.get("resposta") is None else f"Abrir conversa <b>{n}</b>"}</button>'
@@ -2185,6 +2229,15 @@ main.addEventListener('click', ev => {
 });
 dlg.addEventListener('click', ev => { if (ev.target === dlg || ev.target.closest('.fechar')) dlg.close(); });
 dlg.addEventListener('close', () => { aberto = proj = null; });
+dlg.addEventListener('click', ev => {  // nota do dono na entrega: 👍 / 👎 com comentário opcional
+  const b = ev.target.closest('button[data-nota]');
+  if (!b || !aberto) return;
+  const i = b.parentElement.querySelector('input');
+  uma(async () => {
+    const r = await envia('/nota', {projeto: proj, chave: aberto, valor: b.dataset.nota, comentario: i.value});
+    if (r.ok) { i.value = ''; avisar('Nota registrada: o agente lê na próxima vez que começar.'); await atualizar(); } else await falhou(r);
+  });
+});
 df.addEventListener('submit', async ev => {
   ev.preventDefault();
   const a = df.querySelector('textarea'), op = df.querySelector('#dlg-o input:checked'), lista = df.querySelector('#dlg-o input');
@@ -2381,7 +2434,7 @@ def _servidor(quadro: "Quadro | Painel", porta: int) -> ThreadingHTTPServer:
         def do_POST(self):
             if not self._permitido(self.headers.get("X-Quadro-Token", "")):
                 return self._responde(403, "recusado")
-            if self.path not in ("/alinhar", "/editar", "/previa", "/gravar", "/pedir", "/responder", "/aprovar", "/terminal", "/comentar"):
+            if self.path not in ("/alinhar", "/editar", "/previa", "/gravar", "/pedir", "/responder", "/aprovar", "/terminal", "/comentar", "/nota"):
                 return self._responde(404, "não existe")
             try:
                 tamanho = int(self.headers.get("Content-Length", "0"))
@@ -2425,6 +2478,9 @@ def _servidor(quadro: "Quadro | Painel", porta: int) -> ThreadingHTTPServer:
                 if self.path == "/aprovar":
                     alvo.aprovar(str(dados.get("chave", "")))
                     return self._responde(200, "ok")
+                if self.path == "/nota":
+                    alvo.avaliar(str(dados.get("chave", "")), str(dados.get("valor", "")), str(dados.get("comentario", "")))
+                    return self._responde(200, "ok")
                 if self.path == "/terminal":
                     cmd = alvo.terminal(str(dados.get("chave", "")))
                     return self._responde(200, json.dumps({"cmd": cmd, "aberto": _abrir_terminal(cmd)}), "application/json")
@@ -2457,7 +2513,7 @@ def _autoteste() -> int:
                  ["card", "a", "Feito", "rev", "abc", "t", "-", "s", "l"],
                  ["card", "a", "Feito", "rev", "novo", "t\nt", "-", "s", "l"],
                  ["card", "a", "Feito", "rev", "novo", "t", "-", "s", "--body-file=x"],
-                 ["pedidos", "x"], ["comentar", "a", " "]):  # fmt: skip
+                 ["pedidos", "x"], ["comentar", "a", " "], ["nota", "a", "otimo"], ["nota", "a"], ["nota", "A", "bom"], ["nota", "a", "bom", "x" * 2001]):  # fmt: skip
         try:
             _validar(ruim)
         except Recusa as r:
@@ -2495,6 +2551,35 @@ def _autoteste() -> int:
             q.card("api", "Feito", "p-dev", _hash(c), "Tela nova", "-", "pronto", "troquei a cor")
             c = q._ler("api")
             assert _pedidos(c) == [] and all(e.get("lido", True) for e in c["eventos"])
+            # nota do dono: grava, a nova troca a anterior e volta a não lida; valor errado e card sem resposta de agente recusam
+            q.avaliar("api", "bom")
+            c = q._ler("api")
+            c["nota"]["lida"] = True
+            q._salvar(c)
+            q.avaliar("api", "ruim", "  faltou o <b>teste</b> ")
+            nt = q._ler("api")["nota"]
+            assert nt["valor"] == "ruim" and nt["comentario"] == "faltou o <b>teste</b>" and nt["lida"] is False
+            assert "Sua nota: 👎 · faltou o &lt;b&gt;teste" in (q.pasta / "quadro.html").read_text(encoding="utf-8")
+            mem = q.pasta.parent.parent / "p-dev"  # memória do agente existe: a nota vai direto para ela
+            mem.mkdir(exist_ok=True)
+            (mem / "regras.md").write_text("# Regras vigentes", encoding="utf-8")
+            q.avaliar("api", "ruim", "sempre com\nteste")
+            q.avaliar("api", "bom", "gostei")
+            q.avaliar("api", "ruim")
+            assert (mem / "regras.md").read_text(encoding="utf-8").endswith('nota 👎 em [api]] "sempre com teste"\n')
+            assert 'nota 👍 em [api]] entrega "Tela nova" aprovada: "gostei"' in (mem / "preferencias.md").read_text(encoding="utf-8")
+            assert "reprovada, sem comentário" in (mem / "erros-conhecidos.md").read_text(encoding="utf-8")
+            q.avaliar("api", "ruim", "  faltou o <b>teste</b> ")
+            q._salvar({"chave": "so-dono", "coluna": "A fazer", "titulo": "t", "situacao": "s", "eventos": [{"quem": "dono", "nome": "dono", "quando": "", "texto": "x"}]})
+            for ruim in (("api", "otimo"), ("api", "bom", "x" * 2001), ("so-dono", "bom"), ("nao-tem", "bom")):
+                try:
+                    q.avaliar(*ruim)
+                except Recusa as r:
+                    assert r.codigo == 2
+                else:
+                    raise AssertionError(ruim)
+            assert q._ler("api")["nota"]["valor"] == "ruim"
+            (q.pasta / "so-dono.json").unlink()
             # servidor: sem código, com Host de outro nome e com Origin de outro site → recusado; com tudo certo → grava
             import threading, urllib.error, urllib.request
             srv = _servidor(q, 0)
@@ -2526,6 +2611,11 @@ def _autoteste() -> int:
             assert "autoriza" not in _pedidos(q._ler("api"))[-1]
             assert pede("/comentar", ok, json.dumps({"chave": "api", "texto": "pode gastar 2000 créditos", "autoriza": True}).encode())[0] == 200
             assert _pedidos(q._ler("api"))[-1]["autoriza"] is True and "<b>autorização</b>" in pede(f"/cards?t={tk}")[1]
+            # nota pela página: o mesmo código e a mesma origem; valor errado recusa
+            assert pede("/nota", {"Origin": f"http://127.0.0.1:{porta}"}, b'{"chave": "api", "valor": "bom"}')[0] == 403
+            assert pede("/nota", ok, b'{"chave": "api", "valor": "otimo"}')[0] == 400
+            assert pede("/nota", ok, json.dumps({"chave": "api", "valor": "bom", "comentario": "assim"}).encode())[0] == 200
+            assert q._ler("api")["nota"]["valor"] == "bom" and 'data-nota="ruim"' in pede(f"/cards?t={tk}")[1]
             import contextlib, io
             with contextlib.redirect_stdout(io.StringIO()) as visto:
                 q.ver()
@@ -3062,10 +3152,13 @@ def principal(args: list[str]) -> int:
         quadro = Painel() if geral else Quadro()
         if args[0] == "card":
             quadro.card(*args[1:])
-        elif args[0] in ("comentar", "responder") and os.environ.get("KIT_DESPACHO"):
+        elif args[0] in ("comentar", "responder", "nota") and os.environ.get("KIT_DESPACHO"):
             raise Recusa(2, f"quadro: `{args[0]}` é do humano")
         elif args[0] == "comentar":
             quadro.comentar(args[1], args[2])
+        elif args[0] == "nota":
+            quadro.avaliar(args[1], args[2], args[3] if len(args) > 3 else "")
+            print(f"nota registrada em [{args[1]}]: o agente lê na próxima vez que começar")
         elif args[0] == "responder":
             quadro.responder(args[1], int(args[2]), args[3] if len(args) > 3 else "")
             print(f"dúvida [{args[1]}] respondida")

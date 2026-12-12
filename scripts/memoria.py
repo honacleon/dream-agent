@@ -224,6 +224,47 @@ def dono_disse(desde, comum):
         return falas_do_dono("\n".join(p.read_text(encoding="utf-8", errors="replace") for p in sorted(Path(tmp).glob("digest-*.md"))), desde)
 
 
+def notas_do_dono(agente, comum):
+    """Notas do dono (👍/👎 no quadro local) nas entregas deste agente ainda não lidas: imprime e marca como lidas."""
+    quadro = comum / "quadro"
+    if not quadro.is_dir():
+        return
+    trava, fim = quadro / ".exec-+escrita.lock", time.monotonic() + 10   # a mesma trava do quadro.py: não atropela o painel
+    while True:
+        try:
+            trava.mkdir()
+            break
+        except FileExistsError:
+            try:
+                if time.time() - trava.stat().st_mtime > 8:   # quem segurava morreu no meio (mesma regra do quadro.py)
+                    trava.rmdir()
+                    continue
+            except OSError:
+                pass
+            if time.monotonic() > fim:
+                return   # quadro ocupado: as notas continuam não lidas e aparecem na próxima vez
+            time.sleep(0.05)
+    try:
+        achadas = []
+        for arq in sorted(quadro.glob("*.json")):
+            card = le_json(arq)
+            nt = card.get("nota")
+            if card.get("agente") == agente and isinstance(nt, dict) and nt.get("lida") is False and nt.get("valor") in ("bom", "ruim"):
+                coment = " ".join(str(nt.get("comentario") or "").split())
+                achadas.append((arq, card, f'- [{arq.stem}] "{" ".join(str(card.get("titulo", "")).split())}": {"👍" if nt["valor"] == "bom" else "👎"}'
+                                           + (f' "{coment}"' if coment else "") + f' ({nt.get("quando", "?")})'))
+        if achadas:
+            print(f"== Notas do dono nas suas entregas ({len(achadas)}). O quadro já gravou cada uma na sua memória, com as palavras dele "
+                  "(👎 com comentário → regras.md; 👎 sem comentário → erros-conhecidos.md; 👍 → preferencias.md). Vale a partir desta "
+                  "tarefa. Se a regra nova muda uma antiga, mesmo só em parte, reescreva numa regra só e mande a antiga para arquivo/.")
+            print("\n".join(l for _, _, l in achadas), flush=True)
+        for arq, card, _ in achadas:   # só depois de impressas
+            card["nota"]["lida"] = True
+            grava_json(arq, card)
+    finally:
+        trava.rmdir()
+
+
 # ── comandos ──
 def novidades(agente, projeto, escopo):
     mem, comum, raiz = base(escopo) / agente, pasta_comum(projeto, escopo), raiz_trabalho()
@@ -256,6 +297,7 @@ def novidades(agente, projeto, escopo):
               "preferência ou mudança de ideia sobre a sua área: grave agora na sua memória, com as palavras dele e a data "
               "(regra que muda outra, mesmo só em parte: reescreva numa regra só, a antiga vai para arquivo/ e a nova entra datada; nunca deixe duas regras vigentes sobre o mesmo assunto; não pergunte de novo o que ele já disse).")
         print("\n".join(falas[-20:]))
+    notas_do_dono(agente, comum)
     n_regras = sum(l.startswith("- ") for p in (mem / "regras.md", comum / "regras.md") if p.is_file()
                    for l in p.read_text(encoding="utf-8", errors="replace").splitlines())
     if n_regras:
@@ -523,10 +565,28 @@ def autoteste():
         import io, contextlib
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
+            notas_do_dono("p-a", comum)   # sem pasta do quadro: nada
+        confere("notas do dono: sem quadro não mostra nada", buf.getvalue() == "")
+        (comum / "quadro").mkdir()
+        nota = lambda v, lida=False: {"valor": v, "comentario": "faltou\n o teste", "quando": "2026-12-12 10:00", "lida": lida}
+        for ch, ag, nt in (("c-ruim", "p-a", nota("ruim")), ("c-bom", "p-a", nota("bom")), ("c-lida", "p-a", nota("ruim", True)), ("c-outro", "p-b", nota("ruim"))):
+            grava_json(comum / "quadro" / f"{ch}.json", {"chave": ch, "agente": ag, "titulo": f"Entrega {ch}", "nota": nt, "eventos": []})
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
             novidades("p-a", "p", "user")
         saida = buf.getvalue()
         confere("novidades conta todos os commits desde o marcador (30)", "30 commit(s) novos" in saida)
         confere("novidades mostra o mural dos outros agentes", "troquei o cliente HTTP; timeout antigo quebrava" in saida)
+        confere("novidades mostra as notas não lidas deste agente, com o comentário do dono",
+                "== Notas do dono nas suas entregas (2)" in saida and '"Entrega c-ruim": 👎 "faltou o teste"' in saida and "c-bom" in saida
+                and "c-lida" not in saida and "c-outro" not in saida and "preferencias.md" in saida)
+        confere("notas do dono: marcadas como lidas, a do outro agente não", le_json(comum / "quadro/c-ruim.json")["nota"]["lida"] is True
+                and le_json(comum / "quadro/c-outro.json")["nota"]["lida"] is False and not (comum / "quadro/.exec-+escrita.lock").exists())
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            notas_do_dono("p-a", comum)
+        confere("notas do dono: aparecem uma vez só", buf.getvalue() == "")
+        for f in (comum / "quadro").glob("c-*.json"): f.unlink()
         # regra de vencimento
         grava_json(comum / "dreaming.json", {"kit": "", "ultima": "2026-01-10"})
         d = lambda s: dt.date.fromisoformat(s)

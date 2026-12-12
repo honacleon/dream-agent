@@ -39,7 +39,7 @@ Se não estiver claro se o agente foi feito pelo kit: procure a marca `<!-- cria
 | 4 | Entrevista | `guias/03-entrevista.md` | Ficha completa e aprovada |
 | 5 | Autonomia | `guias/04-autonomia.md` | Política verde/amarelo/laranja/vermelho + limites de gasto |
 | 6 | Gerar arquivos | `guias/07-checklist.md` (seção "Gerar") + `templates/` + `guias/05-memoria.md` | Agente (a primeira escrita: negada, pare sem criar mais nada), memória semeada, guarda, configs |
-| 7 | Validar e entregar | `guias/07-checklist.md` | Checklist passado + resumo de uso |
+| 7 | Validar e entregar | `guias/07-checklist.md` | Checklist passado + ensaio (o agente trabalha uma vez sem mudar nada) + resumo de uso |
 
 ### Fase 3: hipótese antes de perguntar
 Com o retrato do projeto e os achados do histórico, preencha `templates/ficha.md` com o seu melhor palpite **para cada campo**. A entrevista serve para o usuário **confirmar ou corrigir** palpites, não para responder do zero. Pergunta boa: "Vi no histórico que você proibiu X em 12/out. Mantenho como regra do agente?". Pergunta ruim: "Quais regras o agente deve seguir?".

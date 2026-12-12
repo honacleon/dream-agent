@@ -8,7 +8,7 @@
     {
       "name": "criar-agente",
       "source": "./",
-      "version": "0.0.0",
+      "version": "0.1.0",
       "description": "Cria agentes do Claude Code sob medida para o seu projeto, com memória que não se perde, regras aprendidas do seu histórico e travas contra ações destrutivas.",
       "author": {
         "name": "honacleon"

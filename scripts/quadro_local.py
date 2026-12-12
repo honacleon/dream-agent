@@ -443,7 +443,8 @@ class Quadro:
 
     @_travado
     def avaliar(self, chave: str, valor: str, comentario: str = "") -> None:
-        """Nota do dono numa entrega: a nova troca a anterior e volta a não lida (o agente lê no `memoria.py novidades`)."""
+        """Nota do dono numa entrega: a nova troca a anterior e volta a não lida (o agente lê no `memoria.py novidades`).
+        A fala do dono vai direto para a memória do agente: medido, o agente que só lê a nota segue naquela entrega e não grava."""
         self._inteiro(chave)
         card, comentario = self._ler(chave), comentario.strip()
         if valor not in ("bom", "ruim") or len(comentario) > 2000:
@@ -452,6 +453,17 @@ class Quadro:
             raise Recusa(2, f"quadro: o card [{chave}] não existe ou ainda não tem resposta de agente para levar nota")
         card["nota"] = {"valor": valor, "comentario": comentario, "quando": datetime.now().strftime("%Y-%m-%d %H:%M"), "lida": False}
         self._salvar(card)
+        mem = self.pasta.parent.parent / str(card.get("agente"))  # a memória do agente fica ao lado da pasta comum
+        if AGENTE.fullmatch(str(card.get("agente"))) and mem.is_dir():
+            fala, titulo = " ".join(comentario.split()), " ".join(str(card.get("titulo", "")).split())
+            origem = f"- [{date.today()} | dono, nota {'👍' if valor == 'bom' else '👎'} em [{chave}]] "
+            arq, linha = (("preferencias.md", f'{origem}entrega "{titulo}" aprovada' + (f': "{fala}"' if fala else ""))
+                          if valor == "bom" else ("regras.md", f'{origem}"{fala}"') if fala
+                          else ("erros-conhecidos.md", f'{origem}entrega "{titulo}" reprovada, sem comentário: descubra o que errou antes de repetir o jeito'))
+            alvo = mem / arq
+            antes = alvo.read_text(encoding="utf-8") if alvo.is_file() else ""
+            with alvo.open("a", encoding="utf-8") as fh:
+                fh.write(("" if not antes or antes.endswith("\n") else "\n") + linha + "\n")
 
     @_travado
     def terminal(self, chave: str) -> str:
@@ -2548,6 +2560,16 @@ def _autoteste() -> int:
             nt = q._ler("api")["nota"]
             assert nt["valor"] == "ruim" and nt["comentario"] == "faltou o <b>teste</b>" and nt["lida"] is False
             assert "Sua nota: 👎 · faltou o &lt;b&gt;teste" in (q.pasta / "quadro.html").read_text(encoding="utf-8")
+            mem = q.pasta.parent.parent / "p-dev"  # memória do agente existe: a nota vai direto para ela
+            mem.mkdir(exist_ok=True)
+            (mem / "regras.md").write_text("# Regras vigentes", encoding="utf-8")
+            q.avaliar("api", "ruim", "sempre com\nteste")
+            q.avaliar("api", "bom", "gostei")
+            q.avaliar("api", "ruim")
+            assert (mem / "regras.md").read_text(encoding="utf-8").endswith('nota 👎 em [api]] "sempre com teste"\n')
+            assert 'nota 👍 em [api]] entrega "Tela nova" aprovada: "gostei"' in (mem / "preferencias.md").read_text(encoding="utf-8")
+            assert "reprovada, sem comentário" in (mem / "erros-conhecidos.md").read_text(encoding="utf-8")
+            q.avaliar("api", "ruim", "  faltou o <b>teste</b> ")
             q._salvar({"chave": "so-dono", "coluna": "A fazer", "titulo": "t", "situacao": "s", "eventos": [{"quem": "dono", "nome": "dono", "quando": "", "texto": "x"}]})
             for ruim in (("api", "otimo"), ("api", "bom", "x" * 2001), ("so-dono", "bom"), ("nao-tem", "bom")):
                 try:

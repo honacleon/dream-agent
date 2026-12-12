@@ -254,8 +254,9 @@ def notas_do_dono(agente, comum):
                 achadas.append((arq, card, f'- [{arq.stem}] "{" ".join(str(card.get("titulo", "")).split())}": {"👍" if nt["valor"] == "bom" else "👎"}'
                                            + (f' "{coment}"' if coment else "") + f' ({nt.get("quando", "?")})'))
         if achadas:
-            print(f"== Notas do dono nas suas entregas ({len(achadas)}). 👎 = correção dele: grave agora como regra na sua memória, com "
-                  "as palavras dele e a data (mesmo jeito das falas do dono). 👍 = jeito que deu certo: grave em preferencias.md para manter.")
+            print(f"== Notas do dono nas suas entregas ({len(achadas)}). O quadro já gravou cada uma na sua memória, com as palavras dele "
+                  "(👎 com comentário → regras.md; 👎 sem comentário → erros-conhecidos.md; 👍 → preferencias.md). Vale a partir desta "
+                  "tarefa. Se a regra nova muda uma antiga, mesmo só em parte, reescreva numa regra só e mande a antiga para arquivo/.")
             print("\n".join(l for _, _, l in achadas), flush=True)
         for arq, card, _ in achadas:   # só depois de impressas
             card["nota"]["lida"] = True

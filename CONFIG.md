@@ -31,6 +31,7 @@
 
 ## Entrevista
 - `entrevista.perguntas_por_rodada`: **4**: máximo de perguntas por rodada.
+- `entrevista.ensaio`: **sim**: depois de criar, o agente faz um ensaio curto (só lê e diz o que faria, sem mudar nada; até US$ 0,50) para você ver o jeito dele antes do primeiro trabalho de verdade e corrigir o que não gostar. `nao` = sem ensaio.
 - `entrevista.modo`: **perguntar**: `perguntar` = logo depois de "por que você está criando este agente?", o kit pergunta quão específico você quer ser: Normal (`detalhado`), Muito (`ate_eu_parar`) ou Pouco (`simples`); um valor fixo pula essa pergunta; `detalhado` = abre com "por que você está criando este agente?" e segue com até 16 perguntas sobre o agente (para que serve, quando e como age, com que liberdade, regras e jeito de falar); nada técnico vira pergunta, aparece só no resumo para você aprovar; `simples` = rápido: duas perguntas (o que o agente faz e as regras do projeto) e um resumo do resto para você aprovar antes de criar; `so_obrigatorias` = pergunta cada assunto obrigatório (autonomia, nome, memória, quadro…); `ate_eu_parar` = segue com perguntas sobre o agente até você dizer chega (nada técnico).
 
 ## Memória

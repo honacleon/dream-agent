@@ -7,11 +7,32 @@ O usuário quer ser perguntado **até não aguentar mais**, mas cada pergunta te
 - Em cada pergunta: opção recomendada primeiro, com o porquê ("visto em 3 sessões", "padrão do projeto").
 - Em **toda** rodada, inclua uma saída: "Já está bom, pode criar com os palpites para o resto".
 - Ordem: o que muda a natureza do agente primeiro (objetivo, autonomia, custo se o projeto tiver), detalhes depois.
-- Pare quando o usuário pedir. Fora isso, siga `entrevista.modo`: `simples` (seção abaixo, o padrão de fábrica); `so_obrigatorias` para quando as obrigatórias estiverem confirmadas; `ate_eu_parar` continua com as importantes e opcionais.
+- Pare quando o usuário pedir. Fora isso, siga `entrevista.modo`: `perguntar` (o padrão de fábrica: a 2ª pergunta da abertura escolhe entre os três abaixo); `detalhado` (seção abaixo); `simples` (rápido: duas perguntas e um resumo; também quando o usuário pede "crie rápido"); `so_obrigatorias` para quando as obrigatórias estiverem confirmadas; `ate_eu_parar` continua com as importantes e opcionais.
 - Anote cada resposta na ficha (`templates/ficha.md`) na hora.
 
-## Modo `simples`
-Para quem quer o agente sem conhecer o kit: **duas perguntas e um resumo**, nesta ordem. Nada mais vira pergunta.
+## Abertura (todos os modos): duas perguntas, numa rodada só
+1. **"Por que você está criando este agente? Compartilhe o máximo de detalhes."** Texto livre. Escreva exatamente esta frase, sem trocar palavras e sem nada depois dela: nem lista de dicas, nem exemplos de resposta, nem opções (dica direciona a resposta e tira o que ele diria com as palavras dele). O que você já leu do projeto pode vir **antes**, em até 3 linhas. Se o pedido já contou o porquê com detalhe (a dor, o que quer parar de fazer, o que espera), não pergunte: repita em uma linha o que entendeu. A resposta vai para a ficha ("Por que") e para a seção `## Missão` do agente **com as palavras do usuário**; é dela que saem os palpites das rodadas seguintes.
+2. **"Quão específico você gostaria de ser nas configurações do agente?"** (só se `entrevista.modo` = `perguntar`; com um modo fixo, siga-o sem perguntar). Opções, nesta ordem:
+   - **Normal (Recomendado)**: até 16 perguntas sobre o agente → modo `detalhado`.
+   - **Muito**: pergunto até você dizer chega ou acabarem as perguntas → modo `ate_eu_parar`.
+   - **Pouco**: só o muito essencial → modo `simples`.
+   Em todos, nada técnico vira pergunta (memória, aprendizado, modelo, quadro e commit aparecem só no resumo). Pedido com "rápido" ("crie rápido…") = Pouco, sem perguntar. Grave a escolha na ficha; vale só para este agente.
+
+## Modo `detalhado`
+O agente é do usuário: **tudo sobre o que ele faz e como faz é perguntado; nada técnico é** (técnico = configuração do kit: memória, aprendizado, modelo e esforço, modo teste, dreaming, isolamento, quadro, commit dos arquivos do agente). Uma abertura livre e quatro rodadas, **no máximo 16 perguntas** contando a abertura. Em cada pergunta vai o seu palpite, tirado da abertura, do pedido, do projeto e do histórico; o usuário confirma ou corrige. Em toda rodada, a saída "Já está bom, pode criar com os palpites para o resto". O que o pedido ou a abertura já responderam não se pergunta: diga em uma linha o que entendeu e siga. Pergunta que não cabe no tipo do agente não se faz (a um revisor não se pergunta "em que horário roda"; a quem só coleta não se pergunta "o que pode editar", só o que é intocável).
+
+0. **Abertura**: as duas perguntas da seção acima (contam nas 16).
+1. **Para que é** (obrigatórias 1 e 3): tipo (relatório, atualizações, tarefa repetitiva, avaliador, revisor, desenvolvedor, coletor, outro; pode ser mais de um); se ele **age**, **só reporta** ou **só coleta**; o objetivo em uma frase; o que conta como terminado.
+2. **Quando e como** (obrigatórias 2 e 4, importante 9): quando ele age (quando chamado, sozinho ao perceber algo, ou num horário; importante 18 se houver tarefa sem ser pedido); o **passo a passo** de como trabalha (proponha 3 a 7 passos; vira `## Como trabalha`); onde pode mexer (palpite do projeto) e o que é **intocável** (pergunte); como ele prova que acertou entra no passo a passo como palpite (o usuário corrige se quiser), não como pergunta à parte.
+3. **Liberdade** (obrigatórias 5 e 6, importante 11): o perfil de liberdade do guia 04 — **Bem livre (Recomendado)**; no palpite, descreva o perfil como a tabela do guia 04 diz (faz sozinho commit local; faz e avisa refatoração ampla, fora do escopo, push da própria branch e PR), nunca com a matriz padrão, justificado pela abertura ("você disse que quer parar de fazer X: ele faz X sozinho e te avisa no fim"), Médio, Cauteloso; o que ele **nunca** faz (as proibições da guarda já valem; pergunte as do projeto); quando deve te chamar; dinheiro, só se o projeto tem custo.
+4. **Regras e jeito** (obrigatórias 7 e 8, opcionais 16 e 19): as regras e mudanças achadas no histórico, para confirmar ("Mantenho estas? Quer acrescentar alguma?"); o formato da entrega e como ele fala com você (curto ou detalhado, tabela, só o resultado…; vai para `## Como escrever para o usuário`); o que já deu errado com agentes e não pode se repetir.
+5. **Resumo para aprovar**: o passo 3 do modo `simples` (nome, memória e aprendizado, modelo, quadro, relatório, commit: tudo como linha, nenhuma pergunta à parte), mais em uma linha cada: missão, tipo, age/reporta/coleta, perfil de liberdade. Termine com "Posso criar assim? Se quiser mudar algo, diga o quê."
+
+## Modo `ate_eu_parar` (Muito)
+As rodadas do `detalhado`, sem o teto de 16, e depois o que sobrou do banco **sobre o agente** (importantes 11 e 13; opcionais 16 a 19) e perguntas de aprofundamento tiradas das respostas: casos de exceção do passo a passo, exemplos de entrega boa e ruim, prioridades quando duas regras colidem, o que fazer quando faltar informação. Rodadas de até `entrevista.perguntas_por_rodada`, sempre com a saída "chega, pode criar". Termina quando o usuário diz chega ou quando não sobra pergunta que mude o agente; então, o resumo do `detalhado`. Técnico continua só no resumo (as perguntas 10, 12, 14 e 15 não são feitas).
+
+## Modo `simples` (Pouco)
+Para quem quer só o muito essencial: **a abertura, duas perguntas e um resumo**, nesta ordem. Nada mais vira pergunta. Pergunta que a abertura já respondeu não se faz.
 1. **O que o agente faz**: uma pergunta que confirma juntos objetivo, quando ele age, o que conta como terminado e onde pode mexer (obrigatórias 1 a 4), com os seus palpites já escritos. Se o pedido já disse isso, não pergunte: diga em uma linha o que entendeu e siga.
 2. **Regras do projeto**: liste as regras e mudanças achadas no histórico (obrigatórias 7 e 8) e pergunte "Mantenho estas? Quer acrescentar alguma regra?". Sem nada no histórico: "Tem alguma regra deste projeto que o agente precisa seguir?". Regra que o usuário já deu no pedido ou numa resposta não se pergunta de novo.
 3. **Resumo para aprovar**: em até 12 linhas, o que vai valer, com os seus palpites para o resto: nome (8b), o que ele faz sozinho, o que pergunta antes e o que nunca faz (5, em linguagem simples, sem as cores), dinheiro (6, só se o projeto tem custo: os tetos do CONFIG), memória e modelo (8c), quadro (8d: o de `quadro.usar`; `perguntar` vira `html` neste modo), relatório do dia (8e, se houver rascunho) e o commit dos arquivos do agente (`git.versionar_gerados`: com `perguntar`, a linha diz "faço o commit no seu computador, nada sai dele" e a aprovação do resumo vale para ele; com `nao`, diz que não commita). Nenhuma outra pergunta: o que for técnico vira linha do resumo, nunca pergunta à parte. Termine com "Posso criar assim? Se quiser mudar algo, diga o quê." Aprovação ("pode", "sim", "cria") = criar; correção = ajuste e mostre só o que mudou.
@@ -36,7 +57,7 @@ Modelos, quantidade de sessões, memória, tetos de gasto, push/PR, modo teste e
 8. **Mudanças de regra**: "Em <data> você trocou X por Y. Y é o que vale hoje?"
 8b. **Nome**: confirme o nome proposto (`<prefixo>-<funcao>`, prefixo da checkout principal).
 8c. **Valores herdados do CONFIG** (modelo/esforço do agente, escopo da memória e, só se o histórico tem experimentos, modo teste): **uma** pergunta confirmando todos juntos, mesmo no modo `so_obrigatorias`. Ela **substitui** as perguntas 10, 12 e 14 abaixo (não repita).
-8d. **Quadro** (só se `quadro.usar` é `perguntar` e nenhuma checkout do projeto tem `.claude/quadro.json`; confira com `git worktree list`): é a pergunta "Onde acompanhar os agentes" do guia 00, Passo 4, com o texto, as opções e a ordem de lá (inclusive o teto por pedido e o vigia). **Se ela já foi respondida nesta execução (a ficha tem a resposta), não repita.** Pergunta **obrigatória** no primeiro agente do projeto, mesmo no modo `so_obrigatorias` (no `simples`, vira uma linha do resumo): sem ela o passo 4b do checklist fica sem resposta e o projeto nasce sem quadro.
+8d. **Quadro** (só se `quadro.usar` é `perguntar` e nenhuma checkout do projeto tem `.claude/quadro.json`; confira com `git worktree list`): é a pergunta "Onde acompanhar os agentes" do guia 00, Passo 4, com o texto, as opções e a ordem de lá (inclusive o teto por pedido e o vigia). **Se ela já foi respondida nesta execução (a ficha tem a resposta), não repita.** Pergunta **obrigatória** no primeiro agente do projeto, mesmo no modo `so_obrigatorias` (no `detalhado`, no `ate_eu_parar` e no `simples`, vira uma linha do resumo): sem ela o passo 4b do checklist fica sem resposta e o projeto nasce sem quadro.
 8e. **Report** (só se a mineração achou perguntas que se repetem): mostre o rascunho do relatório (guia 02, passo 3) com as contagens ao lado ("você perguntou 'o que falta?' em 14 sessões"). Pergunte: "É isto que você quer ver no fim de cada ciclo?" Ajuste até ele aprovar. Uma pergunta só, mesmo no modo `so_obrigatorias`: é o que o agente vai entregar todo dia.
 
 ### Importantes
@@ -54,7 +75,7 @@ Modelos, quantidade de sessões, memória, tetos de gasto, push/PR, modo teste e
 18. Há tarefas recorrentes que ele deveria fazer sem ser pedido?
 19. Algo que já deu muito errado com agentes antes e você quer garantir que não aconteça?
 
-## Rodadas sugeridas
+## Rodadas sugeridas (modos `so_obrigatorias` e `ate_eu_parar`; o `detalhado` tem as rodadas dele, acima)
 1. Objetivo + gatilho + entregável + escopo
 2. Autonomia (matriz) + dinheiro (se houver custo)
 3. Regras/mudanças do histórico (quantas rodadas precisar)

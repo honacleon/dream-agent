@@ -75,7 +75,7 @@ def roda_hook(cmd, entrada, env):
 
 PLACEHOLDER = re.compile(r"<(projeto|funcao|python3\|python|nome>|X>|Y>|pasta da memória|pasta comum|pasta dos hooks|Regras, restrições|sempre:|[Ss]e [^:\n]*:|escopo |memoria\.|"
                          r"dreaming\.|autonomia\.|teste\.|agente\.|mineracao\.|Nome legível|papel|objetivo|entregável|"
-                         r"pastas|ex\.:|MCPs|situações|comandos/|branch |\"testar\"|Quando acionar|quadro (?:github|html|local))")
+                         r"pastas|ex\.:|MCPs|situações|comandos/|branch |\"testar\"|Quando acionar|quadro (?:github|html|local)|Por que ele criou|O passo a passo|A tabela segue|curto \| detalhado|relatório \| revisor)")
 
 
 MARCA = re.compile(r"<!-- criar-agente[^\n]*-->")

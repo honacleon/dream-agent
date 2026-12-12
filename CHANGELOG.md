@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.1](https://github.com/honacleon/dream-agent/compare/v0.1.0...v0.1.1) (2026-12-12)
+
+
+### Features
+
+* agenda — o agente roda sozinho no horário, e roda ao ligar se o PC estava desligado ([#41](https://github.com/honacleon/dream-agent/issues/41)) ([5b8223b](https://github.com/honacleon/dream-agent/commit/5b8223bc7320cddaa12aadb1834f8a7b3dd97930))
+* ensaio do agente depois de criar; a correção vai para a memória dele ([#39](https://github.com/honacleon/dream-agent/issues/39)) ([2975944](https://github.com/honacleon/dream-agent/commit/2975944bfd89731059cd6fbc8c935cff6b2c8b2f))
+* nota do dono (👍/👎 + comentário) nas entregas; vira memória do agente ([#40](https://github.com/honacleon/dream-agent/issues/40)) ([12043bc](https://github.com/honacleon/dream-agent/commit/12043bca9b62852ee67117b9c536cfcd3d121891))
+
+
+### Bug Fixes
+
+* **release:** tira o release-as fixo; as próximas versões sobem sozinhas ([#43](https://github.com/honacleon/dream-agent/issues/43)) ([fbb2050](https://github.com/honacleon/dream-agent/commit/fbb2050fa3dd4682970d67601e9b23b7337091d0))
+
 ## 0.1.0 (2026-12-12)
 
 

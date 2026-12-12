@@ -106,7 +106,7 @@ Corrija e rode de novo até zerar as falhas. Se uma falha parecer bug do própri
 Depois de validar e antes do resumo, mostre o agente trabalhando uma vez, sem mudar nada. Pule se o usuário pediu "sem ensaio" ou "crie rápido", ou se o comando `claude` não existe (diga no resumo que não houve ensaio e por quê).
 1. Tarefa: uma tarefa pequena e real tirada da Missão e do passo a passo (ex.: revisor → "revise o arquivo mais mudado nos últimos commits"; relatório → "faça o relatório de hoje"). Uma frase.
 2. Rode na pasta do projeto, com `KIT_DREAMING=1` (não dispara o dreaming): `claude -p "ENSAIO: <tarefa>. Isto é um ensaio: não mude nenhum arquivo, não commite, não grave memória. Leia o que precisar e entregue exatamente o que você entregaria ao dono, no formato dele." --agent <nome> --permission-mode plan --max-budget-usd 0.50 --output-format text`. O modo `plan` só deixa ler: nada muda no projeto nem na memória.
-3. Mostre ao usuário a entrega do agente (até 15 linhas; corte o resto e diga que cortou) e pergunte: "Foi assim que você queria? O que você mudaria?"
+3. A entrega do agente vai **no fim da sua mensagem, depois do resumo**, num bloco "**Ensaio**" (até 15 linhas, com as palavras dele; corte o resto e diga que cortou), e a mensagem **termina** com a pergunta, sozinha no último parágrafo: "Foi assim que você queria? O que você mudaria?". Não resuma o ensaio com as suas palavras nem pule a pergunta: é por ela que o usuário corrige o agente antes do primeiro trabalho.
 4. Correção do usuário = regra dele: grave no `regras.md` do agente, com as palavras dele, no formato do guia 05 (substituindo a regra antiga do mesmo assunto, se houver). Nunca no prompt do agente nem no `CLAUDE.md`. Aprovação ("está bom", "pode") = siga para o resumo. No máximo dois ensaios; depois disso, siga com o que ficou e diga no resumo.
 
 ## Entregar
@@ -120,5 +120,5 @@ Resumo curto ao usuário:
 - Como a memória se mantém: ele anota ao trabalhar, avisa os outros agentes pelo mural, e o dreaming do projeto roda sozinho quando vence (diga os números de `dreaming.*` em uma frase e onde ver o que ficou esperando decisão: `pendencias.md` ou o quadro).
 - Resultado do validador e avisos ⚠️.
 - **O que só o usuário pode fazer** (liste só o que faltar; a confiança da pasta já foi no primeiro item): commitar os arquivos, se `git.versionar_gerados` = `nao` ou a branch for `teste/*`; rodar `! <comando>` quando quiser passar por cima de uma proibição.
-- Ensaio: o que ele entregou em uma linha e o que você gravou na memória dele por causa da correção (ou "sem ensaio" e por quê).
+- Ensaio: vai depois deste resumo, como o passo 3 do "Ensaio" diz (sem ensaio: diga por quê).
 - Lembrete: editar o agente é editar `.claude/agents/<nome>.md`; editar a memória é editar os `.md` na pasta da memória. Agentes novos aparecem numa sessão nova (ou depois de recarregar).

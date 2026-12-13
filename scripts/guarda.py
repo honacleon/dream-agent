@@ -49,6 +49,8 @@ Limites conhecidos (o que ela NÃO pega):
     `tclsh`, `sqlite3 ".shell ..."`, `qx()`/`%x()` de perl e ruby, `chroot`, `parallel ... ::: nome`, `alias` do shell).
   - variações de escrita das formas que a guarda reconhece: `printf ... | "sh"` e `|&` dentro do awk, `base64 -d -i` com as
     opções separadas, crase usada como comando, heredoc para o `redis-cli`, `from os import execvp as e`, `git reset <hash>` na memória.
+  - script baixado e rodado na hora (`curl ... | sh`, `bash <(curl ...)`): é o jeito comum de instalar ferramenta, e o
+    conteúdo não está no comando.
   - texto que chega ao shell vindo de arquivo ou de decodificação que a guarda não refaz (`awk '{print | "sh"}' lista`,
     `openssl base64 -d`, `xxd -r`, base64 guardado em variável): só o texto literal e o `base64 -d` direto são lidos.
   - comando rodado dentro de container ou pod (`docker run -v $PWD:/w ... rm -rf /w/src`, `docker exec`, `kubectl exec`).
@@ -1295,6 +1297,11 @@ def analisa_bash(cmd, cwd, profundidade=0):
             pass
     for ps in PROC_SHELL.finditer(mascara(cmd)):
         analisa_bash(texto_eco(ps.group(1), cmd[ps.start(2):ps.end(2)])[0], cwd, profundidade + 1)
+    for m in HERE_TXT.finditer(cmd):                           # python3 <<< "<código>": o here-string é o programa
+        ini = max(cmd.rfind(c, 0, m.start()) for c in "|;&\n") + 1
+        t = tokens(cmd[ini:m.start()])
+        if t and INTERPRETES.match(os.path.basename(t[0])) and not dentro_de_aspas(cmd, m.start()):
+            checa_inline(" ".join(tokens(m.group(1))), cwd, cmd)
     for pos, texto in here_shells(cmd):
         if not dentro_de_aspas(cmd, pos):                      # echo "sh <<< 'rm -rf x'" > nota.md é texto
             analisa_bash(" ".join(tokens(texto)), cwd, profundidade + 1)
@@ -1641,6 +1648,9 @@ CASOS_GERAIS = [  # rodam com a config de exemplo: dados/historico.csv protegido
     # texto mandado para um shell por xargs ou here-string
     ("Bash", "echo 'rm -rf src' | xargs bash -c", 2), ("Bash", "sh <<< 'git push --force'", 2), ("Bash", "bash <<< \"rm -rf src\"", 2),
     ("Bash", "echo oi | xargs bash -c", 0), ("Bash", "cat <<< 'texto'", 0), ("Bash", "cat <<< 'rm -rf src'", 0),
+    ("Bash", "python3 <<< \"print(open('.env').read())\"", 2), ("Bash", "python3 <<< \"import shutil; shutil.rmtree('src')\"", 2),
+    ("Bash", "node <<< \"require('fs').rmSync('src', {recursive: true})\"", 2), ("Bash", "python3 <<< \"print(1+1)\"", 0),
+    ("Bash", "echo \"python3 <<< 'open(.env)'\" > nota.md", 0),
     ("Bash", "echo \"sh <<< 'rm -rf src'\" > nota.md", 0),
     # texto montado e mandado para um shell: $(echo ...) em bash -c/eval, printf com formato, shell com caminho, env, tee no meio
     ("Bash", "bash -c \"$(echo 'rm -rf src')\"", 2), ("Bash", "eval \"$(echo 'git push --force')\"", 2), ("Bash", "eval 'git reset --hard'", 2),

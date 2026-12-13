@@ -116,6 +116,7 @@ def le_config(kit):
 
 def kit_vivo(kit):
     """A pasta do kit gravada no dreaming.json; se ela sumiu (o plugin troca de pasta a cada versão), a versão instalada mais nova."""
+    kit = kit if isinstance(kit, str) else ""  # dreaming.json editado à mão com tipo errado: vale o kit instalado
     if kit and (Path(kit) / "scripts" / "memoria.py").is_file():
         return str(kit)
     cache = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "plugins" / "cache"

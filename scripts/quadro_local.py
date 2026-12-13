@@ -28,7 +28,8 @@ quando o nível do quadro é `html` ou `local` (guia 07, 4b).
                                            (só o humano) tarefa que se repete. <quando>: "diario 08:00", "seg-sex 08:00",
                                            "seg,qua,sex 09:00" ou "a-cada 4h". Horário perdido (PC desligado): `ao_ligar`
                                            roda uma vez assim que der (vários perdidos = uma execução); `proximo` só roda
-                                           com até 20 min de atraso. Liga o despacho no quadro.json se estiver desligado
+                                           com até 20 min de atraso. Conta só horários depois de agendar (o de hoje que
+                                           já passou fica para amanhã). Liga o despacho no quadro.json se estiver desligado
     python3 .claude/quadro.py agenda       lista a agenda com a próxima execução de cada item
     python3 .claude/quadro.py desagendar <n>   tira o item <n> da agenda
     python3 .claude/quadro.py tique        (o agendador do sistema chama a cada 15 min e ao ligar) abre o pedido
@@ -589,7 +590,8 @@ class Quadro:
         _gravar(self.pasta / "agenda.json", json.dumps(itens, ensure_ascii=False, indent=1))
 
     @_travado
-    def agendar(self, agente: str, quando: str, titulo: str, texto: str, teto: float, perdido: str = "ao_ligar") -> int:
+    def agendar(self, agente: str, quando: str, titulo: str, texto: str, teto: float, perdido: str = "ao_ligar",
+                agora: datetime | None = None) -> int:
         if _horarios(quando, date.today()) is None:
             raise Recusa(2, QUANDO_USO)
         if perdido not in ("ao_ligar", "proximo"):
@@ -605,7 +607,9 @@ class Quadro:
             self.despacho = True
             print(f"liguei o despacho em {arq} (commite esse arquivo)")
         itens = self._agenda()
-        itens.append({"agente": agente, "quando": quando, "titulo": titulo, "pedido": texto, "teto_usd": teto, "perdido": perdido, "ultima": None})
+        itens.append({"agente": agente, "quando": quando, "titulo": titulo, "pedido": texto, "teto_usd": teto, "perdido": perdido,
+                      # só conta horário daqui para frente: o de hoje que já passou antes de agendar não é "perdido"
+                      "ultima": ultimo_previsto(quando, agora or datetime.now()).isoformat(timespec="minutes")})
         self._gravar_agenda(itens)
         return len(itens)
 
@@ -2891,9 +2895,14 @@ def _autoteste() -> int:
                 else:
                     raise AssertionError("agenda aceitou entrada ruim")
             assert principal(["agendar", "p-dev", "diario 25:00", "t", "x"]) == 2 and principal(["agendar", "p-dev", "diario 08:00", "t", "x", "--teto"]) == 2
-            assert q.agendar("p-dev", "diario 08:00", "Resumo", "faça o resumo", 0.5) == 1 and q.despacho
+            cedo = datetime(2026, 12, 14, 7, 0)  # agendado antes das 08:00 de segunda
+            tarde = datetime(2026, 12, 13, 16, 0)  # agendado às 16:00, depois do horário de hoje: hoje não roda
+            assert q.agendar("p-dev", "diario 09:00", "Tarde", "x", 0.5, agora=tarde) == 1
+            assert q.tique(tarde + timedelta(minutes=5), espera=True) == [] and q._agenda()[0]["ultima"] == "2026-12-13T09:00"
+            q.desagendar(1)
+            assert q.agendar("p-dev", "diario 08:00", "Resumo", "faça o resumo", 0.5, agora=cedo) == 1 and q.despacho
             assert json.loads((proj / ".claude" / "quadro.json").read_text(encoding="utf-8"))["despacho"] is True
-            assert q.agendar("p-dev", "diario 08:00", "Atrasado", "x", 0.5, "proximo") == 2 and q.agendar("p-dev", "a-cada 1h", "Pontual", "y", 0.5, "proximo") == 3
+            assert q.agendar("p-dev", "diario 08:00", "Atrasado", "x", 0.5, "proximo", cedo) == 2 and q.agendar("p-dev", "a-cada 1h", "Pontual", "y", 0.5, "proximo", cedo) == 3
             n0 = len(log())
             ks = q.tique(seg, espera=True)  # 2 h depois das 08:00: o `ao_ligar` roda, o `proximo` não; o das 10:00 roda
             assert [q._ler(x)["titulo"] for x in ks] == ["Resumo", "Pontual"] and len(log()) == n0 + 2

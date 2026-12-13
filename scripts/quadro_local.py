@@ -515,6 +515,12 @@ class Quadro:
             arq, linha = (("preferencias.md", f'{origem}entrega "{titulo}" aprovada' + (f': "{fala}"' if fala else ""))
                           if valor == "bom" else ("regras.md", f'{origem}"{fala}"') if fala
                           else ("erros-conhecidos.md", f'{origem}entrega "{titulo}" reprovada, sem comentário: descubra o que errou antes de repetir o jeito'))
+            marca = f"nota 👍 em [{chave}]] ", f"nota 👎 em [{chave}]] "
+            for velho in ("preferencias.md", "regras.md", "erros-conhecidos.md"):  # a nota nova troca a anterior também na memória
+                f = mem / velho
+                if f.is_file() and any(m in f.read_text(encoding="utf-8") for m in marca):
+                    f.write_text("".join(x for x in f.read_text(encoding="utf-8").splitlines(True)
+                                         if not (x.startswith("- [") and "| dono, " in x and any(m in x for m in marca))), encoding="utf-8")
             alvo = mem / arq
             antes = alvo.read_text(encoding="utf-8") if alvo.is_file() else ""
             with alvo.open("a", encoding="utf-8") as fh:
@@ -2705,10 +2711,12 @@ def _autoteste() -> int:
             mem.mkdir(exist_ok=True)
             (mem / "regras.md").write_text("# Regras vigentes", encoding="utf-8")
             q.avaliar("api", "ruim", "sempre com\nteste")
-            q.avaliar("api", "bom", "gostei")
-            q.avaliar("api", "ruim")
             assert (mem / "regras.md").read_text(encoding="utf-8").endswith('nota 👎 em [api]] "sempre com teste"\n')
+            q.avaliar("api", "bom", "gostei")  # mudou de ideia: a regra do 👎 sai da memória, fica só o 👍
+            assert (mem / "regras.md").read_text(encoding="utf-8") == "# Regras vigentes\n"
             assert 'nota 👍 em [api]] entrega "Tela nova" aprovada: "gostei"' in (mem / "preferencias.md").read_text(encoding="utf-8")
+            q.avaliar("api", "ruim")
+            assert "[api]" not in (mem / "preferencias.md").read_text(encoding="utf-8")
             assert "reprovada, sem comentário" in (mem / "erros-conhecidos.md").read_text(encoding="utf-8")
             q.avaliar("api", "ruim", "  faltou o <b>teste</b> ")
             q._salvar({"chave": "so-dono", "coluna": "A fazer", "titulo": "t", "situacao": "s", "eventos": [{"quem": "dono", "nome": "dono", "quando": "", "texto": "x"}]})

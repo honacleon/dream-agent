@@ -37,6 +37,10 @@
 | Modelo / esforço | | | |
 | Isolamento em worktree | não | | |
 | Dreaming do projeto (`dreaming.*` do CONFIG; pasta comum já existe?) | | | |
+| Modo da entrevista (Normal / Muito / Pouco) | | | |
+| Agenda: quando, o que faz, teto por execução, PC desligado (ao_ligar / proximo) | | | |
+| Commit dos arquivos do agente aprovado? | | | |
+| Autor dos commits da memória (se faltar identidade git) | | | |
 | Quadro do projeto: `nao` / `html` / `local` (com teto por pedido) / `github` (e vigia de 5 min, só no `github`); já existe no projeto? (entrevista 8d) | <quadro.usar / quadro.vigia: perguntar = pergunte, se o projeto ainda não tem quadro> | | |
 
 ## Regras do histórico para confirmar

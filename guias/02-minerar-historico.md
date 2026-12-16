@@ -48,6 +48,6 @@ Junte os relatórios e aplique:
 - **Experimento não é regra.** Fica em `experimentos.md` com status.
 - **Conflito sem data clara → pergunta** na entrevista.
 - **O que o usuário quer saber vira o report.** Some as contagens do item 10 entre os digests e escreva um rascunho de relatório: uma seção por pergunta que se repete, na ordem de frequência, com os números que ele mais pede; a forma segue as correções de report que ele fez. Vai para a entrevista (8e) e, aprovado, vira o formato do relatório do projeto e as preferências do agente.
-- **Fora do foco** do agente mas é regra geral do projeto? Anote como sugestão para o `CLAUDE.md` do projeto e mencione ao usuário no final (não altere o `CLAUDE.md` sem permissão).
+- **Fora do foco** do agente mas é regra geral do projeto? Anote como sugestão para o `regras.md` da pasta comum do projeto (vale para todos os agentes; guia 05) e mencione ao usuário no final. Nunca escreva no `CLAUDE.md`.
 
 Saída desta fase: lista de achados com evidência (sessão + data), já separados em: vigente / substituído / experimento / dúvida. Isso alimenta a hipótese (fase 3) e as perguntas (fase 4), e depois é a semente da memória do agente.

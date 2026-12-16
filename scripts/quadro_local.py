@@ -28,7 +28,8 @@ quando o nível do quadro é `html` ou `local` (guia 07, 4b).
                                            (só o humano) tarefa que se repete. <quando>: "diario 08:00", "seg-sex 08:00",
                                            "seg,qua,sex 09:00" ou "a-cada 4h". Horário perdido (PC desligado): `ao_ligar`
                                            roda uma vez assim que der (vários perdidos = uma execução); `proximo` só roda
-                                           com até 20 min de atraso. Liga o despacho no quadro.json se estiver desligado
+                                           com até 20 min de atraso. Conta só horários depois de agendar (o de hoje que
+                                           já passou fica para amanhã). Liga o despacho no quadro.json se estiver desligado
     python3 .claude/quadro.py agenda       lista a agenda com a próxima execução de cada item
     python3 .claude/quadro.py desagendar <n>   tira o item <n> da agenda
     python3 .claude/quadro.py tique        (o agendador do sistema chama a cada 15 min e ao ligar) abre o pedido
@@ -99,6 +100,9 @@ MODELO = re.compile(r"[A-Za-z0-9_.\[\]-]{0,60}")
 ESFORCOS = ("", "low", "medium", "high", "xhigh", "max")
 LIMITE_EXECUCAO = 2 * 3600  # uma execução sem ninguém na frente é interrompida depois disso
 TRAVA_VELHA = LIMITE_EXECUCAO + 600
+# medido (QA 11): o relatório gravado em arquivo ficava preso numa branch por dia, e a cópia de trabalho nunca era apagada
+AGENDA_ENTREGA = ("\n\n(Tarefa da agenda: a entrega é a sua resposta neste card. Não grave arquivo no projeto nem commite: "
+                  "cada execução roda numa cópia de trabalho que a faxina apaga. O que precisa durar vai para a sua memória.)")
 FERRAMENTAS = ("Bash", "Read", "Edit", "Write", "Grep", "Glob", "Agent")
 USO = (
     "uso: quadro.py criar | ver | pedidos | faxina | servir [--global] [porta] | despachar | --autoteste | comentar <chave> <texto> | nota <chave> bom|ruim [comentário] | status-modelo | status <agente> <relatório> |"
@@ -133,8 +137,8 @@ def _validar(args: list[str]) -> None:
         raise Recusa(2, 'quadro: pergunta <pedido> "<pergunta>" --opcao "<título>|<explicação>" (de 2 a 6 vezes) --recomendo <n>')
     if sub == "_provar" and len(args) == 3:
         return
-    if sub == "nota" and len(args) in (3, 4):
-        if not CHAVE.fullmatch(args[1]) or args[2] not in ("bom", "ruim") or len("".join(args[3:])) > 2000:
+    if sub == "nota" and len(args) >= 3:  # comentário sem aspas também vale
+        if not CHAVE.fullmatch(args[1]) or args[2] not in ("bom", "ruim") or len(" ".join(args[3:])) > 2000:
             raise Recusa(2, "quadro: nota <chave> bom|ruim [comentário até 2000 caracteres]")
         return
     if sub == "status" and len(args) == 3:
@@ -514,6 +518,12 @@ class Quadro:
             arq, linha = (("preferencias.md", f'{origem}entrega "{titulo}" aprovada' + (f': "{fala}"' if fala else ""))
                           if valor == "bom" else ("regras.md", f'{origem}"{fala}"') if fala
                           else ("erros-conhecidos.md", f'{origem}entrega "{titulo}" reprovada, sem comentário: descubra o que errou antes de repetir o jeito'))
+            marca = f"nota 👍 em [{chave}]] ", f"nota 👎 em [{chave}]] "
+            for velho in ("preferencias.md", "regras.md", "erros-conhecidos.md"):  # a nota nova troca a anterior também na memória
+                f = mem / velho
+                if f.is_file() and any(m in f.read_text(encoding="utf-8") for m in marca):
+                    f.write_text("".join(x for x in f.read_text(encoding="utf-8").splitlines(True)
+                                         if not (x.startswith("- [") and "| dono, " in x and any(m in x for m in marca))), encoding="utf-8")
             alvo = mem / arq
             antes = alvo.read_text(encoding="utf-8") if alvo.is_file() else ""
             with alvo.open("a", encoding="utf-8") as fh:
@@ -583,13 +593,25 @@ class Quadro:
             itens = json.loads(arq.read_text(encoding="utf-8")) if arq.is_file() else []
         except ValueError:
             raise Recusa(3, f"quadro: {arq} não é um JSON válido. Conserte ou apague o arquivo; nada foi agendado nem rodado.") from None
-        return itens if isinstance(itens, list) else []
+        itens = itens if isinstance(itens, list) else []
+        for n, it in enumerate(itens, 1):
+            try:
+                ok = (all(isinstance(it[k], str) for k in ("agente", "quando", "titulo", "pedido")) and _horarios(it["quando"], date.today()) is not None
+                      and isinstance(it["teto_usd"], (int, float)) and it.get("perdido") in ("ao_ligar", "proximo")
+                      and (it.get("ultima") is None or datetime.fromisoformat(it["ultima"]) is not None))
+            except (TypeError, KeyError, ValueError):
+                ok = False
+            if not ok:
+                raise Recusa(3, f"quadro: o item {n} de {arq} está com campo faltando ou de tipo errado. Conserte ou tire esse item "
+                                f"(ou use `desagendar {n}` depois de consertar); nada foi agendado nem rodado.")
+        return itens
 
     def _gravar_agenda(self, itens: list[dict]) -> None:
         _gravar(self.pasta / "agenda.json", json.dumps(itens, ensure_ascii=False, indent=1))
 
     @_travado
-    def agendar(self, agente: str, quando: str, titulo: str, texto: str, teto: float, perdido: str = "ao_ligar") -> int:
+    def agendar(self, agente: str, quando: str, titulo: str, texto: str, teto: float, perdido: str = "ao_ligar",
+                agora: datetime | None = None) -> int:
         if _horarios(quando, date.today()) is None:
             raise Recusa(2, QUANDO_USO)
         if perdido not in ("ao_ligar", "proximo"):
@@ -597,15 +619,17 @@ class Quadro:
         if agente not in self.agentes():
             raise Recusa(2, f"quadro: agente desconhecido; os deste projeto: {', '.join(self.agentes()) or 'nenhum'}")
         titulo, texto = " ".join(titulo.split()), texto.strip()
-        if not 1 <= len(titulo) <= 120 or not 1 <= len(texto) <= 6000 or not 0 < teto <= 10000:
-            raise Recusa(2, "quadro: título de 1 a 120 caracteres, pedido de 1 a 6000 e --teto maior que zero (sem ninguém na frente, sempre há teto)")
+        if not 1 <= len(titulo) <= 120 or not 1 <= len(texto) <= 5600 or not 0 < teto <= 10000:  # o tique soma o AGENDA_ENTREGA ao pedido
+            raise Recusa(2, "quadro: título de 1 a 120 caracteres, pedido de 1 a 5600 e --teto maior que zero (sem ninguém na frente, sempre há teto)")
         if not self.despacho:  # a agenda roda pelo despacho: liga no quadro.json desta checkout
             arq = self.origem / ".claude" / "quadro.json"
             _gravar(arq, json.dumps({**json.loads(arq.read_text(encoding="utf-8-sig")), "despacho": True}, ensure_ascii=False, indent=1) + "\n")
             self.despacho = True
             print(f"liguei o despacho em {arq} (commite esse arquivo)")
         itens = self._agenda()
-        itens.append({"agente": agente, "quando": quando, "titulo": titulo, "pedido": texto, "teto_usd": teto, "perdido": perdido, "ultima": None})
+        itens.append({"agente": agente, "quando": quando, "titulo": titulo, "pedido": texto, "teto_usd": teto, "perdido": perdido,
+                      # só conta horário daqui para frente: o de hoje que já passou antes de agendar não é "perdido"
+                      "ultima": ultimo_previsto(quando, agora or datetime.now()).isoformat(timespec="minutes")})
         self._gravar_agenda(itens)
         return len(itens)
 
@@ -642,7 +666,7 @@ class Quadro:
                 self._gravar_agenda(itens)  # antes do despacho: se algo cair daqui em diante, não roda duas vezes
             for it in rodar:
                 try:
-                    chaves.append(self.pedir(it["agente"], it["titulo"], it["pedido"], teto=float(it["teto_usd"]), plano=False))
+                    chaves.append(self.pedir(it["agente"], it["titulo"], it["pedido"] + AGENDA_ENTREGA, teto=float(it["teto_usd"]), plano=False))
                 except (Recusa, KeyError, TypeError, ValueError) as r:
                     print(f"agenda: não abri [{it.get('titulo')}]: {r}", file=sys.stderr)
         if itens and self.despacho:  # sempre que há agenda: pedido da agenda que esperou o agente ficar livre sai no tique seguinte
@@ -768,6 +792,15 @@ class Quadro:
         iniciados = 0
         for c in sorted(self.cards(), key=lambda c: (c.get("desde", ""), c.get("ordem") or 0)):  # fila: o pedido mais antigo roda primeiro
             ex = c.get("execucao") or {}
+            if ex.get("estado") == "rodando" and c.get("tipo") == "pedido" and AGENTE.fullmatch(str(c.get("agente"))) and _morta(self.pasta / f".exec-{c['agente']}.lock"):
+                with self._trava():  # o processo que rodava o agente morreu (PC desligado, kill): solta o agente e devolve o pedido à fila
+                    shutil.rmtree(self.pasta / f".exec-{c['agente']}.lock", ignore_errors=True)
+                    c = self._ler(c["chave"]) or c
+                    c["execucao"]["estado"] = "fila"
+                    c.update(coluna=AGUARDANDO, situacao="A execução anterior parou no meio (PC desligado?); vai rodar de novo.",
+                             atualizado=datetime.now().strftime("%Y-%m-%d %H:%M"))
+                    self._salvar(c)
+                ex = c["execucao"]
             if c.get("tipo") != "pedido" or c["coluna"] != AGUARDANDO or not _pedidos(c) or ex.get("estado") == "rodando":
                 continue
             if not AGENTE.fullmatch(str(c.get("agente"))) or not isinstance(c.get("pedido"), dict):
@@ -793,10 +826,12 @@ class Quadro:
                 self._salvar(c)
             iniciados += 1
             if espera:
+                (trava / "pid").write_text(str(os.getpid()))
                 self._executar(c["chave"])
             else:
-                subprocess.Popen([sys.executable, os.path.abspath(__file__), "_executar", c["chave"]], cwd=str(self.origem),
-                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)  # fmt: skip
+                pr = subprocess.Popen([sys.executable, os.path.abspath(__file__), "_executar", c["chave"]], cwd=str(self.origem),
+                                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)  # fmt: skip
+                (trava / "pid").write_text(str(pr.pid))
         return iniciados
 
     def _executar(self, chave: str) -> None:
@@ -861,8 +896,9 @@ class Quadro:
         except Exception as falha:  # nada pode deixar o card preso em "Fazendo"
             erro, dados = f"A execução falhou ({type(falha).__name__}): {falha}", {}
         finally:
-            shutil.rmtree(trava, ignore_errors=True)
-        with self._trava():
+            solta = contextlib.ExitStack()  # solta o agente só depois de gravar o fim: antes disso o despachante o acharia morto
+            solta.callback(shutil.rmtree, trava, True)
+        with solta, self._trava():
             c = self._ler(chave) or c  # o agente pode ter atualizado o próprio card durante a execução
             ex = c["execucao"]
             # medido: numa sessão retomada, `total_cost_usd` é o acumulado da sessão, não o desta execução
@@ -934,11 +970,24 @@ class Quadro:
     def faxina(self) -> None:
         limite = (date.today() - timedelta(days=self.dias)).isoformat()
         velhos = [c for c in self.cards() if c["coluna"] == "Feito" and c.get("atualizado", "")[:10] < limite]
+        guardadas = 0
         for c in velhos:
             (self.pasta / "arquivo").mkdir(exist_ok=True)
             os.replace(self.pasta / f"{c['chave']}.json", self.pasta / "arquivo" / f"{c['chave']}.json")
+            wt, ramo = self.raiz / ".claude" / "worktrees" / c["chave"], f"tarefa/{c['chave']}"
+            if c.get("tipo") != "pedido" or not wt.is_dir():
+                continue
+            base = (c.get("execucao") or {}).get("base") or "HEAD"
+            soltos = [x for x in _git(wt, "status", "--porcelain")[1].splitlines()
+                      if x.strip() and not re.search(r"(__pycache__/|\.pyc$|\.pytest_cache/|node_modules/)", x)]  # cache não é trabalho
+            sobra = soltos or _git(self.raiz, "rev-list", "--count", f"{base}..{ramo}")[1].strip() != "0"
+            if sobra:  # commit ou arquivo da tarefa que o dono ainda não levou: fica, é trabalho dele
+                guardadas += 1
+                continue
+            _git(self.raiz, "worktree", "remove", "--force", str(wt))  # conferido acima: só sobrou cache, que o git chama de arquivo solto
+            _git(self.raiz, "branch", "-D", ramo)
         self.pagina()
-        print(f"faxina: {len(velhos)} card(s) arquivado(s)")
+        print(f"faxina: {len(velhos)} card(s) arquivado(s)" + (f"; {guardadas} cópia(s) de trabalho com trabalho não levado ficaram em .claude/worktrees" if guardadas else ""))
 
     def ver(self) -> None:
         if self.quebrados():
@@ -1043,10 +1092,26 @@ def _cabecalho(texto: str) -> tuple[dict[str, str], str]:
     return cab, m.group(2)
 
 
+def _morta(trava: Path) -> bool:
+    """A trava de execução ficou sem dono: sem pasta, sem processo vivo com o pid gravado, ou (sem pid) velha demais."""
+    try:
+        pid = int((trava / "pid").read_text())
+    except (OSError, ValueError):
+        return not trava.exists() or datetime.now().timestamp() - trava.stat().st_mtime > TRAVA_VELHA
+    try:
+        os.kill(pid, 0)
+    except PermissionError:
+        return False  # existe, de outro usuário
+    except OSError:
+        return True
+    return False
+
+
 def _secoes(texto: str) -> list[tuple[str, int, int]]:
     """As seções do arquivo de um agente: (título, primeira linha do corpo, linha seguinte ao fim), em linhas do arquivo inteiro.
     A primeira é o que vem entre o cabeçalho e o primeiro `## `."""
     linhas = texto.split("\n")
+    linhas[0] = linhas[0].lstrip("\ufeff")
     ini = next((i + 1 for i in range(1, len(linhas)) if linhas[i].strip() == "---"), 0) if linhas[0].strip() == "---" else 0
     secoes, cerca = [["Apresentação", ini, len(linhas)]], False
     for i in range(ini, len(linhas)):
@@ -2606,7 +2671,7 @@ def _servidor(quadro: "Quadro | Painel", porta: int) -> ThreadingHTTPServer:
                     alvo.aprovar(str(dados.get("chave", "")))
                     return self._responde(200, "ok")
                 if self.path == "/nota":
-                    alvo.avaliar(str(dados.get("chave", "")), str(dados.get("valor", "")), str(dados.get("comentario", "")))
+                    alvo.avaliar(str(dados.get("chave", "")), str(dados.get("valor", "")), c if isinstance(c := dados.get("comentario") or "", str) else "")
                     return self._responde(200, "ok")
                 if self.path == "/terminal":
                     cmd = alvo.terminal(str(dados.get("chave", "")))
@@ -2636,6 +2701,7 @@ def _servidor(quadro: "Quadro | Painel", porta: int) -> ThreadingHTTPServer:
 
 def _autoteste() -> int:
     os.environ["QUADRO_SEM_TERMINAL"] = "1"  # o teste não abre aba no terminal de ninguém
+    globals()["_herdr"] = lambda: []  # o teste não lê as sessões reais do herdr da máquina
     for ruim in (["card"], ["card", "A", "Feito", "rev", "novo", "t", "-", "s", "l"],
                  ["card", "a", "Feito", "rev", "abc", "t", "-", "s", "l"],
                  ["card", "a", "Feito", "rev", "novo", "t\nt", "-", "s", "l"],
@@ -2701,10 +2767,12 @@ def _autoteste() -> int:
             mem.mkdir(exist_ok=True)
             (mem / "regras.md").write_text("# Regras vigentes", encoding="utf-8")
             q.avaliar("api", "ruim", "sempre com\nteste")
-            q.avaliar("api", "bom", "gostei")
-            q.avaliar("api", "ruim")
             assert (mem / "regras.md").read_text(encoding="utf-8").endswith('nota 👎 em [api]] "sempre com teste"\n')
+            q.avaliar("api", "bom", "gostei")  # mudou de ideia: a regra do 👎 sai da memória, fica só o 👍
+            assert (mem / "regras.md").read_text(encoding="utf-8") == "# Regras vigentes\n"
             assert 'nota 👍 em [api]] entrega "Tela nova" aprovada: "gostei"' in (mem / "preferencias.md").read_text(encoding="utf-8")
+            q.avaliar("api", "ruim")
+            assert "[api]" not in (mem / "preferencias.md").read_text(encoding="utf-8")
             assert "reprovada, sem comentário" in (mem / "erros-conhecidos.md").read_text(encoding="utf-8")
             q.avaliar("api", "ruim", "  faltou o <b>teste</b> ")
             q._salvar({"chave": "so-dono", "coluna": "A fazer", "titulo": "t", "situacao": "s", "eventos": [{"quem": "dono", "nome": "dono", "quando": "", "texto": "x"}]})
@@ -2818,6 +2886,19 @@ def _autoteste() -> int:
             assert wt.is_dir() and not (wt / ".env").exists() and _git(wt, "rev-parse", "--abbrev-ref", "HEAD")[1] == f"tarefa/{k}"
             assert not (q.pasta / ".exec-p-dev.lock").exists() and q.despachar(espera=True) == 0  # nada pendente: não roda de novo
             q.comentar(k, "aprovado", calado=True, autoriza=True)
+            # o processo que rodava o agente morreu (PC desligado): card em "rodando", trava com pid morto → o despachante solta e roda
+            c = q._ler(k)
+            c["execucao"]["estado"] = "rodando"
+            q._salvar(c)
+            lk = q.pasta / ".exec-p-dev.lock"
+            lk.mkdir()
+            morto = subprocess.Popen([sys.executable, "-c", ""])
+            morto.wait()
+            (lk / "pid").write_text(str(morto.pid))
+            assert _morta(lk) and not _morta(q.pasta) is None
+            (lk / "pid").write_text(str(os.getpid()))
+            assert not _morta(lk) and q.despachar(espera=True) == 0  # vivo: espera
+            (lk / "pid").write_text(str(morto.pid))
             assert q.despachar(espera=True) == 1
             vezes = [json.loads(l) for l in (Path(tmp) / "falso.log").read_text(encoding="utf-8").splitlines()]
             assert "--resume" not in vezes[0] and "NÃO escreva código" in vezes[0][1] and vezes[0][vezes[0].index("--max-budget-usd") + 1] == "0.40"
@@ -2891,9 +2972,24 @@ def _autoteste() -> int:
                 else:
                     raise AssertionError("agenda aceitou entrada ruim")
             assert principal(["agendar", "p-dev", "diario 25:00", "t", "x"]) == 2 and principal(["agendar", "p-dev", "diario 08:00", "t", "x", "--teto"]) == 2
-            assert q.agendar("p-dev", "diario 08:00", "Resumo", "faça o resumo", 0.5) == 1 and q.despacho
+            assert _secoes("\ufeff---\nname: x\n---\ntopo\n## A\nb") == _secoes("---\nname: x\n---\ntopo\n## A\nb")[:2] == [("Apresentação", 3, 4), ("A", 5, 6)]  # BOM não vira apresentação
+            (q.pasta / "agenda.json").write_text('[{"agente": "p-dev", "quando": "diario 08:00", "titulo": "t", "pedido": "x", "teto_usd": "abc", "perdido": "ao_ligar"}]', encoding="utf-8")
+            for f in (q.agenda, q.tique):
+                try:
+                    f()
+                except Recusa as r:
+                    assert r.codigo == 3 and "item 1" in str(r)
+                else:
+                    raise AssertionError("agenda.json com tipo errado aceito")
+            (q.pasta / "agenda.json").unlink()
+            cedo = datetime(2026, 12, 14, 7, 0)  # agendado antes das 08:00 de segunda
+            tarde = datetime(2026, 12, 13, 16, 0)  # agendado às 16:00, depois do horário de hoje: hoje não roda
+            assert q.agendar("p-dev", "diario 09:00", "Tarde", "x", 0.5, agora=tarde) == 1
+            assert q.tique(tarde + timedelta(minutes=5), espera=True) == [] and q._agenda()[0]["ultima"] == "2026-12-13T09:00"
+            q.desagendar(1)
+            assert q.agendar("p-dev", "diario 08:00", "Resumo", "faça o resumo", 0.5, agora=cedo) == 1 and q.despacho
             assert json.loads((proj / ".claude" / "quadro.json").read_text(encoding="utf-8"))["despacho"] is True
-            assert q.agendar("p-dev", "diario 08:00", "Atrasado", "x", 0.5, "proximo") == 2 and q.agendar("p-dev", "a-cada 1h", "Pontual", "y", 0.5, "proximo") == 3
+            assert q.agendar("p-dev", "diario 08:00", "Atrasado", "x", 0.5, "proximo", cedo) == 2 and q.agendar("p-dev", "a-cada 1h", "Pontual", "y", 0.5, "proximo", cedo) == 3
             n0 = len(log())
             ks = q.tique(seg, espera=True)  # 2 h depois das 08:00: o `ao_ligar` roda, o `proximo` não; o das 10:00 roda
             assert [q._ler(x)["titulo"] for x in ks] == ["Resumo", "Pontual"] and len(log()) == n0 + 2
@@ -3079,12 +3175,12 @@ def _autoteste() -> int:
                 assert r413.status == 413 and "200 mil" in r413.read().decode()
                 # confiança da pasta: sem ela os hooks não rodam; o painel avisa e o despacho recusa. Sem o arquivo, não acusa
                 # sessão do Claude Code numa pasta temporária não vira projeto do painel; fora dela, vira
-                for n_s, onde_s in enumerate((so_ag, Path.home() / "projeto-do-dono")):
+                for n_s, onde_s in enumerate((so_ag, Path("/srv/projeto-do-dono"))):  # fora de /tmp mesmo com HOME temporário
                     sess = Path(os.environ["CLAUDE_CONFIG_DIR"]) / "projects" / f"s{n_s}" / "s.jsonl"
                     sess.parent.mkdir(parents=True, exist_ok=True)
                     sess.write_text(json.dumps({"cwd": str(onde_s)}) + "\n", encoding="utf-8")
                 achadas = _pastas_conhecidas()
-                assert so_ag not in achadas and Path.home() / "projeto-do-dono" in achadas, achadas
+                assert so_ag not in achadas and Path("/srv/projeto-do-dono") in achadas, achadas
                 cj = Path(os.environ["CLAUDE_CONFIG_DIR"]) / ".claude.json"
                 assert _confiavel(so_ag) is None and "Guarda desligada" not in tela(p="so-agentes", v="agentes")["miolo"]
                 cj.parent.mkdir(parents=True, exist_ok=True)
@@ -3220,7 +3316,14 @@ def _autoteste() -> int:
             assert "quadro.py" in visto.getvalue()
             # fila: dois pedidos no mesmo minuto rodam na ordem em que foram criados (o `desde` só guarda o minuto)
             orig_exec, rodou, era_despacho = Quadro._executar, [], os.environ.pop("KIT_DESPACHO", None)
-            Quadro._executar = lambda self, ch: rodou.append(ch)
+            def _falso(self, ch):  # termina na hora: estado parado e pendências lidas
+                rodou.append(ch)
+                c = self._ler(ch)
+                c["execucao"]["estado"] = "parado"
+                for e in c["eventos"]:
+                    e["lido"] = True
+                self._salvar(c)
+            Quadro._executar = _falso
             try:
                 f1 = q.pedir("p-dev", "Fila um", "x", plano=False)
                 f2 = q.pedir("p-dev", "Fila dois", "x", plano=False)
@@ -3294,7 +3397,22 @@ def _autoteste() -> int:
             assert q.quebrados() == []
             longo = {"chave": "longo", "coluna": "Feito", "titulo": "t", "eventos": [{"quem": "agente", "nome": "a", "quando": "2026-01-01 10:00", "texto": f"m{i}"} for i in range(105)]}
             assert "5 mensagens mais antigas" in _colunas([longo], True) and ">m5<" in _colunas([longo], True) and ">m4<" not in _colunas([longo], True)
+            # faxina: cópia de trabalho de pedido arquivado sem nada novo é apagada; com commit da tarefa, fica
+            raiz_f, head_f = q.raiz, _git(q.raiz, "rev-parse", "HEAD")[1].strip()
+            for ch_f, commita in (("vazio-f", False), ("trabalho-f", True)):
+                wt_f = raiz_f / ".claude" / "worktrees" / ch_f
+                assert _git(raiz_f, "worktree", "add", "-q", str(wt_f), "-b", f"tarefa/{ch_f}", head_f)[0] == 0
+                (wt_f / "__pycache__").mkdir()
+                (wt_f / "__pycache__" / "a.pyc").write_text("x", encoding="utf-8")  # cache solto não segura a cópia
+                if commita:
+                    (wt_f / "relatorio.md").write_text("x", encoding="utf-8")
+                    _git(wt_f, "add", "relatorio.md")
+                    _git(wt_f, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "r")
+                q._salvar({"chave": ch_f, "tipo": "pedido", "coluna": "Feito", "titulo": "t", "situacao": "s", "atualizado": "2020-01-01 10:00",
+                           "execucao": {"base": head_f}, "eventos": [{"quem": "agente", "nome": "a", "quando": "", "texto": "x"}]})
             q.faxina()
+            assert not (raiz_f / ".claude" / "worktrees" / "vazio-f").exists() and _git(raiz_f, "rev-parse", "-q", "--verify", "tarefa/vazio-f")[0] != 0
+            assert (raiz_f / ".claude" / "worktrees" / "trabalho-f").is_dir() and (q.pasta / "arquivo" / "trabalho-f.json").exists()
             assert not (q.pasta / "api.json").exists() and (q.pasta / "arquivo" / "api.json").exists()
         finally:
             os.chdir(cwd)
@@ -3330,7 +3448,7 @@ def principal(args: list[str]) -> int:
         elif args[0] == "comentar":
             quadro.comentar(args[1], args[2])
         elif args[0] == "nota":
-            quadro.avaliar(args[1], args[2], args[3] if len(args) > 3 else "")
+            quadro.avaliar(args[1], args[2], " ".join(args[3:]))
             print(f"nota registrada em [{args[1]}]: o agente lê na próxima vez que começar")
         elif args[0] == "responder":
             quadro.responder(args[1], int(args[2]), args[3] if len(args) > 3 else "")

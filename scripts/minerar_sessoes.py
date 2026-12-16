@@ -128,7 +128,7 @@ def textos(content):
     if isinstance(content, list):
         for b in content:
             if isinstance(b, dict) and b.get("type") == "text":
-                out.append(b.get("text", ""))
+                out.append(b["text"] if isinstance(b.get("text"), str) else "")
     return out
 
 
@@ -143,7 +143,7 @@ SEGREDO = re.compile(
     r"|(?i:authorization\W{1,6}basic\s+)[A-Za-z0-9+/=]{16,}|(?i:\btoken\s+)[0-9a-fA-F]{40}"
     r"|(?i:\b(?:db_)?(?:pwd|pass)\s*[=:]\s*[\"']?)(?=[^\s\"',;]*[0-9])(?=[^\s\"',;]*[A-Za-z])[^\s\"',;$/]{6,}"
     # valor de qualquer formato (senha só de letras ou só de números também sai); ficam a contagem (`max_tokens=`), `tokenizer:` e variável (`$TOKEN`)
-    r"|(?i:\b(?![\w.-]*tokens\b)(?!tokenizer)[\w.-]*(?:senha|password|passwd|token|secret|segredo|api[_-]?key|access[_-]?key)[\w.-]*[\"']?\s*[=:]\s*[\"']?(?:bearer\s+)?)(?!\$)[^\s\"',;]{4,}"
+    r"|(?i:\b(?![\w.-]*tokens\b)(?!tokenizer)(?!secretari[ao])[\w.-]*(?:senha|password|passwd|token|secret|segredo|api[_-]?key|access[_-]?key)[\w.-]*[\"']?\s*[=:]\s*[\"']?(?:bearer\s+)?)(?!\$)[^\s\"',;]{4,}"
     # bot do Discord; "senha do banco: valor"; "the password is valor" (os que o commit da memória também barra)
     r"|\b[MNO][\w-]{23,25}\.[\w-]{6}\.[\w-]{27,}"
     r"|(?i:\b(?:senha|password|passwd)(?:\s+\w+){1,3}\s*[=:]\s*[\"']?)(?=[^\s\"',;]*[0-9])(?=[^\s\"',;]*[A-Za-z])[^\s\"',;]{6,}"
@@ -184,7 +184,7 @@ def processa(f: Path, max_chars: int):
             if d.get("type") == "assistant" and isinstance(content, list):
                 for b in content:
                     if isinstance(b, dict) and b.get("type") == "tool_use":
-                        inp = b.get("input") or {}
+                        inp = b.get("input") if isinstance(b.get("input"), dict) else {}
                         resumo = inp.get("command") or inp.get("file_path") or inp.get("pattern") or inp.get("subagent_type") or inp.get("description") or ""
                         ferramentas[b.get("id")] = f"{b.get('name')}: {corta(str(resumo), 120)}"
                 continue
@@ -259,7 +259,7 @@ def usos_do_agente(f: Path, nome: str, max_chars: int, vistos=None):
                         if b.get("id") in vistos:                   # sessão retomada repete as linhas antigas:
                             pendentes[b.get("id")] = vistos[b.get("id")]   # reata o mesmo uso (a reação ou o relatório
                             continue                                # podem só existir no arquivo retomado), sem contar de novo
-                        inp = b.get("input") or {}
+                        inp = b.get("input") if isinstance(b.get("input"), dict) else {}
                         if str(inp.get("subagent_type", "")).lower() == nome.lower():
                             u = {"sessao": f.stem[:8], "ts": d.get("timestamp"), "pedido": corta(str(inp.get("prompt") or inp.get("description") or ""), max_chars),
                                  "resultado": "", "erro": False, "recusada": False, "reacao": ""}

@@ -75,7 +75,7 @@ Quando o usuário quer mesmo fazer algo bloqueado: ele roda `! <comando>` (hooks
 
 Autoteste:  python3 guarda.py --autoteste [--projeto <pasta do projeto>]
 """
-import base64, fnmatch, glob, json, os, re, shlex, subprocess, sys, tempfile
+import base64, fnmatch, glob, json, os, re, shlex, subprocess, sys, tempfile, time
 
 # ═══════════════ PADRÕES DO KIT (o projeto acrescenta no guarda_config.json) ═══════════════
 # Arquivos que o agente NÃO pode escrever/apagar (regex sobre o caminho absoluto). Ler continua livre.
@@ -159,6 +159,7 @@ SHELL_PAL = re.compile(r"(?<![\w.-])(?:bash|sh|zsh|dash|ksh)(?![\w./-])")
 PIPE_P_SHELL = re.compile(r"\s*\|\s*(?:sudo\s+)?" + _SH + r"\b(?!\s+-c)")
 # `bash <(echo '<comando>')`, `source <(echo ...)`: o shell roda o texto do echo
 PROC_SHELL = re.compile(r"(?:^|[;&|(\s])(?:bash|sh|zsh|dash|ksh|source|\.)\s+<\(\s*(echo|printf)\s+([^()`]*)\)")
+DISCO = re.compile(r"^/dev/(sd|hd|vd|xvd|nvme|mmcblk|disk)")   # `echo x > /dev/sda`, `tee /dev/nvme0n1`: escrita direta em disco
 PIPE_SHELL = re.compile(r"\|\s*(sudo\s+)?(xargs\s+(?:-\S+\s+)*)?(" + _SH + r"\b(?!\s+-c)|(python[\d.]*|node)\s*(-\s*)?($|[;&|)])|ssh\s)")
 INTERPRETES = re.compile(r"^(python[\d.]*|py|pypy3?|node|deno|bun|Rscript|perl|ruby|php|ipython|papermill|jupyter)$")
 CONTROLE = {"(", "{", "!", "if", "then", "do", "else", "elif", "while", "until", "fi", "done", "esac", "}", ")"}
@@ -251,6 +252,41 @@ def protecoes_sistema():
 
 class ConfigInvalida(ValueError):
     pass
+
+
+def arriscadas(cfg):
+    """As regras do guarda_config.json com repetição dentro de repetição. Continuam valendo (muitas são inofensivas, como
+    `(\\w+/)*segredo\\.txt$`); o autoteste do projeto, o validador e o painel avisam para o dono reescrever."""
+    itens = [(c, k, x[0] if c == "bloquear_extra" else x) for c in ("proteger_escrita", "proibir_executar", "bloquear_extra")
+             for k, x in enumerate(cfg.get(c, []))]
+    return [f"AVISO: `{c}[{k}]` = {rx!r} tem repetição dentro de repetição (como `(a+)+`) e pode deixar a guarda lenta num "
+            "comando comprido. Ela continua valendo; se der, reescreva sem o quantificador de fora (`(a+)+` → `a+`)."
+            for c, k, rx in itens if aninhado(rx)]
+
+
+def aninhado(rx):
+    """`(a+)+`, `(\\w+\\s?)*`: repetição dentro de repetição sem teto. Num texto que quase casa o `re` testa um número
+    exponencial de divisões e o hook trava (o `re` do Python não tem tempo limite)."""
+    try:
+        from re import _parser as sp                       # Python 3.11+
+    except ImportError:
+        import sre_parse as sp
+
+    def anda(itens, dentro):
+        for op, av in itens:
+            if op in (sp.MAX_REPEAT, sp.MIN_REPEAT):
+                if av[1] > 1 and dentro:
+                    return True
+                if anda(av[2], dentro or av[1] == sp.MAXREPEAT):
+                    return True
+            elif op == sp.SUBPATTERN and anda(av[-1], dentro):
+                return True
+            elif op == sp.BRANCH and any(anda(b, dentro) for b in av[1]):
+                return True
+            elif op in (sp.ASSERT, sp.ASSERT_NOT) and anda(av[1], dentro):
+                return True
+        return False
+    return anda(sp.parse(rx), False)
 
 
 def le_config(arq):
@@ -428,28 +464,38 @@ def texto_eco(qual, args):
     return [" ".join(p)]
 
 
+# Quem varre o comando pula de uma vez o trecho sem nada que mude o estado e o texto inteiro entre aspas (aberto até o fim, se
+# não fecha; nas duplas a barra leva o caractere seguinte): caractere a caractere, 2 MB de comando levavam segundos
+ENTRE_ASPAS = re.compile(r"'([^']*)('?)|\"([^\"\\]*(?:\\[\s\S][^\"\\]*)*)(\\?)(\"?)")
+MASCARA_RX = re.compile(ENTRE_ASPAS.pattern + r"|\\[\s\S]")
+MASCARADO = {False: (None, None), True: (None, None)}
+PULA_SUBST = re.compile(r"[$<>]\(|\Z")
+# o trecho que tira_comentarios / segmentos / tira_redirecoes copiam como está: texto comum, aspas inteiras e `\x`
+_COPIA = r"(?:[^%s'\"\\]+|'[^']*'?|\"[^\"\\]*(?:\\[\s\S][^\"\\]*)*\"?|\\[\s\S])*"
+PULA_COMENT, PULA_SEG, PULA_REDIR = (re.compile(_COPIA % x) for x in ("#", "#;|&\n", "<>"))
+
+
 def mascara(cmd, duplas=False):
     """Mesmo tamanho; conteúdo de aspas simples e caracteres escapados viram espaço (ali nada é executado).
     duplas=True apaga também o conteúdo das aspas duplas."""
-    out, aspas, i = list(cmd), None, 0
-    while i < len(cmd):
-        ch = cmd[i]
-        if aspas == "'":
-            if ch == "'":
-                aspas = None
-            else:
-                out[i] = " "
-        elif ch == "\\" and i + 1 < len(cmd):
-            out[i] = out[i + 1] = " "; i += 1
-        elif aspas == '"':
-            if ch == '"':
-                aspas = None
-            elif duplas:
-                out[i] = " "
-        elif ch in "'\"":
-            aspas = ch
-        i += 1
-    return "".join(out)
+    if MASCARADO[duplas][0] == cmd:                # o mesmo comando é mascarado várias vezes seguidas
+        return MASCARADO[duplas][1]
+    out, i = [], 0
+    for m in MASCARA_RX.finditer(cmd):
+        a, b = m.span()
+        x = cmd[a:b]
+        if x[0] == '"' and not duplas and "\\" not in x:
+            continue                               # nada a apagar: fica no trecho copiado
+        out.append(cmd[i:a]); i = b
+        if x[0] == "\\":
+            out.append("  ")
+        elif x[0] == "'" or duplas:                # na simples (e na dupla com duplas=True) apaga tudo até a aspa que fecha
+            fecha = len(m.group(2) if x[0] == "'" else m.group(5))
+            out.append(x[0] + " " * (b - a - 1 - fecha) + x[0] * fecha)
+        else:                                      # na dupla a barra apaga o par
+            out.append('"' + re.sub(r"\\[\s\S]", "  ", m.group(3)) + m.group(4) + m.group(5))
+    MASCARADO[duplas] = (cmd, "".join(out) + cmd[i:])
+    return MASCARADO[duplas][1]
 
 
 _ASPAS = [None, None]                              # (última linha varrida, estado em cada posição)
@@ -482,22 +528,17 @@ def dentro_de_aspas(l, pos):
 
 
 def tira_comentarios(cmd):
-    out, aspas, i, n = [], None, 0, len(cmd)
+    out, i, n = [], 0, len(cmd)
     while i < n:
+        j = PULA_COMENT.match(cmd, i).end()
+        if j > i:
+            out.extend(cmd[i:j]); i = j
+            continue
         ch = cmd[i]
-        if aspas:
-            out.append(ch)
-            if ch == "\\" and aspas == '"' and i + 1 < n:
-                out.append(cmd[i + 1]); i += 1
-            elif ch == aspas:
-                aspas = None
-        elif ch in "'\"":
-            aspas = ch; out.append(ch)
-        elif ch == "\\" and i + 1 < n:
+        if ch == "\\" and i + 1 < n:
             out.append(ch); out.append(cmd[i + 1]); i += 1
         elif ch == "#" and (i == 0 or cmd[i - 1] in " \t\n;|&("):
-            while i < n and cmd[i] != "\n":
-                i += 1
+            i = cmd.find("\n", i) % (len(cmd) + 1)             # até o fim da linha (sem ela, até o fim)
             continue
         else:
             out.append(ch)
@@ -540,6 +581,9 @@ def substituicoes(cmd):
     """Conteúdo de cada $(...), <(...), >(...) (parênteses balanceados) e `...` que o shell executaria."""
     masc, out, i = mascara(cmd), [], 0
     while i < len(masc) - 1:
+        i = PULA_SUBST.search(masc, i).start()      # direto para o próximo `$(`, `<(` ou `>(`
+        if i >= len(masc) - 1:
+            break
         if masc[i] in "$<>" and masc[i + 1] == "(" and masc[i + 1:i + 3] != "((":
             n, j = 1, i + 2
             while j < len(masc) and n:
@@ -553,18 +597,14 @@ def substituicoes(cmd):
 
 def tira_redirecoes(seg):
     """(segmento sem `> x`, `2>&1`, `< y`, `<<TAG`; arquivos escritos; arquivos lidos), respeitando aspas."""
-    out, escritas, leituras, aspas, i, n = [], [], [], None, 0, len(seg)
+    out, escritas, leituras, i, n = [], [], [], 0, len(seg)
     while i < n:
+        j = PULA_REDIR.match(seg, i).end()
+        if j > i:
+            out.extend(seg[i:j]); i = j
+            continue
         ch = seg[i]
-        if aspas:
-            out.append(ch)
-            if ch == "\\" and aspas == '"' and i + 1 < n:
-                out.append(seg[i + 1]); i += 1
-            elif ch == aspas:
-                aspas = None
-        elif ch in "'\"":
-            aspas = ch; out.append(ch)
-        elif ch == "\\" and i + 1 < n:
+        if ch == "\\" and i + 1 < n:
             out.append(ch); out.append(seg[i + 1]); i += 1
         elif ch in "<>" and seg[i + 1:i + 2] == "(":           # <(...) e >(...)
             out.append(ch)
@@ -605,22 +645,17 @@ def tira_redirecoes(seg):
 
 def segmentos(cmd):
     """Divide em comandos simples (; && || | & nova linha), respeitando aspas."""
-    partes, atual, aspas, i = [], [], None, 0
+    partes, atual, i = [], [], 0
     while i < len(cmd):
+        j = PULA_SEG.match(cmd, i).end()
+        if j > i:
+            atual.extend(cmd[i:j]); i = j
+            continue
         ch = cmd[i]
-        if aspas:
-            atual.append(ch)
-            if ch == aspas:
-                aspas = None
-            elif ch == "\\" and aspas == '"' and i + 1 < len(cmd):
-                atual.append(cmd[i + 1]); i += 1
-        elif ch in "'\"":
-            aspas = ch; atual.append(ch)
-        elif ch == "\\" and i + 1 < len(cmd):
+        if ch == "\\" and i + 1 < len(cmd):
             atual.append(ch); atual.append(cmd[i + 1]); i += 1
         elif ch == "#" and (i == 0 or cmd[i - 1] in " \t\n;|&("):     # comentário: até o fim da linha
-            while i < len(cmd) and cmd[i] != "\n":
-                i += 1
+            i = cmd.find("\n", i) % (len(cmd) + 1)             # até o fim da linha (sem ela, até o fim)
             continue
         elif (ch == "&" and ((i and cmd[i - 1] in "<>") or cmd[i + 1:i + 2] == ">")) or (ch == "|" and i and cmd[i - 1] == ">"):
             atual.append(ch)                                          # 2>&1, &>, >|: não separam comandos
@@ -633,9 +668,35 @@ def segmentos(cmd):
     return [p.strip() for p in partes if p.strip()]
 
 
+PEDACO = re.compile(r"[^ \t\r\n'\"\\]+|'([^']*)'|\"([^\"\\]*(?:\\[\s\S][^\"\\]*)*)\"|\\([\s\S])|([ \t\r\n]+)")
+
+
+def divide(seg):
+    """O mesmo que shlex.split(seg, posix=True), em tempo linear: o shlex junta o token caractere a caractere e custava o quadrado
+    num token longo (2 MB entre aspas não acabava). Aspas sem fechar ou barra no fim: ValueError, como no shlex."""
+    if not re.search(r"['\"\\]", seg):
+        return [x for x in re.split(r"[ \t\r\n]+", seg) if x]
+    out, atual, tem, i = [], [], False, 0
+    while i < len(seg):
+        m = PEDACO.match(seg, i)
+        if not m:
+            raise ValueError("aspas sem fechar ou barra no fim")
+        i = m.end()
+        if m.lastindex == 4:
+            if tem:
+                out.append("".join(atual)); atual, tem = [], False
+            continue
+        tem, k = True, m.lastindex
+        x = m.group(k or 0)
+        atual.append(re.sub(r'\\(["\\])', r"\1", x) if k == 2 and "\\" in x else x)   # nas duplas a barra só escapa `"` e `\`
+    if tem:
+        out.append("".join(atual))
+    return out
+
+
 def tokens(seg):
     try:
-        t = shlex.split(seg, comments=False, posix=True)
+        t = divide(seg)
     except ValueError:
         t = seg.split()
     out = []
@@ -1281,6 +1342,9 @@ def analisa_bash(cmd, cwd, profundidade=0):
             checa_inline(corpo, cwd, cab)
         elif quem[cab] == "shell":
             analisa_bash(corpo, None if re.search(r"(?<![\w./-])ssh(?![\w./-])", cab) else cwd, profundidade + 1)
+        if re.search(r"(?<![\w./-])xargs(?![\w./-])", cab):    # xargs cat <<EOF / .env / EOF: o corpo é a entrada, como um here-string
+            analisa_bash(re.sub(r"(?<!<)<<-?(?!<)\s*(['\"]?)[A-Za-z_]\w*\1", lambda m: "<<< " + shlex.quote(" ".join(corpo.split())), cab, count=1),
+                         cwd, profundidade + 1)
     cmd = expande_literais(tira_comentarios(cmd))
     for dentro in dict.fromkeys(substituicoes(cmd)):           # $(...), `...`, <(...); em aspas simples é texto. Repetida, uma vez só
         analisa_bash(dentro, cwd, profundidade + 1)
@@ -1297,9 +1361,15 @@ def analisa_bash(cmd, cwd, profundidade=0):
             pass
     for ps in PROC_SHELL.finditer(mascara(cmd)):
         analisa_bash(texto_eco(ps.group(1), cmd[ps.start(2):ps.end(2)])[0], cwd, profundidade + 1)
+    sep, visto, fixo = -1, 0, None                             # o separador antes do here-string, procurado só no trecho novo
     for m in HERE_TXT.finditer(cmd):                           # python3 <<< "<código>": o here-string é o programa
-        ini = max(cmd.rfind(c, 0, m.start()) for c in "|;&\n") + 1
-        t = tokens(cmd[ini:m.start()])
+        sep, visto = max([sep] + [cmd.rfind(c, visto, m.start()) for c in "|;&\n"]), m.start()
+        ini = sep + 1
+        # `cat <<< a <<< b ...` no mesmo comando: o 1º token não muda mais depois que outro veio atrás dele (sem aspas nem barra
+        # o shlex não falha); refazer a cada here-string custava o quadrado. shortcut: com aspas no trecho ainda refaz
+        if not (fixo and fixo[0] == ini):
+            t = tokens(cmd[ini:m.start()])
+            fixo = (ini, t) if len(t) > 1 and not re.search(r"['\"\\]", cmd[ini:m.start()]) else None
         if t and INTERPRETES.match(os.path.basename(t[0])) and not dentro_de_aspas(cmd, m.start()):
             checa_inline(" ".join(tokens(m.group(1))), cwd, cmd)
     for pos, texto in here_shells(cmd):
@@ -1322,6 +1392,9 @@ def entrada_xargs(ant, t, cwd):
     """`echo .env | xargs cat`, `find . -name .env | xargs cat`, `echo src | xargs -I{} rm -rf {}`: o comando que o xargs
     monta quando o que chega pelo pipe é texto literal. None se a guarda não sabe o que chega."""
     ta = tira_embrulhos(tokens(tira_redirecoes(ant)[0]))
+    hs = HERE_TXT.search(ant)
+    if ta == ["cat"] and hs:                                   # cat <<< .env | xargs cat: o here-string é o texto
+        ta = ["echo"] + tokens(hs.group(1))
     if not ta or os.path.basename(ta[0]) not in ("echo", "printf", "find"):
         return None
     if os.path.basename(ta[0]) == "find":
@@ -1359,6 +1432,8 @@ def analisa_segmento(seg, cwd, profundidade, seg_ant=""):
     seg, escritas, leituras = tira_redirecoes(seg)
     for d in [v for e in escritas for v in valores(e)]:        # redirecionamento vale mesmo sem comando: `{ ...; } > x`, `done > x`
         if d not in ("/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty"):
+            if DISCO.match(d):
+                bloqueia("escrita direta em disco", seg or d)
             if protegido(d, cwd):
                 bloqueia("escrever/apagar arquivo protegido", seg or d)
             if eh_segredo(d):
@@ -1388,12 +1463,16 @@ def analisa_segmento(seg, cwd, profundidade, seg_ant=""):
                 analisa_bash(a, cwd, profundidade + 1)
         return cwd
     aninhado = comando_aninhado(t)
-    if aninhado and cmd0 == "xargs" and seg_ant:               # echo x | xargs cmd: o comando já com o que entra
-        montado = entrada_xargs(seg_ant, t, cwd)
-        if montado and any(a.startswith("-I") or a == "-i" for a in t):
-            aninhado = montado                                 # com -I, o comando sem a entrada não diz nada
-        else:
+    # xargs cat <<< .env: o here-string também pode ser a entrada. Confere o pipe E cada here-string, sem escolher um:
+    # aspas, fd (3<<<) e "vale o último" a guarda não resolve, e escolher errado soltava `echo .env | xargs cat '<<<' x`
+    entradas = ([seg_ant] if seg_ant else []) + (["echo " + h for h in HERE_TXT.findall(bruto)] if cmd0 == "xargs" else [])
+    if aninhado and cmd0 == "xargs" and entradas:              # echo x | xargs cmd: o comando já com o que entra
+        montados = [m for m in (entrada_xargs(e, t, cwd) for e in entradas) if m]
+        com_i = any(a.startswith("-I") or a == "-i" for a in t)
+        for montado in montados[1:] if com_i else montados:
             analisa_bash(montado, cwd, profundidade + 1)
+        if com_i and montados:
+            aninhado = montados[0]                             # com -I, o comando sem a entrada não diz nada
     if aninhado:
         aninhado = ECO_SUBST.sub(lambda m: texto_eco(m.group(1) or m.group(3), m.group(2) or m.group(4))[0], aninhado)
         remoto = cmd0 == "ssh" or "--command" in seg
@@ -1485,6 +1564,8 @@ def analisa_segmento(seg, cwd, profundidade, seg_ant=""):
     for d in [v for x in destinos_escrita(t, [], cwd) for v in valores(x)]:
         if d in ("/dev/null", "/dev/stdout", "/dev/stderr"):
             continue
+        if DISCO.match(d) and cmd0 not in ("chmod", "chown", "touch"):
+            bloqueia("escrita direta em disco", seg)
         if protegido(d, cwd):
             bloqueia("escrever/apagar arquivo protegido", seg)
         if eh_segredo(d) and not de_exemplo and cmd0 not in ("chmod", "chown", "touch"):
@@ -1865,6 +1946,17 @@ CASOS_GERAIS = [  # rodam com a config de exemplo: dados/historico.csv protegido
     ("Bash", "B=feat/x; git push origin $B", 0), ("Bash", "N=example; cat .env.$N", 0), ("Bash", "cat `echo notas.md`", 0),
     ("Bash", "echo .env.example | xargs cat", 0), ("Bash", "find . -name '*.py' | xargs wc -l", 0), ("Bash", "echo a.txt | xargs -I{} cp {} /tmp/", 0),
     ("Bash", "mkdir -p src/{a,b}", 0), ("Bash", "awk '{print $1,$2}' x.txt", 0), ("Bash", "cp dados.json{,.bak}", 0),
+    # o nome que chega ao xargs por here-string ou heredoc vale como o do echo
+    ("Bash", 'echo .env | xargs cat 3<<< x', 2), ("Bash", "echo .env | xargs cat '<<<' notas.md", 2), ("Bash", 'echo .env | xargs cat \\\\<<< notas.md', 2), ("Bash", 'echo .env | xargs cat "x<<<y"', 2), ("Bash", "find . -name .env | xargs cat '<<<'", 2), ("Bash", "echo .env | xargs -I{} sh -c 'cat {} <<< x'", 2), ("Bash", "echo src | xargs rm -rf '<<<' a", 2), ("Bash", 'echo src | xargs -I{} rm -rf {} 3<<< b', 2), ("Bash", 'echo .env | xargs cat <<< notas.md <<< .env', 2), ("Bash", 'echo src | <<< a xargs -I{} rm -rf {}', 2), ("Bash", 'echo .env | xargs cat $(cat <<< x)', 2),  # revisão: o here-string não apaga o pipe
+    ("Bash", "xargs cat <<< .env", 2), ("Bash", "xargs -I{} cat {} <<< '.env'", 2), ("Bash", "cat <<< .env | xargs cat", 2),
+    ("Bash", "xargs cat <<EOF\n.env\nEOF", 2), ("Bash", "cat <<'EOF' | xargs cat\n.env\nEOF", 2),
+    ("Bash", "xargs cat <<< notas.md", 0), ("Bash", "xargs cat <<< .env.example", 0), ("Bash", "xargs cat <<EOF\nnotas.md\nEOF", 0),
+    ("Bash", "cat <<EOF | xargs wc -l\na.txt\nEOF", 0),
+    # escrita direta em disco: redirecionamento, tee, cp e dd para o dispositivo; ler dele ou mandar para /dev/null passa
+    ("Bash", "echo x > /dev/sda", 2), ("Bash", "cat img >/dev/nvme0n1", 2), ("Bash", "echo x | tee -a /dev/sdb1", 2),
+    ("Bash", "cp disco.img /dev/mmcblk0", 2), ("Bash", "dd if=x.img of=/dev/disk2 bs=4m", 2), ("Bash", "printf x >> /dev/xvda", 2),
+    ("Bash", "echo x > /dev/null", 0), ("Bash", "echo x | tee /dev/stderr", 0), ("Bash", "echo x > /dev/fd/2", 0),
+    ("Bash", "echo x > /dev/tty", 0), ("Bash", "dd if=/dev/sda of=disco.img", 0), ("Bash", "cat /dev/sda | head -c 512 > mbr.bin", 0),
     # rm -rf pasta/*: apaga tudo de dentro, vale como a pasta
     ("Bash", "rm -rf src/*", 2), ("Bash", "rm -rf src/.*", 2), ("Bash", "rm -rf src/*", 2, "TMP"), ("Bash", "rm -rf {src,docs}", 2, "TMP"),
     ("Bash", "rm -rf ./*", 2, "TMP"), ("Bash", "rm -rf node_modules/*", 0), ("Bash", "rm -rf dist/*", 0), ("Bash", "rm -rf /tmp/x/*", 0),
@@ -2181,13 +2273,43 @@ def autoteste(projeto=None):
             if p.returncode != (2 if trecho else 0) or (trecho and ("guarda_config.json" not in p.stderr or "--autoteste" not in p.stderr)):
                 falhas += 1
                 print(f"FALHOU [config] {conteudo!r}: hook saiu {p.returncode}: {p.stderr.strip()[:200]!r}")
+        # repetição dentro de repetição: a regra continua valendo (a revisão achou regras boas assim) e o autoteste avisa
+        cfg_rx = {"proteger_escrita": [r"(\w+/)*segredo\.txt$", r"x\.csv$"], "bloquear_extra": [[r"deploy(\s+--\w+)*", "deploy"]],
+                  "casos": [["Bash", "echo 1 > a/b/segredo.txt", 2], ["Bash", "deploy --prod", 2], ["Bash", "echo 1 > y.csv", 0]]}
+        with open(arq, "w", encoding="utf-8") as fh:
+            json.dump(cfg_rx, fh)
+        import contextlib, io
+        with contextlib.redirect_stderr(io.StringIO()):
+            configura(tmp)
+            bloqueios = [avalia("Bash", {"command": c}, cwd=tmp) for c in ("echo 1 > a/b/segredo.txt", "deploy --prod", "echo 1 > y.csv")]
+        avisos = " ".join(arriscadas(le_config(arq)))       # o que o autoteste --projeto imprime (rodá-lo aqui seria recursivo)
+        total += 1
+        if [bool(b) for b in bloqueios] != [True, True, False] or avisos.count("AVISO: ") != 2 \
+                or "proteger_escrita[0]" not in avisos or "bloquear_extra[0]" not in avisos:
+            falhas += 1
+            print(f"FALHOU [config] regra com repetição aninhada: bloqueios {bloqueios}, avisos {avisos[:300]!r}")
+        total += 1
+        if any(aninhado(rx) for rx in PROTEGER_ESCRITA + PROIBIR_EXECUTAR + [x[0] for x in BLOQUEAR_EXTRA] + [r"(^|/)deploy\.sh$", r"(ab)+", r"a+b+"]):
+            falhas += 1
+            print("FALHOU [config] expressão sem repetição aninhada tomada como perigosa")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+    # comando de 2 MB (fora de heredoc): a guarda varre em tempo linear. Com folga para máquina lenta: o quadrado passava de minutos
+    for grande in ("echo " + "a" * 2000000, 'python3 -c "' + "x = 1; " * 250000 + '"', "echo " + "abc " * 500000, "cat <<< a " * 200000):
+        total += 1
+        t0 = time.time()
+        avalia("Bash", {"command": grande}, cwd="/home/u/proj")
+        if time.time() - t0 > 10:
+            falhas += 1
+            print(f"FALHOU [tamanho] {grande[:30]!r}... ({len(grande)} caracteres) levou {time.time() - t0:.1f} s")
     do_kit = total                                   # o que vem depois são os "casos" do guarda_config.json do projeto
     if projeto:
         try:
             configura(projeto)
             roda(CASOS_JSON, "projeto", projeto)
+            arq_cfg = os.path.join(PROJETO, ".claude", "hooks", "guarda_config.json")
+            for linha in arriscadas(le_config(arq_cfg)) if os.path.isfile(arq_cfg) else []:
+                print(linha)
         except ConfigInvalida as e:                      # JSON quebrado, formato errado, regex inválida: já diz onde
             print(f"autoteste: guarda_config.json do projeto com erro: {e}.")
             return 1

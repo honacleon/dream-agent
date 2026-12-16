@@ -220,6 +220,9 @@ def main():
             (ok if r.returncode == 0 else falha)(f"autoteste da guarda ({g}): {ult}")
             if r.returncode:
                 print(r.stdout)
+            for linha in r.stdout.splitlines():
+                if linha.startswith("AVISO: "):
+                    aviso("guarda do projeto: " + linha[len("AVISO: "):])
             if "sem \"casos\"" in ult or not (proj / ".claude/hooks/guarda_config.json").exists():
                 aviso("sem casos de teste do projeto em .claude/hooks/guarda_config.json: os 🔴 deste agente não têm teste próprio")
 
@@ -256,6 +259,14 @@ def main():
     if stop and desligado != sem_commit:
         falha("o hook Stop " + ("commita, mas o CONFIG desligou o commit (memoria.git ou memoria.commit_automatico = nao): acrescente ` sem-commit` depois de `hook`"
                                 if desligado else "tem `sem-commit`, mas o CONFIG pede commit automático: tire a palavra") + " (guia 07, passo 4)")
+    # memoria.diario: `sim` põe no prompt "crie `diario/...`" e deixa a trava; `nao` tira os dois (` sem-trava` no hook; guia 07, passo 4)
+    trava = [c for _, c in stop if re.search(r"bash [^;]*\bhook\b", c) and not re.search(r"\bsem-trava\b", c)]
+    pede_diario = "`diario/" in corpo
+    if trava and not pede_diario:
+        falha("o hook Stop trava o fim sem nota no diário, mas o prompt não manda gravar `diario/` (memoria.diario = nao): "
+              "acrescente ` sem-trava` depois de `hook` ou volte a linha do diário em 'Ao terminar' (guia 07, passo 4)")
+    elif stop and not trava and pede_diario and any(re.search(r"\bsem-trava\b", c) for _, c in stop):
+        aviso("o prompt manda gravar `diario/` (memoria.diario = sim), mas o hook Stop tem ` sem-trava`: a nota não é cobrada; tire a palavra (guia 07, passo 4)")
     if repo is not None and stop:
         rc, top = (0, "") if sem_commit else git(["rev-parse", "--show-toplevel"], repo)
         if rc:
@@ -444,6 +455,15 @@ def autoteste():
         saida = valida(bom + "rode `memoria.py novidades p-dev outro user` ao começar\n")[1]
         assert "não começa por 'outro-'" in saida, saida
         assert "não começa por" not in valida(bom + "rode `memoria.py novidades p-dev p user` ao começar\n")[1]
+        # memoria.diario × sem-trava: a trava sem a linha do diário no prompt falha; sem-trava com o diário pedido avisa
+        com_stop = lambda c, p: ("---\nname: p-dev\nmemory: user\nhooks:\n  Stop:\n    - hooks:\n        - type: command\n          command: "
+                                 + json.dumps(c, ensure_ascii=False) + "\n---\n# P\n## Como escrever para o usuário\nx\n" + p)
+        diario, sem_trava = "**Ao terminar**: crie `diario/<AAAA-MM-DD-HHMM>-<tema>.md`\n", cmds[1].replace(" em-teste;", " sem-trava;")
+        for c, p, achado in ((cmds[1], "", "FALHA  o hook Stop trava"), (sem_trava, diario, "AVISO  o prompt manda gravar"),
+                             (cmds[1], diario, None), (sem_trava, "", None)):
+            saida = valida(com_stop(c, p))[1]
+            for msg in ("FALHA  o hook Stop trava", "AVISO  o prompt manda gravar"):
+                assert (msg in saida) == (msg == achado), (msg, c[-80:], p, saida)
         rc, saida = valida(bom, "--kit", str(Path(tmp) / "nao-existe"))
         assert rc == 1 and "FALHA  --kit" in saida, saida
         # configuração: CONFIG.md é a fábrica e o CONFIG.local.md sobrepõe chave por chave; só o local não faz da pasta um kit

@@ -133,6 +133,8 @@ def _validar(args: list[str]) -> None:
         return
     if (sub == "pergunta" and len(args) >= 9) or (sub == "responder" and len(args) in (3, 4) and args[2].isdigit()):
         return
+    if sub == "desagendar":
+        raise Recusa(2, "quadro: desagendar precisa do número do item (veja com `agenda`)")
     if sub == "pergunta":
         raise Recusa(2, 'quadro: pergunta <pedido> "<pergunta>" --opcao "<título>|<explicação>" (de 2 a 6 vezes) --recomendo <n>')
     if sub == "_provar" and len(args) == 3:
@@ -500,7 +502,7 @@ class Quadro:
         calado or print(f"comentário registrado em [{chave}]; o card foi para `{AGUARDANDO}`")
 
     @_travado
-    def avaliar(self, chave: str, valor: str, comentario: str = "") -> None:
+    def avaliar(self, chave: str, valor: str, comentario: str = "") -> str:
         """Nota do dono numa entrega: a nova troca a anterior e volta a não lida (o agente lê no `memoria.py novidades`).
         A fala do dono vai direto para a memória do agente: medido, o agente que só lê a nota segue naquela entrega e não grava."""
         self._inteiro(chave)
@@ -521,13 +523,18 @@ class Quadro:
             marca = f"nota 👍 em [{chave}]] ", f"nota 👎 em [{chave}]] "
             for velho in ("preferencias.md", "regras.md", "erros-conhecidos.md"):  # a nota nova troca a anterior também na memória
                 f = mem / velho
-                if f.is_file() and any(m in f.read_text(encoding="utf-8") for m in marca):
-                    f.write_text("".join(x for x in f.read_text(encoding="utf-8").splitlines(True)
-                                         if not (x.startswith("- [") and "| dono, " in x and any(m in x for m in marca))), encoding="utf-8")
+                velho_t = f.read_bytes().decode("utf-8") if f.is_file() else ""  # bytes: o arquivo com CRLF continua com CRLF
+                if any(m in velho_t for m in marca):
+                    f.write_bytes("".join(x for x in velho_t.splitlines(True)
+                                          if not (x.startswith("- [") and "| dono, " in x and any(m in x for m in marca))).encode("utf-8"))
             alvo = mem / arq
-            antes = alvo.read_text(encoding="utf-8") if alvo.is_file() else ""
-            with alvo.open("a", encoding="utf-8") as fh:
-                fh.write(("" if not antes or antes.endswith("\n") else "\n") + linha + "\n")
+            antes = alvo.read_bytes().decode("utf-8") if alvo.is_file() else ""
+            nl = "\r\n" if "\r\n" in antes else "\n"
+            with alvo.open("a", encoding="utf-8", newline="") as fh:
+                fh.write(("" if not antes or antes.endswith("\n") else nl) + linha + nl)
+            return f"nota registrada em [{chave}] e gravada na memória do agente ({arq}): ele lê na próxima vez que começar"
+        return (f"nota registrada no card [{chave}], mas NÃO foi para a memória: o agente `{card.get('agente')}` não tem pasta de memória "
+                "(ele só vê a nota se ler o card)")
 
     @_travado
     def terminal(self, chave: str) -> str:
@@ -1227,6 +1234,7 @@ def _aplicar_alinhamento(proj: Path, alvos: dict[str, Path], antes: dict[str, st
         volta()
         return False, f"O autoteste da guarda falhou com a mudança proposta, então desfiz tudo:\n\n```\n{(r.stdout + r.stderr).strip()[-800:]}\n```"
     nomes = ", ".join(f"`{alvos[n].relative_to(proj)}`" for n in mudou)
+    nomes += "".join(f"\n\n{x}" for x in r.stdout.splitlines() if x.startswith("AVISO: "))  # regra que pode deixar a guarda lenta
     if not versiona:
         return True, f"Aplicado e testado (a pasta não está no git, então não há commit): {nomes}."
     caminhos = [str(alvos[n]) for n in mudou]
@@ -1461,7 +1469,10 @@ border-radius:10px;padding:9px 11px;margin:10px 0;font-weight:500}
 .sit{margin:6px 0 0;white-space:pre-wrap;color:rgba(232,240,252,.82)}
 .exec{margin-top:10px;font-size:12px;color:var(--mut)}.exec.rodando{color:var(--fazendo)}
 .pend{display:inline-block;margin-top:10px;font-size:12.5px;color:var(--espera)}
-.nt{margin-top:8px;font-size:12.5px;color:var(--mut);white-space:pre-wrap}.nt-f{display:flex;gap:6px;align-items:center;margin-top:10px}.nt-f input{flex:1;min-width:0}
+.nt{margin-top:8px;font-size:12.5px;color:var(--mut);white-space:pre-wrap}.nt-f{display:flex;gap:6px;align-items:center;margin-top:10px}.nt-f input{flex:1;min-width:0;font:inherit;padding:7px 11px;border:1px solid var(--lin);border-radius:10px;background:rgba(0,0,0,.35);color:var(--tx)}
+.nt-f input::placeholder{color:var(--mut)}.nt-f input:focus{outline:none;border-color:color-mix(in srgb,var(--ac) 70%,transparent);box-shadow:0 0 0 3px color-mix(in srgb,var(--ac) 20%,transparent)}
+.agenda{margin-top:26px}.agenda h2{font-size:15px;font-weight:650;margin:0 0 8px}.agenda h2 small{font-weight:400;color:var(--mut);margin-left:8px;font-size:12px}
+.agenda ol{margin:0;padding-left:20px;font-size:13px;display:grid;gap:4px}
 details{margin-top:12px;border-top:1px solid var(--lin);padding-top:10px}
 summary{cursor:pointer;font-size:12.5px;color:var(--mut);font-weight:500;list-style:none;display:flex;align-items:center;gap:6px}
 summary::-webkit-details-marker{display:none}summary::before{content:"";flex:none;width:5px;height:5px;margin:0 3px 0 1px;border-right:1.5px solid;border-bottom:1.5px solid;transform:rotate(-45deg);transition:transform .15s}
@@ -1970,6 +1981,17 @@ def _aviso_ruins(q: "Quadro | None") -> str:
             f'{html.escape(", ".join(ruins))}: conserte ou apague em {html.escape(str(q.pasta))}.</div>')
 
 
+def _agenda_html(q: "Quadro") -> str:
+    """A agenda do projeto, só para ver: muda-se pelo terminal (`agendar` / `desagendar`)."""
+    try:
+        itens = q.agenda()
+    except Recusa as r:
+        return f'<div class="alerta"><b>A agenda deste projeto não abriu.</b> {html.escape(str(r))}</div>'
+    lista = "".join(f"<li>{html.escape(x.split('. ', 1)[1])}</li>" for x in itens)
+    return ('<section class="agenda"><h2>Agenda<small>só leitura · mude no terminal com `agendar` e `desagendar`</small></h2>'
+            + (f"<ol>{lista}</ol>" if lista else '<div class="vazio">Nada agendado</div>') + "</section>")
+
+
 def _tela(painel: "Painel", f: dict[str, str]) -> dict:
     """O que a página do painel mostra para um endereço: a barra lateral, o miolo e o projeto que acabou valendo."""
     p, v, a = f.get("p", ""), f.get("v", "status"), f.get("a", "")
@@ -1985,7 +2007,7 @@ def _tela(painel: "Painel", f: dict[str, str]) -> dict:
     arqs = {f.stem: f for f in sorted((_config() / "agents").glob("*.md"))} if p == GLOBAIS else _arquivos_agentes(painel.projetos[p]["raiz"])
     painel.projetos[p].update(arquivos=arqs, agentes=list(arqs))
     if v == "quadro":
-        miolo = _colunas(painel.cards(p), True) if painel.projetos[p]["quadro"] else '<h1 class="pg">Quadro</h1><div class="vazio">Este projeto não usa o quadro local</div>'
+        miolo = _colunas(painel.cards(p), True) + _agenda_html(painel.projetos[p]["quadro"]) if painel.projetos[p]["quadro"] else '<h1 class="pg">Quadro</h1><div class="vazio">Este projeto não usa o quadro local</div>'
     elif v == "agentes":
         miolo = _visao_agente(painel, p, a) if a in painel.projetos[p]["arquivos"] else '<h1 class="pg">Agentes</h1>' + _visao_projetos(painel, p)
     else:
@@ -2427,7 +2449,7 @@ dlg.addEventListener('click', ev => {  // nota do dono na entrega: 👍 / 👎 c
   const i = b.parentElement.querySelector('input');
   uma(async () => {
     const r = await envia('/nota', {projeto: proj, chave: aberto, valor: b.dataset.nota, comentario: i.value});
-    if (r.ok) { i.value = ''; avisar('Nota registrada: o agente lê na próxima vez que começar.'); await atualizar(); } else await falhou(r);
+    if (r.ok) { i.value = ''; const m = await r.text(); avisar(m.charAt(0).toUpperCase() + m.slice(1) + '.', m.includes('NÃO')); await atualizar(); } else await falhou(r);
   });
 });
 df.addEventListener('submit', async ev => {
@@ -2596,6 +2618,11 @@ def _servidor(quadro: "Quadro | Painel", porta: int) -> ThreadingHTTPServer:
                 return False  # outro site, ou um nome apontado para 127.0.0.1 (DNS rebinding)
             return secrets.compare_digest(token_recebido or "", token)
 
+        def send_error(self, code, message=None, explain=None):
+            if code == 501:  # método sem do_X (DELETE, PUT...): resposta em português, não o texto padrão em inglês
+                return self._responde(501, "o painel só aceita GET e POST")
+            super().send_error(code, message, explain)
+
         timeout = 30  # cliente que anuncia um corpo e não envia não prende a thread
 
         def do_GET(self):
@@ -2671,8 +2698,8 @@ def _servidor(quadro: "Quadro | Painel", porta: int) -> ThreadingHTTPServer:
                     alvo.aprovar(str(dados.get("chave", "")))
                     return self._responde(200, "ok")
                 if self.path == "/nota":
-                    alvo.avaliar(str(dados.get("chave", "")), str(dados.get("valor", "")), c if isinstance(c := dados.get("comentario") or "", str) else "")
-                    return self._responde(200, "ok")
+                    return self._responde(200, alvo.avaliar(str(dados.get("chave", "")), str(dados.get("valor", "")),
+                                                            c if isinstance(c := dados.get("comentario") or "", str) else ""))
                 if self.path == "/terminal":
                     cmd = alvo.terminal(str(dados.get("chave", "")))
                     return self._responde(200, json.dumps({"cmd": cmd, "aberto": _abrir_terminal(cmd)}), "application/json")
@@ -2755,7 +2782,7 @@ def _autoteste() -> int:
             c = q._ler("api")
             assert _pedidos(c) == [] and all(e.get("lido", True) for e in c["eventos"])
             # nota do dono: grava, a nova troca a anterior e volta a não lida; valor errado e card sem resposta de agente recusam
-            q.avaliar("api", "bom")
+            assert "NÃO foi para a memória" in q.avaliar("api", "bom")  # agente sem pasta de memória: diz que não gravou lá
             c = q._ler("api")
             c["nota"]["lida"] = True
             q._salvar(c)
@@ -2774,6 +2801,9 @@ def _autoteste() -> int:
             q.avaliar("api", "ruim")
             assert "[api]" not in (mem / "preferencias.md").read_text(encoding="utf-8")
             assert "reprovada, sem comentário" in (mem / "erros-conhecidos.md").read_text(encoding="utf-8")
+            (mem / "regras.md").write_bytes(b"# Regras\r\n- a\r\n")  # CRLF continua CRLF ao gravar e ao trocar a nota
+            assert "gravada na memória" in q.avaliar("api", "ruim", "com crlf") and q.avaliar("api", "ruim", "de novo")
+            assert (mem / "regras.md").read_bytes().decode("utf-8").replace("\r\n", "").count("\n") == 0 and b"de novo\"\r\n" in (mem / "regras.md").read_bytes()
             q.avaliar("api", "ruim", "  faltou o <b>teste</b> ")
             q._salvar({"chave": "so-dono", "coluna": "A fazer", "titulo": "t", "situacao": "s", "eventos": [{"quem": "dono", "nome": "dono", "quando": "", "texto": "x"}]})
             for ruim in (("api", "otimo"), ("api", "bom", "x" * 2001), ("so-dono", "bom"), ("nao-tem", "bom")):
@@ -2821,6 +2851,11 @@ def _autoteste() -> int:
             assert pede("/nota", ok, b'{"chave": "api", "valor": "otimo"}')[0] == 400
             assert pede("/nota", ok, json.dumps({"chave": "api", "valor": "bom", "comentario": "assim"}).encode())[0] == 200
             assert q._ler("api")["nota"]["valor"] == "bom" and 'data-nota="ruim"' in pede(f"/cards?t={tk}")[1]
+            rq = urllib.request.Request(f"http://127.0.0.1:{porta}/cards?t={tk}", method="DELETE")
+            try:
+                urllib.request.urlopen(rq, timeout=5)
+            except urllib.error.HTTPError as err:
+                assert err.code == 501 and "só aceita GET e POST" in err.read().decode()
             import contextlib, io
             with contextlib.redirect_stdout(io.StringIO()) as visto:
                 q.ver()
@@ -2981,7 +3016,9 @@ def _autoteste() -> int:
                     assert r.codigo == 3 and "item 1" in str(r)
                 else:
                     raise AssertionError("agenda.json com tipo errado aceito")
+            assert "não abriu" in _agenda_html(q)
             (q.pasta / "agenda.json").unlink()
+            assert "Nada agendado" in _agenda_html(q)
             cedo = datetime(2026, 12, 14, 7, 0)  # agendado antes das 08:00 de segunda
             tarde = datetime(2026, 12, 13, 16, 0)  # agendado às 16:00, depois do horário de hoje: hoje não roda
             assert q.agendar("p-dev", "diario 09:00", "Tarde", "x", 0.5, agora=tarde) == 1
@@ -2999,6 +3036,9 @@ def _autoteste() -> int:
             assert [q._ler(x)["titulo"] for x in q.tique(datetime(2026, 12, 14, 11, 20), espera=True)] == ["Pontual"]  # 20 min de atraso: ainda roda
             assert q.tique(datetime(2026, 12, 14, 13, 30), espera=True) == [] and q._agenda()[2]["ultima"] == "2026-12-14T13:00"  # 30 min: só marca
             assert [q._ler(x)["titulo"] for x in q.tique(datetime(2026, 12, 17, 9, 30), espera=True)] == ["Resumo"]  # 3 dias desligado: uma execução
+            assert "Nada agendado" not in (ag_h := _agenda_html(q)) and "Atrasado" in ag_h and "próxima:" in ag_h and "<ol>" in ag_h
+            with contextlib.redirect_stderr(io.StringIO()) as visto:
+                assert principal(["desagendar", "x"]) == 2 and "precisa do número" in visto.getvalue() and "uso:" not in visto.getvalue()
             q.desagendar(3)
             assert [q._ler(x)["titulo"] for x in q.tique(datetime(2026, 12, 18, 8, 5), espera=True)] == ["Resumo", "Atrasado"]
             ks = []
@@ -3448,8 +3488,7 @@ def principal(args: list[str]) -> int:
         elif args[0] == "comentar":
             quadro.comentar(args[1], args[2])
         elif args[0] == "nota":
-            quadro.avaliar(args[1], args[2], " ".join(args[3:]))
-            print(f"nota registrada em [{args[1]}]: o agente lê na próxima vez que começar")
+            print(quadro.avaliar(args[1], args[2], " ".join(args[3:])))
         elif args[0] == "responder":
             quadro.responder(args[1], int(args[2]), args[3] if len(args) > 3 else "")
             print(f"dúvida [{args[1]}] respondida")

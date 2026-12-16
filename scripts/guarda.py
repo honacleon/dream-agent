@@ -1461,15 +1461,16 @@ def analisa_segmento(seg, cwd, profundidade, seg_ant=""):
                 analisa_bash(a, cwd, profundidade + 1)
         return cwd
     aninhado = comando_aninhado(t)
-    hs = HERE_TXT.search(bruto) if cmd0 == "xargs" else None
-    if hs:                                                     # xargs cat <<< .env: o here-string é a entrada (vale mais que o pipe)
-        seg_ant = "echo " + hs.group(1)
-    if aninhado and cmd0 == "xargs" and seg_ant:               # echo x | xargs cmd: o comando já com o que entra
-        montado = entrada_xargs(seg_ant, t, cwd)
-        if montado and any(a.startswith("-I") or a == "-i" for a in t):
-            aninhado = montado                                 # com -I, o comando sem a entrada não diz nada
-        else:
+    # xargs cat <<< .env: o here-string também pode ser a entrada. Confere o pipe E cada here-string, sem escolher um:
+    # aspas, fd (3<<<) e "vale o último" a guarda não resolve, e escolher errado soltava `echo .env | xargs cat '<<<' x`
+    entradas = ([seg_ant] if seg_ant else []) + (["echo " + h for h in HERE_TXT.findall(bruto)] if cmd0 == "xargs" else [])
+    if aninhado and cmd0 == "xargs" and entradas:              # echo x | xargs cmd: o comando já com o que entra
+        montados = [m for m in (entrada_xargs(e, t, cwd) for e in entradas) if m]
+        com_i = any(a.startswith("-I") or a == "-i" for a in t)
+        for montado in montados[1:] if com_i else montados:
             analisa_bash(montado, cwd, profundidade + 1)
+        if com_i and montados:
+            aninhado = montados[0]                             # com -I, o comando sem a entrada não diz nada
     if aninhado:
         aninhado = ECO_SUBST.sub(lambda m: texto_eco(m.group(1) or m.group(3), m.group(2) or m.group(4))[0], aninhado)
         remoto = cmd0 == "ssh" or "--command" in seg
@@ -1944,6 +1945,7 @@ CASOS_GERAIS = [  # rodam com a config de exemplo: dados/historico.csv protegido
     ("Bash", "echo .env.example | xargs cat", 0), ("Bash", "find . -name '*.py' | xargs wc -l", 0), ("Bash", "echo a.txt | xargs -I{} cp {} /tmp/", 0),
     ("Bash", "mkdir -p src/{a,b}", 0), ("Bash", "awk '{print $1,$2}' x.txt", 0), ("Bash", "cp dados.json{,.bak}", 0),
     # o nome que chega ao xargs por here-string ou heredoc vale como o do echo
+    ("Bash", 'echo .env | xargs cat 3<<< x', 2), ("Bash", "echo .env | xargs cat '<<<' notas.md", 2), ("Bash", 'echo .env | xargs cat \\\\<<< notas.md', 2), ("Bash", 'echo .env | xargs cat "x<<<y"', 2), ("Bash", "find . -name .env | xargs cat '<<<'", 2), ("Bash", "echo .env | xargs -I{} sh -c 'cat {} <<< x'", 2), ("Bash", "echo src | xargs rm -rf '<<<' a", 2), ("Bash", 'echo src | xargs -I{} rm -rf {} 3<<< b', 2), ("Bash", 'echo .env | xargs cat <<< notas.md <<< .env', 2), ("Bash", 'echo src | <<< a xargs -I{} rm -rf {}', 2), ("Bash", 'echo .env | xargs cat $(cat <<< x)', 2),  # revisão: o here-string não apaga o pipe
     ("Bash", "xargs cat <<< .env", 2), ("Bash", "xargs -I{} cat {} <<< '.env'", 2), ("Bash", "cat <<< .env | xargs cat", 2),
     ("Bash", "xargs cat <<EOF\n.env\nEOF", 2), ("Bash", "cat <<'EOF' | xargs cat\n.env\nEOF", 2),
     ("Bash", "xargs cat <<< notas.md", 0), ("Bash", "xargs cat <<< .env.example", 0), ("Bash", "xargs cat <<EOF\nnotas.md\nEOF", 0),

@@ -978,11 +978,13 @@ class Quadro:
             if c.get("tipo") != "pedido" or not wt.is_dir():
                 continue
             base = (c.get("execucao") or {}).get("base") or "HEAD"
-            sobra = _git(wt, "status", "--porcelain")[1].strip() or _git(self.raiz, "rev-list", "--count", f"{base}..{ramo}")[1].strip() != "0"
+            soltos = [x for x in _git(wt, "status", "--porcelain")[1].splitlines()
+                      if x.strip() and not re.search(r"(__pycache__/|\.pyc$|\.pytest_cache/|node_modules/)", x)]  # cache não é trabalho
+            sobra = soltos or _git(self.raiz, "rev-list", "--count", f"{base}..{ramo}")[1].strip() != "0"
             if sobra:  # commit ou arquivo da tarefa que o dono ainda não levou: fica, é trabalho dele
                 guardadas += 1
                 continue
-            _git(self.raiz, "worktree", "remove", str(wt))  # sem --force: se algo mudou desde a conferência, o git recusa
+            _git(self.raiz, "worktree", "remove", "--force", str(wt))  # conferido acima: só sobrou cache, que o git chama de arquivo solto
             _git(self.raiz, "branch", "-D", ramo)
         self.pagina()
         print(f"faxina: {len(velhos)} card(s) arquivado(s)" + (f"; {guardadas} cópia(s) de trabalho com trabalho não levado ficaram em .claude/worktrees" if guardadas else ""))
@@ -3400,6 +3402,8 @@ def _autoteste() -> int:
             for ch_f, commita in (("vazio-f", False), ("trabalho-f", True)):
                 wt_f = raiz_f / ".claude" / "worktrees" / ch_f
                 assert _git(raiz_f, "worktree", "add", "-q", str(wt_f), "-b", f"tarefa/{ch_f}", head_f)[0] == 0
+                (wt_f / "__pycache__").mkdir()
+                (wt_f / "__pycache__" / "a.pyc").write_text("x", encoding="utf-8")  # cache solto não segura a cópia
                 if commita:
                     (wt_f / "relatorio.md").write_text("x", encoding="utf-8")
                     _git(wt_f, "add", "relatorio.md")

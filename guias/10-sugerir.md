@@ -59,7 +59,7 @@ Junte os candidatos dos lotes (o mesmo trabalho em lotes diferentes vira um cand
 |---|---|
 | Repetitivo, decisões dentro de regras claras, vários passos | **Agente** |
 | Repetitivo, mas o usuário quer decidir cada passo | **Skill** (o usuário conduz) |
-| É uma regra que o assistente esquece ("sempre use X") | **Regra no `CLAUDE.md`** |
+| É uma regra que o assistente esquece ("sempre use X") | **Regra na memória** (nunca no `CLAUDE.md`): no `regras.md` do agente que esquece, ou no `regras.md` da pasta comum do projeto se vale para todos (guia 05) |
 | É algo que deve ser bloqueado ou rodar sempre, sem pensar | **Hook** |
 | Já existe um agente que deveria fazer isso e falha | **Manutenção** desse agente (guia 09) |
 | Aconteceu poucas vezes, ou já parou de acontecer | **Nada** |
@@ -75,12 +75,12 @@ Faria sozinho: <2–3 coisas> · Pediria sua aprovação: <1–2 coisas>
 Ganho esperado: <tempo/erros/retrabalho que some>
 Nota: frequência 5 · dor 4 · autonomizável 4 · atualidade 5 · segurança 2 = 20/25
 ```
-Depois, numa seção curta, **o que não virou agente** e por quê (as regras para o `CLAUDE.md`, hooks, skills, manutenções sugeridas).
+Depois, numa seção curta, **o que não virou agente** e por quê (as regras para a memória, hooks, skills, manutenções sugeridas).
 
-**Se não houver nada relevante**, diga com clareza: "Analisei <N> sessões (<período>) e não encontrei nada que valha um agente." Explique em 2–3 linhas o que viu (ex.: "tarefas variadas, nenhuma repetida em mais de 2 sessões"; "o que se repete já é coberto pelo agente X") e, se houver, as sugestões menores (regra no `CLAUDE.md`, hook). Não force uma sugestão.
+**Se não houver nada relevante**, diga com clareza: "Analisei <N> sessões (<período>) e não encontrei nada que valha um agente." Explique em 2–3 linhas o que viu (ex.: "tarefas variadas, nenhuma repetida em mais de 2 sessões"; "o que se repete já é coberto pelo agente X") e, se houver, as sugestões menores (regra na memória, hook). Não force uma sugestão.
 
 ## 6. Próximo passo
-Sem sugestão de agente: não pergunte nada; apague a pasta dos digests e termine. Regras para o `CLAUDE.md`, hooks e manutenções ficam como recomendação no texto (regra pessoal, que vale em todos os projetos → `CLAUDE.md` da pasta de configuração do usuário; regra de um projeto → `CLAUDE.md` dele); só aplique se o usuário pedir.
+Sem sugestão de agente: não pergunte nada; apague a pasta dos digests e termine. Regras, hooks e manutenções ficam como recomendação no texto (regra de um agente → `regras.md` dele; regra de todos os agentes do projeto → `regras.md` da pasta comum; nunca o `CLAUDE.md`); só aplique se o usuário pedir.
 
 Com sugestões: pergunte "Quer criar algum agora?" (multisseleção) com as sugestões como opções + "Nenhum por enquanto". A ferramenta de perguntas aceita até 4 opções: com mais de 3 sugestões, pergunte em texto, com a lista numerada.
 

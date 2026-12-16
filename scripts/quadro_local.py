@@ -100,6 +100,9 @@ MODELO = re.compile(r"[A-Za-z0-9_.\[\]-]{0,60}")
 ESFORCOS = ("", "low", "medium", "high", "xhigh", "max")
 LIMITE_EXECUCAO = 2 * 3600  # uma execução sem ninguém na frente é interrompida depois disso
 TRAVA_VELHA = LIMITE_EXECUCAO + 600
+# medido (QA 11): o relatório gravado em arquivo ficava preso numa branch por dia, e a cópia de trabalho nunca era apagada
+AGENDA_ENTREGA = ("\n\n(Tarefa da agenda: a entrega é a sua resposta neste card. Não grave arquivo no projeto nem commite: "
+                  "cada execução roda numa cópia de trabalho que a faxina apaga. O que precisa durar vai para a sua memória.)")
 FERRAMENTAS = ("Bash", "Read", "Edit", "Write", "Grep", "Glob", "Agent")
 USO = (
     "uso: quadro.py criar | ver | pedidos | faxina | servir [--global] [porta] | despachar | --autoteste | comentar <chave> <texto> | nota <chave> bom|ruim [comentário] | status-modelo | status <agente> <relatório> |"
@@ -616,8 +619,8 @@ class Quadro:
         if agente not in self.agentes():
             raise Recusa(2, f"quadro: agente desconhecido; os deste projeto: {', '.join(self.agentes()) or 'nenhum'}")
         titulo, texto = " ".join(titulo.split()), texto.strip()
-        if not 1 <= len(titulo) <= 120 or not 1 <= len(texto) <= 6000 or not 0 < teto <= 10000:
-            raise Recusa(2, "quadro: título de 1 a 120 caracteres, pedido de 1 a 6000 e --teto maior que zero (sem ninguém na frente, sempre há teto)")
+        if not 1 <= len(titulo) <= 120 or not 1 <= len(texto) <= 5600 or not 0 < teto <= 10000:  # o tique soma o AGENDA_ENTREGA ao pedido
+            raise Recusa(2, "quadro: título de 1 a 120 caracteres, pedido de 1 a 5600 e --teto maior que zero (sem ninguém na frente, sempre há teto)")
         if not self.despacho:  # a agenda roda pelo despacho: liga no quadro.json desta checkout
             arq = self.origem / ".claude" / "quadro.json"
             _gravar(arq, json.dumps({**json.loads(arq.read_text(encoding="utf-8-sig")), "despacho": True}, ensure_ascii=False, indent=1) + "\n")
@@ -663,7 +666,7 @@ class Quadro:
                 self._gravar_agenda(itens)  # antes do despacho: se algo cair daqui em diante, não roda duas vezes
             for it in rodar:
                 try:
-                    chaves.append(self.pedir(it["agente"], it["titulo"], it["pedido"], teto=float(it["teto_usd"]), plano=False))
+                    chaves.append(self.pedir(it["agente"], it["titulo"], it["pedido"] + AGENDA_ENTREGA, teto=float(it["teto_usd"]), plano=False))
                 except (Recusa, KeyError, TypeError, ValueError) as r:
                     print(f"agenda: não abri [{it.get('titulo')}]: {r}", file=sys.stderr)
         if itens and self.despacho:  # sempre que há agenda: pedido da agenda que esperou o agente ficar livre sai no tique seguinte
@@ -967,11 +970,22 @@ class Quadro:
     def faxina(self) -> None:
         limite = (date.today() - timedelta(days=self.dias)).isoformat()
         velhos = [c for c in self.cards() if c["coluna"] == "Feito" and c.get("atualizado", "")[:10] < limite]
+        guardadas = 0
         for c in velhos:
             (self.pasta / "arquivo").mkdir(exist_ok=True)
             os.replace(self.pasta / f"{c['chave']}.json", self.pasta / "arquivo" / f"{c['chave']}.json")
+            wt, ramo = self.raiz / ".claude" / "worktrees" / c["chave"], f"tarefa/{c['chave']}"
+            if c.get("tipo") != "pedido" or not wt.is_dir():
+                continue
+            base = (c.get("execucao") or {}).get("base") or "HEAD"
+            sobra = _git(wt, "status", "--porcelain")[1].strip() or _git(self.raiz, "rev-list", "--count", f"{base}..{ramo}")[1].strip() != "0"
+            if sobra:  # commit ou arquivo da tarefa que o dono ainda não levou: fica, é trabalho dele
+                guardadas += 1
+                continue
+            _git(self.raiz, "worktree", "remove", str(wt))  # sem --force: se algo mudou desde a conferência, o git recusa
+            _git(self.raiz, "branch", "-D", ramo)
         self.pagina()
-        print(f"faxina: {len(velhos)} card(s) arquivado(s)")
+        print(f"faxina: {len(velhos)} card(s) arquivado(s)" + (f"; {guardadas} cópia(s) de trabalho com trabalho não levado ficaram em .claude/worktrees" if guardadas else ""))
 
     def ver(self) -> None:
         if self.quebrados():
@@ -3381,7 +3395,20 @@ def _autoteste() -> int:
             assert q.quebrados() == []
             longo = {"chave": "longo", "coluna": "Feito", "titulo": "t", "eventos": [{"quem": "agente", "nome": "a", "quando": "2026-01-01 10:00", "texto": f"m{i}"} for i in range(105)]}
             assert "5 mensagens mais antigas" in _colunas([longo], True) and ">m5<" in _colunas([longo], True) and ">m4<" not in _colunas([longo], True)
+            # faxina: cópia de trabalho de pedido arquivado sem nada novo é apagada; com commit da tarefa, fica
+            raiz_f, head_f = q.raiz, _git(q.raiz, "rev-parse", "HEAD")[1].strip()
+            for ch_f, commita in (("vazio-f", False), ("trabalho-f", True)):
+                wt_f = raiz_f / ".claude" / "worktrees" / ch_f
+                assert _git(raiz_f, "worktree", "add", "-q", str(wt_f), "-b", f"tarefa/{ch_f}", head_f)[0] == 0
+                if commita:
+                    (wt_f / "relatorio.md").write_text("x", encoding="utf-8")
+                    _git(wt_f, "add", "relatorio.md")
+                    _git(wt_f, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "r")
+                q._salvar({"chave": ch_f, "tipo": "pedido", "coluna": "Feito", "titulo": "t", "situacao": "s", "atualizado": "2020-01-01 10:00",
+                           "execucao": {"base": head_f}, "eventos": [{"quem": "agente", "nome": "a", "quando": "", "texto": "x"}]})
             q.faxina()
+            assert not (raiz_f / ".claude" / "worktrees" / "vazio-f").exists() and _git(raiz_f, "rev-parse", "-q", "--verify", "tarefa/vazio-f")[0] != 0
+            assert (raiz_f / ".claude" / "worktrees" / "trabalho-f").is_dir() and (q.pasta / "arquivo" / "trabalho-f.json").exists()
             assert not (q.pasta / "api.json").exists() and (q.pasta / "arquivo" / "api.json").exists()
         finally:
             os.chdir(cwd)

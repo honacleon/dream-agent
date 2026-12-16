@@ -254,6 +254,16 @@ class ConfigInvalida(ValueError):
     pass
 
 
+def arriscadas(cfg):
+    """As regras do guarda_config.json com repetição dentro de repetição. Continuam valendo (muitas são inofensivas, como
+    `(\\w+/)*segredo\\.txt$`); o autoteste do projeto, o validador e o painel avisam para o dono reescrever."""
+    itens = [(c, k, x[0] if c == "bloquear_extra" else x) for c in ("proteger_escrita", "proibir_executar", "bloquear_extra")
+             for k, x in enumerate(cfg.get(c, []))]
+    return [f"AVISO: `{c}[{k}]` = {rx!r} tem repetição dentro de repetição (como `(a+)+`) e pode deixar a guarda lenta num "
+            "comando comprido. Ela continua valendo; se der, reescreva sem o quantificador de fora (`(a+)+` → `a+`)."
+            for c, k, rx in itens if aninhado(rx)]
+
+
 def aninhado(rx):
     """`(a+)+`, `(\\w+\\s?)*`: repetição dentro de repetição sem teto. Num texto que quase casa o `re` testa um número
     exponencial de divisões e o hook trava (o `re` do Python não tem tempo limite)."""
@@ -305,14 +315,6 @@ def le_config(arq):
             except re.error as e:
                 raise ConfigInvalida(f"expressão regular inválida em `{chave}[{k}]`: {item!r} ({e}). Confira parênteses, "
                                      "colchetes e barras (em JSON, `\\\\.` para um ponto)")
-            if aninhado(item):                             # só esta regra fica de fora; o resto do arquivo vale
-                print(f"guarda: IGNORADA a expressão `{chave}[{k}]` do guarda_config.json: {item!r} tem repetição dentro de "
-                      "repetição (como `(a+)+`), que pode travar a guarda num comando comprido. Reescreva sem o quantificador "
-                      "de fora (ex.: `(a+)+` → `a+`, `(\\w+\\s?)*` → `[\\w\\s]*`) e confira com `--autoteste`.", file=sys.stderr)
-                cfg[chave][k] = None
-    for chave in ("proteger_escrita", "proibir_executar", "bloquear_extra"):
-        if chave in cfg:
-            cfg[chave] = [x for x in cfg[chave] if x is not None]
     for k, caso in enumerate(cfg.get("casos", [])):
         if not (isinstance(caso, list) and len(caso) >= 3):
             raise ConfigInvalida(f"`casos[{k}]` tem de ser [ferramenta, comando_ou_caminho, 0|2]; veio {caso!r}")
@@ -2271,21 +2273,21 @@ def autoteste(projeto=None):
             if p.returncode != (2 if trecho else 0) or (trecho and ("guarda_config.json" not in p.stderr or "--autoteste" not in p.stderr)):
                 falhas += 1
                 print(f"FALHOU [config] {conteudo!r}: hook saiu {p.returncode}: {p.stderr.strip()[:200]!r}")
-        # repetição dentro de repetição: a expressão fica de fora (com aviso no stderr), o resto do arquivo vale e não trava
+        # repetição dentro de repetição: a regra continua valendo (a revisão achou regras boas assim) e o autoteste avisa
+        cfg_rx = {"proteger_escrita": [r"(\w+/)*segredo\.txt$", r"x\.csv$"], "bloquear_extra": [[r"deploy(\s+--\w+)*", "deploy"]],
+                  "casos": [["Bash", "echo 1 > a/b/segredo.txt", 2], ["Bash", "deploy --prod", 2], ["Bash", "echo 1 > y.csv", 0]]}
         with open(arq, "w", encoding="utf-8") as fh:
-            json.dump({"proteger_escrita": ["(a+)+$", r"x\.csv$"], "bloquear_extra": [[r"(\w+\s?)*$", "m"], [r"^fazer-deploy", "deploy"]]}, fh)
-        p = subprocess.run(eu, input=json.dumps({"tool_name": "Bash", "tool_input": {"command": "echo " + "a" * 5000 + "!"}}),
-                           capture_output=True, text=True, encoding="utf-8", cwd=tempfile.gettempdir(), timeout=60,
-                           env=dict(os.environ, CLAUDE_PROJECT_DIR=tmp, PYTHONIOENCODING="utf-8"))
+            json.dump(cfg_rx, fh)
         import contextlib, io
-        with contextlib.redirect_stderr(io.StringIO()):     # o aviso já foi conferido acima, pelo hook de verdade
+        with contextlib.redirect_stderr(io.StringIO()):
             configura(tmp)
-            bloqueios = [avalia("Bash", {"command": c}, cwd=tmp) for c in ("echo 1 > x.csv", "fazer-deploy", "echo 1 > y.csv")]
+            bloqueios = [avalia("Bash", {"command": c}, cwd=tmp) for c in ("echo 1 > a/b/segredo.txt", "deploy --prod", "echo 1 > y.csv")]
+        avisos = " ".join(arriscadas(le_config(arq)))       # o que o autoteste --projeto imprime (rodá-lo aqui seria recursivo)
         total += 1
-        if p.returncode != 0 or "IGNORADA" not in p.stderr or "proteger_escrita[0]" not in p.stderr or "bloquear_extra[0]" not in p.stderr \
-                or [bool(b) for b in bloqueios] != [True, True, False] or "(a+)+$" in PROT:
+        if [bool(b) for b in bloqueios] != [True, True, False] or avisos.count("AVISO: ") != 2 \
+                or "proteger_escrita[0]" not in avisos or "bloquear_extra[0]" not in avisos:
             falhas += 1
-            print(f"FALHOU [config] expressão que trava: hook {p.returncode} {p.stderr.strip()[:200]!r}; bloqueios {bloqueios}")
+            print(f"FALHOU [config] regra com repetição aninhada: bloqueios {bloqueios}, avisos {avisos[:300]!r}")
         total += 1
         if any(aninhado(rx) for rx in PROTEGER_ESCRITA + PROIBIR_EXECUTAR + [x[0] for x in BLOQUEAR_EXTRA] + [r"(^|/)deploy\.sh$", r"(ab)+", r"a+b+"]):
             falhas += 1
@@ -2305,6 +2307,9 @@ def autoteste(projeto=None):
         try:
             configura(projeto)
             roda(CASOS_JSON, "projeto", projeto)
+            arq_cfg = os.path.join(PROJETO, ".claude", "hooks", "guarda_config.json")
+            for linha in arriscadas(le_config(arq_cfg)) if os.path.isfile(arq_cfg) else []:
+                print(linha)
         except ConfigInvalida as e:                      # JSON quebrado, formato errado, regex inválida: já diz onde
             print(f"autoteste: guarda_config.json do projeto com erro: {e}.")
             return 1

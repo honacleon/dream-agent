@@ -1234,6 +1234,7 @@ def _aplicar_alinhamento(proj: Path, alvos: dict[str, Path], antes: dict[str, st
         volta()
         return False, f"O autoteste da guarda falhou com a mudança proposta, então desfiz tudo:\n\n```\n{(r.stdout + r.stderr).strip()[-800:]}\n```"
     nomes = ", ".join(f"`{alvos[n].relative_to(proj)}`" for n in mudou)
+    nomes += "".join(f"\n\n{x}" for x in r.stdout.splitlines() if x.startswith("AVISO: "))  # regra que pode deixar a guarda lenta
     if not versiona:
         return True, f"Aplicado e testado (a pasta não está no git, então não há commit): {nomes}."
     caminhos = [str(alvos[n]) for n in mudou]

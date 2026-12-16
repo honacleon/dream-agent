@@ -220,6 +220,9 @@ def main():
             (ok if r.returncode == 0 else falha)(f"autoteste da guarda ({g}): {ult}")
             if r.returncode:
                 print(r.stdout)
+            for linha in r.stdout.splitlines():
+                if linha.startswith("AVISO: "):
+                    aviso("guarda do projeto: " + linha[len("AVISO: "):])
             if "sem \"casos\"" in ult or not (proj / ".claude/hooks/guarda_config.json").exists():
                 aviso("sem casos de teste do projeto em .claude/hooks/guarda_config.json: os 🔴 deste agente não têm teste próprio")
 

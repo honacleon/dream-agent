@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.2](https://github.com/honacleon/dream-agent/compare/v0.1.1...v0.1.2) (2026-12-16)
+
+
+### Bug Fixes
+
+* achados do teste de ponta a ponta e do QA 11 ([#44](https://github.com/honacleon/dream-agent/issues/44)) ([092713c](https://github.com/honacleon/dream-agent/commit/092713ce8ae48c3b4f9b92079be2c3d5b4f58bca))
+* pendentes do QA 11 (painel, guarda, documentação, outra memória) ([#46](https://github.com/honacleon/dream-agent/issues/46)) ([b9012f3](https://github.com/honacleon/dream-agent/commit/b9012f3f84a964d037c8359ad00a4d8e5d8501ba))
+
 ## [0.1.1](https://github.com/honacleon/dream-agent/compare/v0.1.0...v0.1.1) (2026-12-12)
 
 

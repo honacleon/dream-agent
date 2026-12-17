@@ -267,6 +267,24 @@ def main():
               "acrescente ` sem-trava` depois de `hook` ou volte a linha do diário em 'Ao terminar' (guia 07, passo 4)")
     elif stop and not trava and pede_diario and any(re.search(r"\bsem-trava\b", c) for _, c in stop):
         aviso("o prompt manda gravar `diario/` (memoria.diario = sim), mas o hook Stop tem ` sem-trava`: a nota não é cobrada; tire a palavra (guia 07, passo 4)")
+    # prova automática: o texto do agente e o `.claude/hooks/prova.json` têm de dizer a mesma coisa (guia 07, passo 4a)
+    arq_prova, fala_prova = proj / ".claude" / "hooks" / "prova.json", "**Prova automática**" in corpo
+    try:
+        provas = json.loads(arq_prova.read_text(encoding="utf-8-sig")) if arq_prova.exists() else {}
+        item = provas.get(nome) if isinstance(provas, dict) else 0
+    except (OSError, ValueError):
+        provas, item = None, None
+    cmd_prova = item if isinstance(item, str) else item.get("comando") if isinstance(item, dict) else None
+    if provas is None or not isinstance(provas, dict):
+        falha(f"{arq_prova} não é um JSON válido no formato {{\"<agente>\": {{\"comando\": \"...\"}}}}: a prova automática de todos os agentes do projeto está desligada")
+    elif item is not None and not (isinstance(cmd_prova, str) and cmd_prova.strip()):
+        falha(f"prova automática de {nome} em {arq_prova} sem `comando` em texto: a trava não roda")
+    elif fala_prova and item is None:
+        falha(f"o prompt fala em **Prova automática**, mas {arq_prova} não tem o item \"{nome}\": nada é cobrado quando ele termina (guia 07, passo 4a)")
+    elif item is not None and not stop:
+        falha("há prova automática para este agente, mas ele não tem o hook Stop do kit: a trava nunca roda")
+    elif item is not None:
+        (ok if fala_prova else aviso)(f"prova automática: `{cmd_prova.strip()}`" + ("" if fala_prova else " (o prompt não cita a prova: o agente só descobre quando a trava o devolve)"))
     if repo is not None and stop:
         rc, top = (0, "") if sem_commit else git(["rev-parse", "--show-toplevel"], repo)
         if rc:
@@ -464,6 +482,16 @@ def autoteste():
             saida = valida(com_stop(c, p))[1]
             for msg in ("FALHA  o hook Stop trava", "AVISO  o prompt manda gravar"):
                 assert (msg in saida) == (msg == achado), (msg, c[-80:], p, saida)
+        # prova automática: prompt e prova.json coerentes
+        arq_p = ag.parents[1] / "hooks" / "prova.json"; arq_p.parent.mkdir(exist_ok=True)
+        fala = "**Prova automática**: `pytest -q`.\n"
+        for conteudo, p, achado in ((None, fala, "não tem o item"), ('{"p-dev": "pytest -q"}', fala, "OK     prova automática"),
+                                    ('{"p-dev": {"comando": "pytest -q"}}', "", "AVISO  prova automática"), ('{"p-dev": {"comando": 3}}', fala, "sem `comando` em texto"),
+                                    ("{quebrado", "", "não é um JSON válido"), ('{"outro": "x"}', "", None)):
+            arq_p.write_text(conteudo, encoding="utf-8") if conteudo is not None else (arq_p.unlink() if arq_p.exists() else None)
+            saida = valida(com_stop(cmds[1], diario + p))[1]
+            assert (achado in saida) if achado else ("rova automática" not in saida and "prova.json" not in saida), (conteudo, achado, saida)
+        arq_p.unlink()
         rc, saida = valida(bom, "--kit", str(Path(tmp) / "nao-existe"))
         assert rc == 1 and "FALHA  --kit" in saida, saida
         # configuração: CONFIG.md é a fábrica e o CONFIG.local.md sobrepõe chave por chave; só o local não faz da pasta um kit

@@ -38,6 +38,8 @@
 | Isolamento em worktree | não | | |
 | Dreaming do projeto (`dreaming.*` do CONFIG; pasta comum já existe?) | | | |
 | Modo da entrevista (Normal / Muito / Pouco) | | | |
+| Prova automática: comando que sai com 0 quando o trabalho está certo, ou `sem prova` (tentativas: 3) | <palpite do projeto: o comando de teste que existe> | | |
+| Crítico: o que ele apontou e o que o dono decidiu sobre cada ponto | | | |
 | Agenda: quando, o que faz, teto por execução, PC desligado (ao_ligar / proximo) | | | |
 | Commit dos arquivos do agente aprovado? | | | |
 | Autor dos commits da memória (se faltar identidade git) | | | |

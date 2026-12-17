@@ -437,7 +437,7 @@ def entrega(agente, entrada, mem, txt, revisar):
     if falhas >= MAX_REVISOES:
         return 0
     lista, fala = checagens(mem), ultima_fala(entrada, txt)
-    if revisar and lista and fala.strip():
+    if revisar and (mem / "checagens.md").exists() and fala.strip():
         feito = [m for m in re.findall(r'"model"\s*:\s*"([^"]+)"', txt) if any(k in m for k in ACIMA)]
         revisor = ACIMA[next(k for k in ACIMA if k in feito[-1])] if feito else "opus"
         prompt = ("Você é o revisor de uma entrega feita por outro agente. Você não viu o raciocínio dele: só a ENTREGA e as CHECAGENS do dono, abaixo. "
@@ -446,8 +446,19 @@ def entrega(agente, entrada, mem, txt, revisar):
                   "Checagem escrita como reclamação (\"faltou X\") lê-se \"a entrega corrige isso?\".\n"
                   "Formato da resposta, e nada além dele: uma linha por checagem, `SIM: <checagem>` ou `NÃO: <checagem> :: <o que falta, em uma frase>`; "
                   "a última linha é `VEREDITO: OK` se todas forem SIM, senão `VEREDITO: FALHOU`.\n\nCHECAGENS:\n"
-                  + "\n".join(f"{i}. {c}" for i, c in enumerate(lista, 1)) + "\n\nENTREGA:\n" + fala[-20000:])
+                  "0. Tudo o que a entrega afirma (o que fez, o que testou, cada número) confere com os arquivos e com as MUDANÇAS? "
+                  "Afirmação sem como conferir conta como NÃO.\n"
+                  + "\n".join(f"{i}. {c}" for i, c in enumerate(lista, 1)))
         cwd = entrada.get("cwd") if isinstance(entrada.get("cwd"), str) and os.path.isdir(entrada.get("cwd")) else str(raiz_trabalho())
+        desde = le_marcador(mem).get("commit") or "HEAD"       # o que mudou de verdade desde a última execução: o revisor não depende do relato
+        mudou = "\n".join(x for x in (git(["status", "--short"], cwd)[1], git(["diff", "--stat", desde], cwd)[1], git(["diff", desde], cwd)[1]) if x)
+        try:
+            bom = (mem / "exemplo-bom.md").read_text(encoding="utf-8", errors="replace").strip()
+        except OSError:
+            bom = ""
+        prompt += (("\n\nEXEMPLO DE ENTREGA BOA (a régua do dono; a entrega não precisa ser igual, mas não pode ficar abaixo):\n" + bom[:6000] if bom else "")
+                   + ("\n\nMUDANÇAS (git, desde a última execução dele; o resto você lê nos arquivos):\n" + mudou[:12000] if mudou else "")
+                   + "\n\nENTREGA:\n" + fala[-20000:])
         erro, resposta = "", ""
         try:
             r = subprocess.run([os.environ.get("KIT_CLAUDE", "claude"), "-p", prompt, "--model", revisor, "--max-budget-usd", TETO_REVISAO,
@@ -834,12 +845,12 @@ def autoteste():
                          "print(open(os.environ['FALSO_RESP']).read())\nsys.exit(int(os.environ.get('FALSO_RC', '0')))\n")
         lanca = tmp / "claude-falso"; lanca.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{falso}" "$@"\n'); lanca.chmod(0o755)
         os.environ.update(KIT_CLAUDE=str(lanca), FALSO_ARGS=str(tmp / "args.json"), FALSO_RESP=str(tmp / "resp.json"))
-        def revisa(resp, modelo="claude-sonnet-5-5", sessao="r1", usos=1, sem=False, fala="entrega: total 10"):
+        def revisa(resp, modelo="claude-sonnet-5-5", sessao="r1", usos=1, sem=False, fala="entrega: total 10", cwd=tmp):
             (tmp / "resp.json").write_text(resp if resp.startswith("{") or not resp else json.dumps({"result": resp}))
             (tmp / "args.json").write_text("[]")
             tr.write_text(f'{{"timestamp":"{agora}"}}\n' + f'{{"type":"tool_use","name":"Read","message":{{"model":"{modelo}"}}}}\n' * usos)
             sys.stdin = io.StringIO(json.dumps({"agent_transcript_path": str(tr), "stop_hook_active": True, "session_id": sessao,
-                                                "cwd": str(tmp), "last_assistant_message": fala}))
+                                                "cwd": str(cwd), "last_assistant_message": fala}))
             err = io.StringIO()
             with contextlib.redirect_stderr(err):
                 rc = parar("p-a", "user", True, sem)
@@ -855,6 +866,7 @@ def autoteste():
         confere("revisão: quem fez foi Sonnet → revisa Opus, só leitura, com teto", args[args.index("--model") + 1] == "opus"
                 and args[args.index("--allowedTools") + 1] == "Read,Grep,Glob" and "--max-budget-usd" in args)
         confere("revisão: o revisor recebe só as checagens e a entrega", "1. traz o total do mês?" in args[1] and "entrega: total 10" in args[1] and "tool_use" not in args[1])
+        confere("revisão: checagem fixa (o que a entrega afirma confere?) e, fora de um git, sem bloco de mudanças", "0. Tudo o que a entrega afirma" in args[1] and "MUDANÇAS (git" not in args[1])
         confere("revisão: reprovada não conta no treino", le_json(mem / "treino.json")["seguidas"] == 0)
         revisa("NÃO: a :: b\nVEREDITO: FALHOU", sessao="r2")
         rc, msg, _ = revisa("NÃO: a :: b\nVEREDITO: FALHOU", sessao="r2")
@@ -881,6 +893,11 @@ def autoteste():
         os.environ["KIT_CLAUDE"] = str(lanca)
         rc, _, _ = revisa("SIM: a\nVEREDITO: OK", sessao="r8")
         confere("revisão: aprovada apaga o ERRO_REVISAO", rc == 0 and not (mem / "ERRO_REVISAO").exists())
+        (proj / "novo.txt").write_text("linha-nova-xyz"); (mem / "exemplo-bom.md").write_text("relatório-modelo-abc")
+        git(["add", "-N", "novo.txt"], proj)
+        _, _, args = revisa("NÃO: a :: b\nVEREDITO: FALHOU", sessao="r2b", cwd=proj)
+        confere("revisão: o revisor recebe o que mudou de verdade (git) e o exemplo bom do dono", "linha-nova-xyz" in args[1] and "relatório-modelo-abc" in args[1])
+        git(["reset", "-q"], proj); (proj / "novo.txt").unlink(); (mem / "exemplo-bom.md").unlink()
         grava_json(mem / "treino.json", {"meta": 5, "seguidas": 3})
         with contextlib.redirect_stdout(io.StringIO()):
             rc = reclamou("p-a", "user", "faltou   o gráfico")

@@ -456,8 +456,8 @@ def entrega(agente, entrada, mem, txt, revisar):
     sessao = str(entrada.get("session_id") or entrada.get("agent_transcript_path") or entrada.get("transcript_path") or "")
     est = le_json(conta) if conta.exists() else {}
     est = est if est.get("sessao") == sessao else {}
-    if not usos or est.get("ok_em") == usos or not mem.is_dir():
-        return 0
+    if not usos or est.get("ok_em") == usos or not mem.is_dir() or os.environ.get("KIT_ENSAIO"):
+        return 0                                               # ensaio não grava nada: não é entrega, não vai ao revisor nem conta no treino
     falhas = est.get("falhas", 0) if isinstance(est.get("falhas"), int) else 0
     if falhas >= MAX_REVISOES:
         return 0
@@ -492,7 +492,7 @@ def entrega(agente, entrada, mem, txt, revisar):
             r = subprocess.run([os.environ.get("KIT_CLAUDE", "claude"), "-p", prompt, "--model", revisor, "--max-budget-usd", TETO_REVISAO,
                                 "--output-format", "json", "--allowedTools", "Read,Grep,Glob"], cwd=cwd, stdin=subprocess.DEVNULL,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", timeout=420,
-                               env={**os.environ, "KIT_DREAMING": "1"})   # a sessão do revisor não dispara dreaming
+                               env={**os.environ, "KIT_REVISOR": "1"})    # a sessão do revisor não dispara dreaming (gatilho)
             resposta = str(json.loads(r.stdout).get("result") or "")
             if r.returncode != 0 or "VEREDITO:" not in resposta:
                 erro = f"saiu com {r.returncode}, sem veredito: {(resposta or r.stderr or r.stdout)[-300:]}"
@@ -573,7 +573,7 @@ def parar(agente, escopo, sem_trava, sem_revisao=False):
 
 
 def gatilho(projeto, escopo):
-    if os.environ.get("KIT_DREAMING"):            # a sessão do próprio dreaming não dispara outro
+    if os.environ.get("KIT_DREAMING") or os.environ.get("KIT_REVISOR"):   # a sessão do próprio dreaming, ou a de um revisor, não dispara outro
         return
     try:
         if json.loads(sys.stdin.read() or "{}").get("source") in ("compact", "clear"):
@@ -915,6 +915,10 @@ def autoteste():
         rc, _, args = revisa("SIM: a\nVEREDITO: OK", modelo="claude-fable-5-2", sessao="r3", usos=2)
         confere("revisão: Fable é revisado por Fable; 2ª entrega boa forma o agente", rc == 0 and args[args.index("--model") + 1] == "fable"
                 and le_json(mem / "treino.json").get("formado") == str(dt.date.today()))
+        os.environ["KIT_ENSAIO"] = "1"
+        rc, _, args = revisa("NÃO: a :: b\nVEREDITO: FALHOU", sessao="r3e", usos=3)
+        confere("revisão: no ensaio (KIT_ENSAIO) não revisa nem conta no treino", rc == 0 and args == [] and le_json(mem / ".revisao").get("sessao") != "r3e")
+        os.environ.pop("KIT_ENSAIO")
         rc, _, args = revisa("", sessao="r4", usos=0)
         confere("revisão: só conversou (nenhuma ferramenta) → não é entrega", rc == 0 and args == [])
         rc, _, args = revisa("NÃO: a :: b\nVEREDITO: FALHOU", sessao="r5", sem=True)

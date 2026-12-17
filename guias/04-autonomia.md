@@ -42,7 +42,7 @@ O agente existe para agir pelo usuário: a recomendação é **Bem livre**. O pe
 
 No bem livre, push da **própria branch** e PR são 🟡 mesmo com `autonomia.push_e_pr` = `pergunta`: o perfil escolhido para o agente vale sobre esse padrão (escolha do dono do kit: o agente age por você). Sem remote não há push. Push na branch principal continua 🟠 "o usuário executa" (a guarda bloqueia). O **intocável** que o usuário disse na entrevista é 🔴 em qualquer perfil: "mexer fora do escopo" em 🟡 vale só para o que não foi declarado intocável.
 
-Agente que **só reporta** ou **só coleta** não edita o projeto em nenhum perfil: o perfil vale para o que ele faz (rodar, coletar, publicar o relatório).
+Agente que **só reporta** não edita o projeto em nenhum perfil: o perfil vale para o que ele faz (ler, publicar o relatório). Quem coleta **age**: mexe só no que o escopo dele diz.
 
 ## Dinheiro
 - **Projeto sem ponto de custo** (guia 00, "O que o projeto dispensa"): não pergunte. Teto 0, as duas linhas de custo da matriz viram uma ("qualquer ação paga → 🟠") e o agente não ganha `custos.md`. O resto desta seção vale só quando há custo.

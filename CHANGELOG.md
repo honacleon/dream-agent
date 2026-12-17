@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.4](https://github.com/honacleon/dream-agent/compare/v0.1.3...v0.1.4) (2026-12-17)
+
+
+### Features
+
+* prova automática, crítico de outro modelo e objetivo repetido antes de mexer ([#49](https://github.com/honacleon/dream-agent/issues/49)) ([fd24259](https://github.com/honacleon/dream-agent/commit/fd2425939855e3b7e85bbe56e338d549460bb857))
+
 ## [0.1.3](https://github.com/honacleon/dream-agent/compare/v0.1.2...v0.1.3) (2026-12-17)
 
 

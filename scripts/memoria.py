@@ -324,6 +324,55 @@ def mural(agente, projeto, escopo, onde, texto):
     print("mural: " + linha.strip())
 
 
+MEXEU = re.compile(r'"name"\s*:\s*"(Edit|Write|MultiEdit|NotebookEdit|Bash)"')
+
+
+def prova(agente, entrada, mem):
+    """Trava da prova ("sem prova, não está pronto"): o comando que o dono definiu em `.claude/hooks/prova.json` roda quando o
+    agente diz que terminou. Falhou → 2 com o erro (o agente continua). Falhou `tentativas` vezes → 2 uma última vez mandando
+    parar e avisar o dono; daí em diante deixa terminar. Sem prova para este agente, ou prova.json ilegível → 0 (nada muda)."""
+    p = {}
+    for raiz in (raiz_trabalho(), raiz_principal()):          # numa worktree sem a pasta de hooks vale o da checkout principal
+        try:
+            p = json.loads((raiz / ".claude" / "hooks" / "prova.json").read_text(encoding="utf-8-sig")).get(agente)
+            break
+        except (OSError, ValueError, AttributeError):
+            p = {}
+    p = {"comando": p} if isinstance(p, str) else p
+    if not isinstance(p, dict) or not isinstance(p.get("comando"), str) or not p["comando"].strip():
+        return 0
+    num = lambda v, padrao: v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else padrao
+    maximo, segundos, cmd = num(p.get("tentativas"), 3), num(p.get("segundos"), 300), p["comando"].strip()
+    conta, sessao = mem / ".prova", str(entrada.get("session_id") or entrada.get("agent_transcript_path") or entrada.get("transcript_path") or "")
+    est = le_json(conta) if conta.exists() else {}
+    falhas = est.get("falhas", 0) if est.get("sessao") == sessao and isinstance(est.get("falhas"), int) else 0
+    if falhas >= maximo:                                       # já mandou parar e avisar: não segura o agente para sempre
+        return 0
+    cwd = entrada.get("cwd") if isinstance(entrada.get("cwd"), str) and os.path.isdir(entrada.get("cwd")) else str(raiz_trabalho())
+    try:
+        r = subprocess.run(cmd, shell=True, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           text=True, encoding="utf-8", errors="replace", timeout=segundos)
+        rc, saida = r.returncode, r.stdout or ""
+    except subprocess.TimeoutExpired as e:
+        rc, saida = "tempo esgotado", f"{(e.stdout or b'').decode('utf-8', 'replace') if isinstance(e.stdout, bytes) else (e.stdout or '')}\n(passou de {segundos} s)"
+    if rc == 0:
+        if conta.exists():
+            conta.unlink()
+        return 0
+    falhas += 1
+    if mem.is_dir():
+        grava_json(conta, {"sessao": sessao, "falhas": falhas})
+    fim = saida.strip()[-1500:] or "(sem saída)"
+    if falhas < maximo:
+        print(f"A prova falhou (tentativa {falhas} de {maximo}): `{cmd}` saiu com {rc}.\n{fim}\n"
+              "Ainda não está pronto: corrija a causa e termine de novo; a prova roda sozinha. Não mude a prova nem o teste para passar.", file=sys.stderr)
+    else:
+        print(f"A prova falhou {maximo} vezes: `{cmd}` saiu com {rc}.\n{fim}\n"
+              f"Pare de tentar. Termine agora e comece o resumo final com a linha `PROVA FALHOU: {cmd}`, seguida do erro, do que você "
+              "tentou e do que acha que falta. Não diga que está pronto.", file=sys.stderr)
+    return 2
+
+
 def parar(agente, escopo, sem_trava):
     """Hook Stop do agente. Trava: trabalhou (editou algo) e não gravou diário nesta execução → volta uma vez para gravar."""
     try:
@@ -333,6 +382,8 @@ def parar(agente, escopo, sem_trava):
     mem = base(escopo) / agente
     # como subagente o evento é SubagentStop (agent_transcript_path); despachado pelo quadro com `--agent`, é Stop (transcript_path)
     tr = entrada.get("agent_transcript_path") or (entrada.get("transcript_path") if entrada.get("hook_event_name") == "Stop" else "") or ""
+    if tr and os.path.exists(tr) and MEXEU.search(Path(tr).read_text(encoding="utf-8", errors="replace")) and prova(agente, entrada, mem) == 2:
+        return 2                                               # antes do diário, e também na volta (stop_hook_active): cada volta prova de novo
     if not sem_trava and not entrada.get("stop_hook_active") and tr and os.path.exists(tr) and mem.is_dir():
         txt = Path(tr).read_text(encoding="utf-8", errors="replace")
         ts = re.search(r'"timestamp"\s*:\s*"([^"]+)"', txt)
@@ -618,6 +669,33 @@ def autoteste():
         sys.stdin = io.StringIO(json.dumps({"hook_event_name": "Stop", "transcript_path": str(tr), "stop_hook_active": False}))
         with contextlib.redirect_stderr(io.StringIO()):
             confere("trava: agente despachado pelo quadro (evento Stop) também é cobrado → 2", parar("p-a", "user", False) == 2)
+        # trava da prova: roda o comando do dono; falhou → 2 com o erro; passou → 0; depois de N falhas, deixa terminar
+        ganchos = tmp / "projeto-prova" / ".claude" / "hooks"; ganchos.mkdir(parents=True)
+        antes_env = os.environ.get("CLAUDE_PROJECT_DIR")
+        os.environ["CLAUDE_PROJECT_DIR"] = str(ganchos.parents[1]); (mem / "diario" / "2030-01-01-0000-x.md").write_text("x")
+        py = f'"{sys.executable}" -c'
+        def prova_com(cfg, texto='{"type":"tool_use","name":"Bash"}', sessao="s1", ativo=True):
+            (ganchos / "prova.json").write_text(cfg if isinstance(cfg, str) else json.dumps(cfg))
+            tr.write_text(f'{{"timestamp":"{agora}"}}\n{texto}\n')
+            sys.stdin = io.StringIO(json.dumps({"agent_transcript_path": str(tr), "stop_hook_active": ativo, "session_id": sessao, "cwd": str(ganchos.parents[1])}))
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                return parar("p-a", "user", True), err.getvalue()
+        confere("prova: comando que passa → 0", prova_com({"p-a": f'{py} "print(1)"'})[0] == 0)
+        rc, msg = prova_com({"p-a": {"comando": f'{py} "import sys; print(\'erro-xyz\'); sys.exit(3)"', "tentativas": 2}})
+        confere("prova: falhou → 2, com a saída e a contagem", rc == 2 and "erro-xyz" in msg and "tentativa 1 de 2" in msg)
+        rc, msg = prova_com({"p-a": {"comando": f'{py} "import sys; sys.exit(3)"', "tentativas": 2}})
+        confere("prova: última falha manda parar e avisar", rc == 2 and "PROVA FALHOU" in msg and "Pare de tentar" in msg)
+        confere("prova: depois do limite deixa terminar → 0", prova_com({"p-a": {"comando": f'{py} "import sys; sys.exit(3)"', "tentativas": 2}})[0] == 0)
+        confere("prova: sessão nova conta do zero → 2", prova_com({"p-a": {"comando": f'{py} "import sys; sys.exit(3)"', "tentativas": 2}}, sessao="s2")[0] == 2)
+        confere("prova: passou depois de falhar zera a conta", prova_com({"p-a": f'{py} "print(1)"'}, sessao="s2")[0] == 0 and not (mem / ".prova").exists())
+        confere("prova: só leu → não roda", prova_com({"p-a": f'{py} "import sys; sys.exit(3)"'}, '{"type":"tool_use","name":"Read"}', "s3")[0] == 0)
+        confere("prova: outro agente no arquivo → 0", prova_com({"p-b": f'{py} "import sys; sys.exit(3)"'}, sessao="s4")[0] == 0)
+        confere("prova: arquivo quebrado ou de tipo errado → 0", prova_com("{quebrado", sessao="s5")[0] == 0 and prova_com({"p-a": 7}, sessao="s5")[0] == 0 and prova_com([1], sessao="s5")[0] == 0)
+        rc, msg = prova_com({"p-a": {"comando": f'{py} "import time; time.sleep(5)"', "segundos": 1}}, sessao="s6")
+        confere("prova: passou do tempo → 2", rc == 2 and "passou de 1 s" in msg)
+        os.environ.pop("CLAUDE_PROJECT_DIR") if antes_env is None else os.environ.update(CLAUDE_PROJECT_DIR=antes_env)
+        (ganchos / "prova.json").unlink(); (mem / ".prova").unlink(); (mem / "diario" / "2030-01-01-0000-x.md").unlink()
         # gatilho: não dispara dentro do próprio dreaming, nem sem vencer
         os.environ["KIT_DREAMING"] = "1"; sys.stdin = io.StringIO("{}"); gatilho("p", "user")
         confere("gatilho: dentro do dreaming não cria trava", not (comum / ".dreaming.lock").exists())

@@ -394,7 +394,7 @@ def prova(agente, entrada, mem):
 
 
 ACIMA = {"haiku": "sonnet", "sonnet": "opus", "opus": "fable", "fable": "fable"}   # o revisor é o nível acima de quem fez; acima do Fable não há
-TETO_REVISAO = "0.50"         # dólares por revisão
+TETO_REVISAO = "5.00"         # dólares por revisão: só segura um revisor que disparou; o dono prefere qualidade a economia
 MAX_REVISOES = 3
 
 
@@ -422,12 +422,37 @@ def ultima_fala(entrada, txt):
     return ""
 
 
+def acoes(txt):
+    """O que o agente FEZ nesta execução, tirado do transcript: arquivos que escreveu e comandos que rodou, com o fim da saída
+    de cada um. Só ações, nunca o texto nem o raciocínio dele. Vale com ou sem git."""
+    linhas, rodou = [], {}
+    for bruto in txt.splitlines():
+        try:
+            blocos = json.loads(bruto)["message"]["content"]
+        except (ValueError, KeyError, TypeError):
+            continue
+        for b in blocos if isinstance(blocos, list) else []:
+            if not isinstance(b, dict):
+                continue
+            ent = b.get("input") if isinstance(b.get("input"), dict) else {}
+            if b.get("type") == "tool_use" and b.get("name") in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
+                linhas.append(f"escreveu: {ent.get('file_path') or ent.get('notebook_path') or '?'}")
+            elif b.get("type") == "tool_use" and b.get("name") == "Bash":
+                rodou[b.get("id")] = len(linhas)
+                linhas.append(f"rodou: {' '.join(str(ent.get('command', '')).split())[:400]}")
+            elif b.get("type") == "tool_result" and b.get("tool_use_id") in rodou:
+                c = b.get("content")
+                saida = c if isinstance(c, str) else " ".join(x.get("text", "") for x in c if isinstance(x, dict)) if isinstance(c, list) else ""
+                linhas[rodou[b["tool_use_id"]]] += f"\n   saída (fim): {' '.join(saida.split())[-400:] or '(vazia)'}" + (" [ERRO]" if b.get("is_error") else "")
+    return "\n".join(linhas)[-10000:]
+
+
 def entrega(agente, entrada, mem, txt, revisar):
     """Trava da revisão e contagem do treino. Uma entrega = o agente terminou tendo usado ferramenta desde a última entrega aceita.
     Com checagens e revisor ligado, um revisor do modelo acima, em sessão separada (não vê o raciocínio de quem fez: só a entrega e
     as checagens), responde sim ou não a cada uma. Algum não → 2 com os pontos; na 3ª vez manda parar e avisar; depois deixa terminar.
     Revisor que não rodou (sem `claude`, erro, teto, resposta sem veredito) nunca segura o agente: vira ERRO_REVISAO, lido no `novidades`."""
-    usos, conta = txt.count('"type":"tool_use"'), mem / ".revisao"
+    usos, conta = len(re.findall(r'"type"\s*:\s*"tool_use"', txt)), mem / ".revisao"
     sessao = str(entrada.get("session_id") or entrada.get("agent_transcript_path") or entrada.get("transcript_path") or "")
     est = le_json(conta) if conta.exists() else {}
     est = est if est.get("sessao") == sessao else {}
@@ -446,17 +471,20 @@ def entrega(agente, entrada, mem, txt, revisar):
                   "Checagem escrita como reclamação (\"faltou X\") lê-se \"a entrega corrige isso?\".\n"
                   "Formato da resposta, e nada além dele: uma linha por checagem, `SIM: <checagem>` ou `NÃO: <checagem> :: <o que falta, em uma frase>`; "
                   "a última linha é `VEREDITO: OK` se todas forem SIM, senão `VEREDITO: FALHOU`.\n\nCHECAGENS:\n"
-                  "0. Tudo o que a entrega afirma (o que fez, o que testou, cada número) confere com os arquivos e com as MUDANÇAS? "
-                  "Afirmação sem como conferir conta como NÃO.\n"
+                  "0. Tudo o que a entrega afirma (o que fez, o que testou, cada número) confere com a realidade? Confira de fato: abra os "
+                  "arquivos citados e os que aparecem em AÇÕES e MUDANÇAS, e compare. Afirmação que os arquivos ou as ações desmentem, ou que "
+                  "não deixou rastro nenhum (diz que testou e não rodou nada; cita arquivo que não existe), é NÃO.\n"
                   + "\n".join(f"{i}. {c}" for i, c in enumerate(lista, 1)))
         cwd = entrada.get("cwd") if isinstance(entrada.get("cwd"), str) and os.path.isdir(entrada.get("cwd")) else str(raiz_trabalho())
-        desde = le_marcador(mem).get("commit") or "HEAD"       # o que mudou de verdade desde a última execução: o revisor não depende do relato
+        fez = acoes(txt)                                       # com ou sem git: o que ele escreveu e rodou, tirado do transcript
+        desde = le_marcador(mem).get("commit") or "HEAD"       # com git, também o diff desde a última execução
         mudou = "\n".join(x for x in (git(["status", "--short"], cwd)[1], git(["diff", "--stat", desde], cwd)[1], git(["diff", desde], cwd)[1]) if x)
         try:
             bom = (mem / "exemplo-bom.md").read_text(encoding="utf-8", errors="replace").strip()
         except OSError:
             bom = ""
         prompt += (("\n\nEXEMPLO DE ENTREGA BOA (a régua do dono; a entrega não precisa ser igual, mas não pode ficar abaixo):\n" + bom[:6000] if bom else "")
+                   + ("\n\nAÇÕES (o que ele escreveu e rodou nesta execução, registrado pelo sistema, não por ele):\n" + fez if fez else "")
                    + ("\n\nMUDANÇAS (git, desde a última execução dele; o resto você lê nos arquivos):\n" + mudou[:12000] if mudou else "")
                    + "\n\nENTREGA:\n" + fala[-20000:])
         erro, resposta = "", ""
@@ -867,6 +895,12 @@ def autoteste():
                 and args[args.index("--allowedTools") + 1] == "Read,Grep,Glob" and "--max-budget-usd" in args)
         confere("revisão: o revisor recebe só as checagens e a entrega", "1. traz o total do mês?" in args[1] and "entrega: total 10" in args[1] and "tool_use" not in args[1])
         confere("revisão: checagem fixa (o que a entrega afirma confere?) e, fora de um git, sem bloco de mudanças", "0. Tudo o que a entrega afirma" in args[1] and "MUDANÇAS (git" not in args[1])
+        real = "\n".join(json.dumps({"type": t, "message": {"model": "claude-sonnet-5-5", "content": c}}) for t, c in (
+            ("assistant", [{"type": "text", "text": "raciocínio-secreto"}, {"type": "tool_use", "id": "t1", "name": "Write", "input": {"file_path": "/x/rel.md", "content": "c"}},
+                           {"type": "tool_use", "id": "t2", "name": "Bash", "input": {"command": "pytest   -q"}}]),
+            ("user", [{"type": "tool_result", "tool_use_id": "t2", "content": [{"type": "text", "text": "3 passed"}]}])))
+        confere("ações: sem git, tira do transcript o que escreveu e rodou, com a saída, e nunca o texto dele",
+                acoes(real) == "escreveu: /x/rel.md\nrodou: pytest -q\n   saída (fim): 3 passed" and acoes("lixo\n{}") == "")
         confere("revisão: reprovada não conta no treino", le_json(mem / "treino.json")["seguidas"] == 0)
         revisa("NÃO: a :: b\nVEREDITO: FALHOU", sessao="r2")
         rc, msg, _ = revisa("NÃO: a :: b\nVEREDITO: FALHOU", sessao="r2")
@@ -897,6 +931,13 @@ def autoteste():
         git(["add", "-N", "novo.txt"], proj)
         _, _, args = revisa("NÃO: a :: b\nVEREDITO: FALHOU", sessao="r2b", cwd=proj)
         confere("revisão: o revisor recebe o que mudou de verdade (git) e o exemplo bom do dono", "linha-nova-xyz" in args[1] and "relatório-modelo-abc" in args[1])
+        tr.write_text(f'{{"timestamp":"{agora}"}}\n' + real + "\n")
+        sys.stdin = io.StringIO(json.dumps({"agent_transcript_path": str(tr), "stop_hook_active": True, "session_id": "r2c", "cwd": str(tmp), "last_assistant_message": "fiz"}))
+        (tmp / "resp.json").write_text(json.dumps({"result": "VEREDITO: OK"}))
+        with contextlib.redirect_stderr(io.StringIO()):
+            parar("p-a", "user", True)
+        pr = json.loads((tmp / "args.json").read_text())[1]
+        confere("revisão: sem git o revisor recebe as ações (e não o raciocínio)", "AÇÕES (" in pr and "rodou: pytest -q" in pr and "3 passed" in pr and "raciocínio-secreto" not in pr and "MUDANÇAS (git" not in pr)
         git(["reset", "-q"], proj); (proj / "novo.txt").unlink(); (mem / "exemplo-bom.md").unlink()
         grava_json(mem / "treino.json", {"meta": 5, "seguidas": 3})
         with contextlib.redirect_stdout(io.StringIO()):

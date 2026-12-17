@@ -526,11 +526,13 @@ def entrega(agente, entrada, mem, txt, revisar):
                 pontos = "\n".join(l for l in resposta.splitlines() if l.strip().upper().startswith(("NÃO", "NAO"))) or resposta.strip()[-1500:]
                 if falhas < MAX_REVISOES:
                     print(f"O revisor ({revisor}, sem ver o seu raciocínio) conferiu a entrega contra as checagens (tentativa {falhas} de {MAX_REVISOES}):\n{pontos}\n"
-                          "Ainda não está pronto: corrija a entrega e termine de novo; a revisão roda sozinha. Não mude nem apague checagens.", file=sys.stderr)
+                          "Ainda não está pronto: corrija a entrega e termine de novo; a revisão roda sozinha. Não mude nem apague checagens. "
+                          "Ao terminar, escreva o resumo final inteiro de novo, como se fosse a primeira vez: o dono só lê a sua última mensagem, "
+                          "não viu a anterior nem esta revisão.", file=sys.stderr)
                 else:
                     print(f"O revisor ({revisor}) reprovou {MAX_REVISOES} vezes:\n{pontos}\n"
                           "Pare de tentar. Termine agora e comece o resumo final com a linha `REVISÃO FALHOU`, seguida dos pontos, do que você "
-                          "tentou e do que acha que falta. Não diga que está pronto.", file=sys.stderr)
+                          "tentou e do que acha que falta. Não diga que está pronto. Escreva o resumo inteiro: o dono só lê a sua última mensagem.", file=sys.stderr)
                 return 2
     grava_json(conta, {"sessao": sessao, "ok_em": usos})
     treino = le_json(mem / "treino.json") if (mem / "treino.json").exists() else None

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Commit automático da memória de um agente (hook Stop do agente; o Claude Code roda como SubagentStop).
-# Uso: commit_memoria.sh <nome-do-agente> <user|project> [hook] [em-teste] [sem-trava] [sem-commit]
+# Uso: commit_memoria.sh <nome-do-agente> <user|project> [hook] [em-teste] [sem-trava] [sem-revisao] [sem-commit]
+#   sem-revisao → (com hook) sem revisor de modelo acima conferindo as checagens (CONFIG revisao.revisor = nao)
 #   sem-commit → (com hook) só a trava do diário e o marcador; não commita (CONFIG memoria.git ou memoria.commit_automatico = nao)
 #   hook      → chamado pelo hook Stop do agente: lê o JSON do evento (stdin), aplica a trava do diário e grava o marcador
 #   sem-trava → (com hook) não exige diário (CONFIG memoria.diario = nao)
@@ -14,8 +15,8 @@
 # Um commit que dá certo apaga o ERRO_COMMIT.
 # Sai sempre com 0, menos num caso: com `hook`, se o agente editou algo e não gravou o diário, sai com 2 uma vez
 # (o Claude Code devolve o agente para gravar; na segunda chamada passa).
-nome="$1"; escopo="${2:-user}"; em_teste=""; hook=""; sem_trava=""; sem_commit=""
-for a in "${@:3}"; do case "$a" in em-teste) em_teste="em-teste" ;; hook) hook=1 ;; sem-trava) sem_trava="sem-trava" ;; sem-commit) sem_commit=1 ;; esac; done
+nome="$1"; escopo="${2:-user}"; em_teste=""; hook=""; sem_trava=""; sem_revisao=""; sem_commit=""
+for a in "${@:3}"; do case "$a" in em-teste) em_teste="em-teste" ;; hook) hook=1 ;; sem-trava) sem_trava="sem-trava" ;; sem-revisao) sem_revisao="sem-revisao" ;; sem-commit) sem_commit=1 ;; esac; done
 # erro de uso: avisa em stderr e sai com 0 (um hook mal escrito não pode derrubar o agente)
 case "$nome" in ""|-h|--help) echo "uso: commit_memoria.sh <nome-do-agente> <user|project> [hook] [em-teste] [sem-trava] [sem-commit]" >&2; exit 0 ;; esac
 case "$escopo" in user|project|local) ;; *) echo "commit_memoria: escopo inválido: '$escopo' (use user ou project). Nada commitado." >&2; exit 0 ;; esac
@@ -24,7 +25,7 @@ case "$escopo" in user|project|local) ;; *) echo "commit_memoria: escopo inváli
 # "até onde eu vi". Rodado à mão (dreaming, validação) não lê o stdin, para não ficar esperando.
 if [ -n "$hook" ]; then
   M="$(dirname "$0")/memoria.py"; PY="$(command -v python3 || command -v python)"
-  if [ -f "$M" ] && [ -n "$PY" ]; then cat | "$PY" "$M" parar "$nome" "$escopo" $sem_trava; [ $? -eq 2 ] && exit 2; fi
+  if [ -f "$M" ] && [ -n "$PY" ]; then cat | "$PY" "$M" parar "$nome" "$escopo" $sem_trava $sem_revisao; [ $? -eq 2 ] && exit 2; fi
 fi
 [ -n "$sem_commit" ] && exit 0      # o dono desligou o commit: a trava do diário e o marcador (acima) continuam valendo
 [ "$escopo" = "local" ] && exit 0   # memória local é ignorada pelo git por definição: nada a commitar

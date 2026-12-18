@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.5](https://github.com/honacleon/dream-agent/compare/v0.1.4...v0.1.5) (2026-12-18)
+
+
+### Features
+
+* relator ou executor, checagens, revisor de modelo acima e treino ([#52](https://github.com/honacleon/dream-agent/issues/52)) ([7c3f2f0](https://github.com/honacleon/dream-agent/commit/7c3f2f02de9233a760a931183f2d8465b0e3c901))
+* tirar a nuance em todo agente; coletar é agir ([#51](https://github.com/honacleon/dream-agent/issues/51)) ([a85ade4](https://github.com/honacleon/dream-agent/commit/a85ade4fa37310765f25f56274882130476bd7be))
+
 ## [0.1.4](https://github.com/honacleon/dream-agent/compare/v0.1.3...v0.1.4) (2026-12-17)
 
 

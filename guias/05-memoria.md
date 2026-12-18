@@ -30,6 +30,7 @@ Use `project` só se a memória precisar ser compartilhada com outras pessoas vi
 ├── checagens.md          # perguntas de sim ou não que dizem se a entrega está boa (o revisor de modelo acima confere; só o dono muda)
 ├── exemplo-bom.md        # (opcional) uma entrega que deu certo, dada pelo dono: régua do revisor
 ├── treino.json           # {"meta": 5, "seguidas": n, "formado": data}: entregas seguidas sem reclamação (gravado pelo hook)
+├── procedimentos/        # 1 arquivo por tarefa em que o agente errou mais de uma vez: o passo a passo certo (o dreaming propõe, o dono aprova)
 ├── experimentos.md       # testes: status teste | promovido | descartado
 ├── custos.md             # livro-caixa de gastos (se o agente gasta)
 ├── projeto.md            # mapa do projeto: comandos, estrutura, pegadinhas
@@ -80,6 +81,18 @@ Em `erros-conhecidos.md`:
 - Correção: sempre `uv run pytest`
 ```
 
+Em `procedimentos/<slug>.md` (`Quando usar` e `Checagem` são lidos pelo `memoria.py`, como linha ou como título com o texto embaixo; sem o primeiro o arquivo não conta):
+```
+# Fechar o mês
+- Quando usar: fechamento mensal das vendas
+- Checagem: o total do relatório bate com a soma dos arquivos do mês?
+- Origem: [2026-12-18 | dreaming, aprovado pelo dono] total errado em 3 fechamentos (sessões a1b2c3d4, e5f6a7b8)
+- Consolidações sem uso: 0
+## Passos
+1. …
+```
+O agente vê a lista ao começar (`novidades`) e lê o arquivo quando a tarefa bate com o `Quando usar`. A `Checagem` entra na lista do revisor como "Se a tarefa era <quando usar>: <checagem>"; tarefa de outro tipo, o revisor responde "não se aplica". Como criar e arquivar: guia 06, "Procedimentos".
+
 ## MEMORY.md (o índice)
 É o que o agente lê "de graça" em toda sessão. Precisa caber e ser denso:
 1. **Estado atual** do trabalho (3–6 linhas): o que está em andamento, o que vem a seguir.
@@ -90,7 +103,7 @@ Em `erros-conhecidos.md`:
 ## Protocolo de leitura (início de tarefa)
 1. O `MEMORY.md` já está no contexto.
 2. `grep -ril "<palavras da tarefa>" <memória>` (ignorando `arquivo/`) e leia só o que bater.
-3. Se a tarefa toca em algo que já deu erro, leia a entrada em `erros-conhecidos.md` antes de agir.
+3. Se a tarefa toca em algo que já deu erro, leia a entrada em `erros-conhecidos.md` antes de agir. Se bate com o `Quando usar` de um procedimento, leia o procedimento inteiro e siga os passos.
 4. `memoria.py novidades …` (acima) para ver o que mudou desde a última vez, no código e no mural. Busque também na pasta comum.
 5. Memória vs. código recente em conflito → investiga; se continuar em dúvida, pergunta uma vez e corrige a memória.
 
@@ -120,6 +133,7 @@ Duas sessões podem escrever na mesma memória simultaneamente. Proteções, da 
 | `.claude/agents/<agente>.md` (prompt + política de autonomia) | Só o humano. O agente pode propor mudanças. |
 | `PRINCIPIOS.md` do kit, `CLAUDE.md` do projeto | Só o humano (o agente pode sugerir). |
 | Arquivos de tópico, `MEMORY.md` | Agente (durante tarefa) e dreaming. |
+| `procedimentos/` | Dreaming, com o ok do dono. O agente só lê. |
 | `diario/` | Agente, só acréscimo. |
 | `arquivo/` | Agente e dreaming movem coisas para cá. Nada é apagado. |
 | Pasta comum: `mural.md` | Qualquer agente do projeto, só acréscimo (pelo `memoria.py mural`). |

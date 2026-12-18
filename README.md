@@ -61,6 +61,8 @@ Depois, em qualquer projeto, abra o Claude Code e peça:
 
 > rode o dreaming do projeto (ele também roda sozinho: ao abrir o Claude Code no projeto, se já passou o prazo, a faxina da memória começa em segundo plano)
 
+O dreaming também olha as tarefas em que um agente errou mais de uma vez e propõe um **procedimento** (o passo a passo certo, com uma checagem de sim ou não). Só vale depois do seu ok; daí em diante o agente segue e o revisor cobra.
+
 > que agentes eu deveria ter? (lê suas últimas 100 sessões e sugere, ou diz que não achou nada que valha)
 
 > diagnostique o agente relatorios (funciona com agentes que você já tinha, feitos sem o kit)

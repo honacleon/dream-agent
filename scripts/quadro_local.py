@@ -105,6 +105,7 @@ TRAVA_VELHA = LIMITE_EXECUCAO + 600
 # medido (QA 11): o relatório gravado em arquivo ficava preso numa branch por dia, e a cópia de trabalho nunca era apagada
 AGENDA_ENTREGA = ("\n\n(Tarefa da agenda: a entrega é a sua resposta neste card. Não grave arquivo no projeto nem commite: "
                   "cada execução roda numa cópia de trabalho que a faxina apaga. O que precisa durar vai para a sua memória.)")
+ROTINA = "Faça agora o seu trabalho de rotina, como está escrito na sua missão e nas suas regras, e entregue o resultado."
 FERRAMENTAS = ("Bash", "Read", "Edit", "Write", "Grep", "Glob", "Agent")
 USO = (
     "uso: quadro.py criar | ver | pedidos | faxina | servir [--global] [porta] | despachar | --autoteste | comentar <chave> <texto> | nota <chave> bom|ruim [comentário] | status-modelo | status <agente> <relatório> |"
@@ -1538,7 +1539,7 @@ border-radius:10px;padding:9px 11px;margin:10px 0;font-weight:500}
 .liga{margin:14px 0;padding:12px 14px;border:1px solid var(--lin);border-radius:12px;background:var(--gelo);display:grid;gap:8px;font-size:13px}
 .liga-t{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.liga-t span{color:var(--mut);flex:1}.liga .estado{color:var(--feito)}.liga.fora .estado{color:var(--voce)}
 .liga ol{margin:0;padding-left:20px;display:grid;gap:4px}.novo-h{display:grid;gap:8px;max-width:560px;margin-top:8px}.novo-h input,.novo-h textarea,.novo-h select{font:inherit}
-.perigo{color:var(--voce)}
+.perigo{color:var(--voce)}.dias{display:flex;gap:10px;flex-wrap:wrap}.dias label{display:flex;gap:4px;align-items:center}
 .agenda{margin-top:26px}.agenda h2{font-size:15px;font-weight:650;margin:0 0 8px}.agenda h2 small{font-weight:400;color:var(--mut);margin-left:8px;font-size:12px}
 .agenda ol{margin:0;padding-left:20px;font-size:13px;display:grid;gap:4px}
 details{margin-top:12px;border-top:1px solid var(--lin);padding-top:10px}
@@ -2194,9 +2195,13 @@ def _liga_html(q: "Quadro", agente: str, mem: Path | None) -> str:
         + (f'<div class="alerta">{e(erro)}</div>' if erro else "")
         + (f"<ol>{linhas}</ol>" if linhas else "")
         + '<details><summary>Novo horário</summary><div class="novo-h">'
-        '<input name="quando" placeholder="diario 08:00 · seg-sex 09:00 · seg,qua 14:00 · a-cada 4h" aria-label="Quando">'
-        '<input name="titulo" placeholder="Título (ex.: Resumo do dia)" maxlength="120" aria-label="Título">'
-        '<textarea name="texto" rows="3" placeholder="O que o agente deve fazer a cada vez" aria-label="O que fazer"></textarea>'
+        '<label>Quando <select name="dias"><option value="diario">todo dia</option><option value="seg-sex">de segunda a sexta</option>'
+        '<option value="marcados">nos dias que eu marcar</option>'
+        + "".join(f'<option value="a-cada {n}h">a cada {n} hora{"s" if n > 1 else ""}</option>' for n in (1, 2, 3, 4, 6, 8, 12)) + "</select></label>"
+        '<div class="dias">' + "".join(f'<label><input type="checkbox" name="dia" value="{d}">{d}</label>' for d in DIAS) + "</div>"
+        '<label>Hora <select name="hora">' + "".join(f'<option{" selected" if (h, m) == (8, 0) else ""}>{h:02d}:{m:02d}</option>' for h in range(24) for m in (0, 15, 30, 45))
+        + "</select></label>"
+        '<small>O agente faz o trabalho que já está escrito nele (a missão e as regras do arquivo dele).</small>'
         '<label>Teto por vez (US$) <input name="teto" type="number" min="0.1" step="0.1" value="1"></label>'
         '<label>Se o PC estava desligado na hora <select name="perdido"><option value="ao_ligar">roda ao ligar</option><option value="proximo">espera o próximo</option></select></label>'
         '<button type="button" id="agendar-novo">Agendar</button></div></details>'
@@ -2496,7 +2501,7 @@ async function atualizar(empurra) {
       const ag = main.querySelector('.agente'), sec = ag && ag.querySelector('nav button.ativa'), ab = {};
       const campos = {};  // o horário que o dono está digitando não some quando a tela se atualiza
       if (ag) ag.querySelectorAll('.sec details, .liga details').forEach(d => { ab[d.querySelector('summary').textContent] = d.open; });
-      if (ag) ag.querySelectorAll('.liga [name]').forEach(c => { campos[c.name] = c.value; });
+      if (ag) ag.querySelectorAll('.liga [name]').forEach(c => { campos[c.name + (c.type === 'checkbox' ? c.value : '')] = c.type === 'checkbox' ? c.checked : c.value; });
       main.innerHTML = main._h = h;
       const novoAg = main.querySelector('.agente');
       if (ag && novoAg && novoAg.dataset.a === ag.dataset.a && novoAg.dataset.p === ag.dataset.p) {
@@ -2506,7 +2511,7 @@ async function atualizar(empurra) {
           novoAg.querySelectorAll('.sec').forEach((x, i) => { x.hidden = i !== +b.dataset.sec; });
         }
         novoAg.querySelectorAll('.sec details, .liga details').forEach(d => { const k = d.querySelector('summary').textContent; if (k in ab) d.open = ab[k]; });
-        novoAg.querySelectorAll('.liga [name]').forEach(c => { if (c.name in campos) c.value = campos[c.name]; });
+        novoAg.querySelectorAll('.liga [name]').forEach(c => { const k = c.name + (c.type === 'checkbox' ? c.value : ''); if (k in campos) c[c.type === 'checkbox' ? 'checked' : 'value'] = campos[k]; });
       }
     }
     pintar();
@@ -2536,8 +2541,11 @@ main.addEventListener('click', ev => {
       let r;
       if (alvo.id === 'liga') r = await envia('/ligar', {projeto: d.p, agente: d.a, ligado: !!alvo.dataset.ligar});
       else if (alvo.id === 'agendar-novo') {
-        r = await envia('/agendar', {projeto: d.p, agente: d.a, quando: campo('quando'), titulo: campo('titulo'), texto: campo('texto'), teto: Number(campo('teto')), perdido: campo('perdido')});
-        if (r.ok) { ['quando', 'titulo', 'texto'].forEach(n => { liga.querySelector('[name=' + n + ']').value = ''; }); alvo.closest('details').open = false; }
+        const dias = campo('dias'), marcados = [...liga.querySelectorAll('[name=dia]:checked')].map(c => c.value).join(',');
+        if (dias === 'marcados' && !marcados) { avisar('Marque ao menos um dia.'); return; }
+        const quando = dias.startsWith('a-cada') ? dias : (dias === 'marcados' ? marcados : dias) + ' ' + campo('hora');
+        r = await envia('/agendar', {projeto: d.p, agente: d.a, quando, teto: Number(campo('teto')), perdido: campo('perdido')});
+        if (r.ok) alvo.closest('details').open = false;
       }
       else if (alvo.id === 'excluir') {
         const nome = prompt('Excluir tira o agente, a memória, os horários e os cards dele. Para confirmar, digite o nome do agente: ' + d.a);
@@ -2827,7 +2835,8 @@ def _servidor(quadro: "Quadro | Painel", porta: int) -> ThreadingHTTPServer:
                     if self.path == "/ligar":
                         alvo.ligar(ag, dados.get("ligado") is True)
                     elif self.path == "/agendar":
-                        alvo.agendar(ag, str(dados.get("quando", "")), str(dados.get("titulo", "")), str(dados.get("texto", "")),
+                        quando = str(dados.get("quando", ""))
+                        alvo.agendar(ag, quando, str(dados.get("titulo") or "Rotina"), str(dados.get("texto") or ROTINA),
                                      float(dados.get("teto") or 0), str(dados.get("perdido", "ao_ligar")))
                     elif self.path == "/desagendar":
                         alvo.desagendar_de(ag, int(dados.get("n", 0)), str(dados.get("titulo", "")))

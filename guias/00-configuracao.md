@@ -59,6 +59,8 @@ Valores usados na primeira vez (sem perguntar) e quando o usuário escolhe "Usar
 | `entrevista.perguntas_por_rodada` | 4 |
 | `entrevista.ensaio` | sim |
 | `entrevista.critico` | sim |
+| `revisao.revisor` | sim |
+| `revisao.entregas_treino` | 5 |
 | `entrevista.modo` | perguntar |
 | `memoria.escopo_padrao` | user |
 | `memoria.quando_gravar` | na_hora |

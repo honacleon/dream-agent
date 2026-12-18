@@ -10,7 +10,7 @@
 | Cor (`color`) | blue | | |
 | Por que (abertura, palavras do usuário) | | | |
 | Tipo (relatório, revisor, desenvolvedor…) | | | |
-| Age (muda, roda ou coleta) / só reporta | | | |
+| Relator (lê e escreve texto) / Executor (muda, roda ou coleta) | | | |
 | Objetivo | | | |
 | Gatilho (proativo / sob demanda) | | | |
 | Entregável / pronto quando | | | |
@@ -39,6 +39,9 @@
 | Dreaming do projeto (`dreaming.*` do CONFIG; pasta comum já existe?) | | | |
 | Modo da entrevista (Normal / Muito / Pouco) | | | |
 | Prova automática: comando que sai com 0 quando o trabalho está certo, ou `sem prova` (tentativas: 3) | <palpite do projeto: o comando de teste que existe> | | |
+| Checagens de sim ou não (3 a 7; viram `checagens.md`) | | | |
+| Exemplo de sucesso dado pelo dono (vira `exemplo-bom.md`), ou `sem exemplo` | | | |
+| Revisor de modelo acima (`revisao.revisor`) e treino (`revisao.entregas_treino`) | sim; 5 | | |
 | Crítico: o que ele apontou e o que o dono decidiu sobre cada ponto | | | |
 | Agenda: quando, o que faz, teto por execução, PC desligado (ao_ligar / proximo) | | | |
 | Commit dos arquivos do agente aprovado? | | | |

@@ -27,6 +27,9 @@ Use `project` só se a memória precisar ser compartilhada com outras pessoas vi
 ├── erros-conhecidos.md   # sintoma → causa → correção → ocorrências
 ├── decisoes.md           # decisões e o porquê (o "substitui X" fica aqui)
 ├── preferencias.md       # como o usuário quer as coisas feitas/entregues
+├── checagens.md          # perguntas de sim ou não que dizem se a entrega está boa (o revisor de modelo acima confere; só o dono muda)
+├── exemplo-bom.md        # (opcional) uma entrega que deu certo, dada pelo dono: régua do revisor
+├── treino.json           # {"meta": 5, "seguidas": n, "formado": data}: entregas seguidas sem reclamação (gravado pelo hook)
 ├── experimentos.md       # testes: status teste | promovido | descartado
 ├── custos.md             # livro-caixa de gastos (se o agente gasta)
 ├── projeto.md            # mapa do projeto: comandos, estrutura, pegadinhas

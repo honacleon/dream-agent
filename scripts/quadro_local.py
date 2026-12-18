@@ -32,6 +32,8 @@ quando o nível do quadro é `html` ou `local` (guia 07, 4b).
                                            já passou fica para amanhã). Liga o despacho no quadro.json se estiver desligado
     python3 .claude/quadro.py agenda       lista a agenda com a próxima execução de cada item
     python3 .claude/quadro.py desagendar <n>   tira o item <n> da agenda
+    python3 .claude/quadro.py desligar <agente>   (só o humano) o agente para de rodar pela agenda e de receber pedido;
+                                           os horários ficam guardados. `ligar <agente>` volta, a partir do próximo horário
     python3 .claude/quadro.py tique        (o agendador do sistema chama a cada 15 min e ao ligar) abre o pedido
                                            de cada item que chegou na hora e despacha. A agenda fica em
                                            `<pasta comum>/quadro/agenda.json`
@@ -107,7 +109,7 @@ FERRAMENTAS = ("Bash", "Read", "Edit", "Write", "Grep", "Glob", "Agent")
 USO = (
     "uso: quadro.py criar | ver | pedidos | faxina | servir [--global] [porta] | despachar | --autoteste | comentar <chave> <texto> | nota <chave> bom|ruim [comentário] | status-modelo | status <agente> <relatório> |"
     " pedir <agente> <título> <pedido> [--modelo M] [--esforco E] [--teto US$] [--env] [--sem-plano] |"
-    ' agendar <agente> "<quando>" <título> <pedido> [--teto US$] [--perdido ao_ligar|proximo] | agenda | desagendar <n> | tique |'
+    ' agendar <agente> "<quando>" <título> <pedido> [--teto US$] [--perdido ao_ligar|proximo] | agenda | desagendar <n> | tique | ligar <agente> | desligar <agente> |'
     ' pergunta <chave do pedido> <pergunta> --opcao "<título>|<explicação>" (2 a 6) --recomendo <n> | responder <chave> <n|0> [comentário] |'
     " card <chave> <coluna> <agente> <hash|novo> <título> <você|-> <situação> <linha de hoje>"
 )
@@ -132,6 +134,8 @@ def _validar(args: list[str]) -> None:
     if (sub == "agendar" and len(args) >= 5) or (sub in ("agenda", "tique") and len(args) == 1) or (sub == "desagendar" and len(args) == 2 and args[1].isdigit()):
         return
     if (sub == "pergunta" and len(args) >= 9) or (sub == "responder" and len(args) in (3, 4) and args[2].isdigit()):
+        return
+    if sub in ("ligar", "desligar") and len(args) == 2:
         return
     if sub == "desagendar":
         raise Recusa(2, "quadro: desagendar precisa do número do item (veja com `agenda`)")
@@ -571,6 +575,8 @@ class Quadro:
             raise Recusa(3, 'quadro: este projeto não tem tarefas pelo quadro (falta `"despacho": true` no quadro.json; nível `local`)')
         if agente not in self.agentes():
             raise Recusa(2, f"quadro: agente desconhecido; os deste projeto: {', '.join(self.agentes()) or 'nenhum'}")
+        if agente in self.desligados():
+            raise Recusa(2, f"quadro: {agente} está desligado. Ligue o agente (no painel, ou `quadro.py ligar {agente}`) e peça de novo.")
         if not AGENTE.fullmatch(agente):  # o despachante pularia o pedido para sempre, calado
             raise Recusa(2, "quadro: o nome deste agente tem caractere ou tamanho que o quadro não despacha (letras, números, `_`, `.`, `-`; até 100)")
         titulo, texto = " ".join(titulo.split()), texto.strip()
@@ -656,18 +662,76 @@ class Quadro:
         self._gravar_agenda(itens)
         return item
 
+    # ── ligar e desligar: desligado, o agente não roda pela agenda nem recebe pedido, até o dono ligar de novo ──
+    def desligados(self) -> list[str]:
+        try:
+            return [a for a in (self.pasta / "desligados.txt").read_text(encoding="utf-8").split() if AGENTE.fullmatch(a)]
+        except OSError:
+            return []
+
+    @_travado
+    def ligar(self, agente: str, ligado: bool, agora: datetime | None = None) -> None:
+        if agente not in self.agentes():
+            raise Recusa(2, f"quadro: agente desconhecido; os deste projeto: {', '.join(self.agentes()) or 'nenhum'}")
+        _gravar(self.pasta / "desligados.txt", "\n".join(sorted((set(self.desligados()) - {agente}) | (set() if ligado else {agente}))) + "\n")
+        if ligado:  # o horário que passou com o agente desligado não é "perdido": ele volta no próximo
+            itens = self._agenda()
+            for it in itens:
+                if it["agente"] == agente:
+                    it["ultima"] = ultimo_previsto(it["quando"], agora or datetime.now()).isoformat(timespec="minutes")
+            self._gravar_agenda(itens)
+
+    @_travado
+    def excluir(self, agente: str) -> list[str]:
+        """Tira o agente de todo lugar: horários, cards, relatórios, memória e o arquivo dele. Devolve o que foi tirado."""
+        arq = self.origem / ".claude" / "agents" / f"{agente}.md"
+        if not AGENTE.fullmatch(agente) or not arq.is_file():
+            raise Recusa(2, f"quadro: agente desconhecido; os deste projeto: {', '.join(self.agentes()) or 'nenhum'}")
+        if (self.pasta / f".exec-{agente}.lock").exists():
+            raise Recusa(2, f"quadro: {agente} está numa tarefa agora. Espere terminar (ou desligue o agente) e exclua depois.")
+        mem, feito = _memoria_de(arq, agente), []
+        itens = self._agenda()
+        if any(it["agente"] == agente for it in itens):
+            feito.append(f"{sum(it['agente'] == agente for it in itens)} horário(s)")
+            self._gravar_agenda([it for it in itens if it["agente"] != agente])
+        cards = [c for c in self.cards() if c.get("agente") == agente]
+        chaves = {c["chave"] for c in cards}
+        cards += [c for c in self.cards() if c.get("pai") in chaves and c["chave"] not in chaves]  # as dúvidas dos pedidos dele
+        for c in cards:
+            (self.pasta / f"{c['chave']}.json").unlink(missing_ok=True)
+        relatorios = [f for _, a, f in self.relatorios() if a == agente]
+        for f in relatorios:
+            f.unlink(missing_ok=True)
+        feito += [f"{len(cards)} card(s)"] * bool(cards) + [f"{len(relatorios)} relatório(s)"] * bool(relatorios)
+        _gravar(self.pasta / "desligados.txt", "\n".join(sorted(set(self.desligados()) - {agente})) + "\n")
+        if mem and not mem.is_symlink():
+            shutil.rmtree(mem)
+            feito.append(f"memória ({mem})")
+            if _git(mem.parent, "add", "-A", "--", mem.name)[0] == 0:  # fica no histórico do git da memória: dá para voltar atrás
+                _git(mem.parent, "commit", "-m", f"painel: exclui o agente {agente}", "--", mem.name)
+        arq.unlink()
+        feito.append(f"arquivo do agente ({arq})")
+        return feito
+
+    def desagendar_de(self, agente: str, n: int, titulo: str) -> None:
+        """O `desagendar` da tela: só tira se o item <n> ainda for o que o dono viu (a agenda pode ter mudado por outro lado)."""
+        itens = self._agenda()
+        if not 1 <= n <= len(itens) or itens[n - 1]["agente"] != agente or itens[n - 1]["titulo"] != titulo:
+            raise Recusa(2, "quadro: a agenda mudou desde que a tela abriu. Atualize a página e tire o horário de novo.")
+        self.desagendar(n)
+
     def tique(self, agora: datetime | None = None, espera: bool = False) -> list[str]:
         """O que o agendador do sistema chama a cada 15 min e ao ligar. Devolve as chaves dos pedidos abertos."""
         agora, chaves = agora or datetime.now(), []
         with self._trava():  # dois tiques ao mesmo tempo: o segundo espera e já acha `ultima` gravada
-            itens, rodar = self._agenda(), []
+            itens, rodar, fora = self._agenda(), [], self.desligados()
             antes = json.dumps(itens)
             for it in itens:
                 prev = ultimo_previsto(str(it.get("quando")), agora)
                 if prev is None or (it.get("ultima") and prev <= datetime.fromisoformat(it["ultima"])):
                     continue
                 it["ultima"] = prev.isoformat(timespec="minutes")  # vários horários perdidos = uma execução
-                if it.get("perdido") == "ao_ligar" or agora - prev <= timedelta(minutes=20):
+                if it["agente"] not in fora and (it.get("perdido") == "ao_ligar" or agora - prev <= timedelta(minutes=20)):
                     rodar.append(it)
             if json.dumps(itens) != antes:
                 self._gravar_agenda(itens)  # antes do despacho: se algo cair daqui em diante, não roda duas vezes
@@ -810,8 +874,8 @@ class Quadro:
                 ex = c["execucao"]
             if c.get("tipo") != "pedido" or c["coluna"] != AGUARDANDO or not _pedidos(c) or ex.get("estado") == "rodando":
                 continue
-            if not AGENTE.fullmatch(str(c.get("agente"))) or not isinstance(c.get("pedido"), dict):
-                continue
+            if not AGENTE.fullmatch(str(c.get("agente"))) or not isinstance(c.get("pedido"), dict) or c["agente"] in self.desligados():
+                continue  # agente desligado: o pedido espera na fila até o dono ligar
             trava = self.pasta / f".exec-{c['agente']}.lock"
             if trava.exists() and datetime.now().timestamp() - trava.stat().st_mtime > TRAVA_VELHA:
                 shutil.rmtree(trava, ignore_errors=True)
@@ -1471,6 +1535,10 @@ border-radius:10px;padding:9px 11px;margin:10px 0;font-weight:500}
 .pend{display:inline-block;margin-top:10px;font-size:12.5px;color:var(--espera)}
 .nt{margin-top:8px;font-size:12.5px;color:var(--mut);white-space:pre-wrap}.nt-f{display:flex;gap:6px;align-items:center;margin-top:10px}.nt-f input{flex:1;min-width:0;font:inherit;padding:7px 11px;border:1px solid var(--lin);border-radius:10px;background:rgba(0,0,0,.35);color:var(--tx)}
 .nt-f input::placeholder{color:var(--mut)}.nt-f input:focus{outline:none;border-color:color-mix(in srgb,var(--ac) 70%,transparent);box-shadow:0 0 0 3px color-mix(in srgb,var(--ac) 20%,transparent)}
+.liga{margin:14px 0;padding:12px 14px;border:1px solid var(--lin);border-radius:12px;background:var(--gelo);display:grid;gap:8px;font-size:13px}
+.liga-t{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.liga-t span{color:var(--mut);flex:1}.liga .estado{color:var(--feito)}.liga.fora .estado{color:var(--voce)}
+.liga ol{margin:0;padding-left:20px;display:grid;gap:4px}.novo-h{display:grid;gap:8px;max-width:560px;margin-top:8px}.novo-h input,.novo-h textarea,.novo-h select{font:inherit}
+.perigo{color:var(--voce)}
 .agenda{margin-top:26px}.agenda h2{font-size:15px;font-weight:650;margin:0 0 8px}.agenda h2 small{font-weight:400;color:var(--mut);margin-left:8px;font-size:12px}
 .agenda ol{margin:0;padding-left:20px;font-size:13px;display:grid;gap:4px}
 details{margin-top:12px;border-top:1px solid var(--lin);padding-top:10px}
@@ -1888,7 +1956,8 @@ def _visao_projetos(painel: "Painel", projeto: str = "", agente: str = "") -> st
             cab = _cabecalho(_ler_texto(arq, 6000))[0]
             ult = p["quadro"].ultimo_status(a) if p["quadro"] else None
             rel = f"relatório {ult[0][8:10]}/{ult[0][5:7]}" if ult else ("sem relatório" if p["quadro"] else "")
-            meta = " · ".join(x for x in (cab.get("model", ""), f'memória {cab["memory"]}' if cab.get("memory") else "", rel) if x)
+            meta = " · ".join(x for x in ("DESLIGADO" if p["quadro"] and a in p["quadro"].desligados() else "", cab.get("model", ""),
+                                          f'memória {cab["memory"]}' if cab.get("memory") else "", rel) if x)
             itens += (f'<button type="button" class="agc" style="--c:{_cor(p, a)}" data-nav data-np="{e(nome)}" data-nv="agentes" data-na="{e(a)}">'
                       f'<span class="agt"><i>{_avatar(a)}</i><b>{e(a)}</b></span>'
                       f'<span class="agd">{e(cab.get("description", "") or "Sem descrição no arquivo do agente.")}</span>'
@@ -1988,7 +2057,7 @@ def _agenda_html(q: "Quadro") -> str:
     except Recusa as r:
         return f'<div class="alerta"><b>A agenda deste projeto não abriu.</b> {html.escape(str(r))}</div>'
     lista = "".join(f"<li>{html.escape(x.split('. ', 1)[1])}</li>" for x in itens)
-    return ('<section class="agenda"><h2>Agenda<small>só leitura · mude no terminal com `agendar` e `desagendar`</small></h2>'
+    return ('<section class="agenda"><h2>Agenda<small>todos os agentes · para mudar, abra o agente (ou use `agendar` e `desagendar` no terminal)</small></h2>'
             + (f"<ol>{lista}</ol>" if lista else '<div class="vazio">Nada agendado</div>') + "</section>")
 
 
@@ -2102,6 +2171,40 @@ def _grupo(titulo: str) -> int:
     return next((i for i, (_, pref) in enumerate(GRUPOS) if any(t.startswith(p) for p in pref)), 0)
 
 
+def _liga_html(q: "Quadro", agente: str, mem: Path | None) -> str:
+    """Ligado ou desligado, os horários do agente (com a próxima vez), quando rodou por último, e os botões do dono."""
+    e, agora, fora = html.escape, datetime.now(), agente in q.desligados()
+    try:
+        itens, erro = [(n, it) for n, it in enumerate(q._agenda(), 1) if it["agente"] == agente], ""
+    except Recusa as r:
+        itens, erro = [], str(r)
+    try:
+        rodou = str(json.loads((mem / "visto.json").read_text(encoding="utf-8")).get("quando") or "") if mem else ""
+    except (OSError, ValueError, AttributeError):
+        rodou = ""
+    linhas = "".join(
+        f'<li><b>{e(it["quando"])}</b> · {e(it["titulo"])} · teto US$ {it["teto_usd"]:.2f} · '
+        + ("pausado" if fora else f'próxima: {(_proximo(it["quando"], agora) or agora).strftime("%d/%m %H:%M")}')
+        + f' <button type="button" class="tirar" data-n="{n}" data-t="{e(it["titulo"])}">Tirar</button></li>' for n, it in itens)
+    return (
+        f'<section class="liga{" fora" if fora else ""}"><div class="liga-t"><b class="estado">{"Desligado" if fora else "Ligado"}</b>'
+        f'<span>{"Não roda pela agenda nem recebe pedido até você ligar." if fora else (f"{len(itens)} horário(s) na agenda" if itens else "Sem horário: só roda quando chamado")}'
+        f' · última execução: {e(rodou) if rodou else "sem registro"}</span>'
+        f'<button type="button" id="liga" data-ligar="{"1" if fora else ""}">{"Ligar" if fora else "Desligar"}</button></div>'
+        + (f'<div class="alerta">{e(erro)}</div>' if erro else "")
+        + (f"<ol>{linhas}</ol>" if linhas else "")
+        + '<details><summary>Novo horário</summary><div class="novo-h">'
+        '<input name="quando" placeholder="diario 08:00 · seg-sex 09:00 · seg,qua 14:00 · a-cada 4h" aria-label="Quando">'
+        '<input name="titulo" placeholder="Título (ex.: Resumo do dia)" maxlength="120" aria-label="Título">'
+        '<textarea name="texto" rows="3" placeholder="O que o agente deve fazer a cada vez" aria-label="O que fazer"></textarea>'
+        '<label>Teto por vez (US$) <input name="teto" type="number" min="0.1" step="0.1" value="1"></label>'
+        '<label>Se o PC estava desligado na hora <select name="perdido"><option value="ao_ligar">roda ao ligar</option><option value="proximo">espera o próximo</option></select></label>'
+        '<button type="button" id="agendar-novo">Agendar</button></div></details>'
+        '<details><summary>Excluir o agente</summary><div class="novo-h"><small>Tira o agente de todo lugar: arquivo, memória, horários, cards e relatórios. '
+        'O histórico de sessões do Claude fica. A memória ainda pode ser recuperada pelo git dela.</small>'
+        '<button type="button" id="excluir" class="perigo">Excluir este agente</button></div></details></section>')
+
+
 def _agora(painel: "Painel", projeto: str, agente: str, mem: Path | None) -> str:
     """Os quatro quadrinhos do topo: o que o dono quer saber antes de ler o agente (reportou? espera por mim? rodou? aprendeu?)."""
     e, q, hoje = html.escape, painel.projetos[projeto]["quadro"], date.today()
@@ -2192,6 +2295,7 @@ def _visao_agente(painel: "Painel", projeto: str, agente: str) -> str:
         f'<section class="topo"><div class="cab"><i>{_avatar(agente)}</i><div><h2>{e(cab.get("name") or agente)}</h2>'
         f'<p class="desc">{e(cab.get("description", ""))}</p>'
         '<div class="fichas">' + "".join(f"<span><b>{e(k)}</b>{e(v)}</span>" for k, v in fichas if v) + "</div></div></div>" + acoes + "</section>"
+        + (_liga_html(painel.projetos[projeto]["quadro"], agente, mem) if painel.projetos[projeto]["quadro"] else "")
         + _agora(painel, projeto, agente, mem)
         + f'<div class="duas"><nav aria-label="Seções do agente">{nav}</nav><div>'
         + "".join(f'<section class="sec"{"" if i == 0 else " hidden"}><h3>{e(titulo)}</h3>{conteudo}</section>' for i, (titulo, conteudo) in enumerate(paineis))
@@ -2390,7 +2494,9 @@ async function atualizar(empurra) {
     }
     if (main._h !== h) {  // sem mudança, não redesenha; com mudança, a tela do agente volta como estava: mesma seção, mesmos blocos abertos
       const ag = main.querySelector('.agente'), sec = ag && ag.querySelector('nav button.ativa'), ab = {};
-      if (ag) ag.querySelectorAll('.sec details').forEach(d => { ab[d.querySelector('summary').textContent] = d.open; });
+      const campos = {};  // o horário que o dono está digitando não some quando a tela se atualiza
+      if (ag) ag.querySelectorAll('.sec details, .liga details').forEach(d => { ab[d.querySelector('summary').textContent] = d.open; });
+      if (ag) ag.querySelectorAll('.liga [name]').forEach(c => { campos[c.name] = c.value; });
       main.innerHTML = main._h = h;
       const novoAg = main.querySelector('.agente');
       if (ag && novoAg && novoAg.dataset.a === ag.dataset.a && novoAg.dataset.p === ag.dataset.p) {
@@ -2399,7 +2505,8 @@ async function atualizar(empurra) {
           novoAg.querySelectorAll('nav button').forEach(x => x.classList.toggle('ativa', x === b));
           novoAg.querySelectorAll('.sec').forEach((x, i) => { x.hidden = i !== +b.dataset.sec; });
         }
-        novoAg.querySelectorAll('.sec details').forEach(d => { const k = d.querySelector('summary').textContent; if (k in ab) d.open = ab[k]; });
+        novoAg.querySelectorAll('.sec details, .liga details').forEach(d => { const k = d.querySelector('summary').textContent; if (k in ab) d.open = ab[k]; });
+        novoAg.querySelectorAll('.liga [name]').forEach(c => { if (c.name in campos) c.value = campos[c.name]; });
       }
     }
     pintar();
@@ -2421,6 +2528,29 @@ main.addEventListener('click', ev => {
   if (elo) {  // do status direto para a conversa do card, no quadro do projeto dele
     est.p = elo.dataset.j; est.v = 'quadro'; est.a = ''; aberto = elo.dataset.card; proj = elo.dataset.j;
     return mostra(true).then(() => { if (main.querySelector('article[data-k="' + CSS.escape(aberto) + '"]')) { dc._h = null; dlg.showModal(); pintar(true); } });
+  }
+  const liga = ev.target.closest('.liga');
+  if (liga && ['liga', 'agendar-novo', 'excluir'].includes(ev.target.id) || liga && ev.target.classList.contains('tirar')) {
+    const d = ev.target.closest('.agente').dataset, alvo = ev.target, campo = n => liga.querySelector('[name=' + n + ']').value;
+    uma(async () => {
+      let r;
+      if (alvo.id === 'liga') r = await envia('/ligar', {projeto: d.p, agente: d.a, ligado: !!alvo.dataset.ligar});
+      else if (alvo.id === 'agendar-novo') {
+        r = await envia('/agendar', {projeto: d.p, agente: d.a, quando: campo('quando'), titulo: campo('titulo'), texto: campo('texto'), teto: Number(campo('teto')), perdido: campo('perdido')});
+        if (r.ok) { ['quando', 'titulo', 'texto'].forEach(n => { liga.querySelector('[name=' + n + ']').value = ''; }); alvo.closest('details').open = false; }
+      }
+      else if (alvo.id === 'excluir') {
+        const nome = prompt('Excluir tira o agente, a memória, os horários e os cards dele. Para confirmar, digite o nome do agente: ' + d.a);
+        if (nome === null) return;
+        r = await envia('/excluir', {projeto: d.p, agente: d.a, confirma: nome});
+        if (r.ok) { est.a = ''; }
+      } else {
+        if (!confirm('Tirar este horário da agenda?')) return;
+        r = await envia('/desagendar', {projeto: d.p, agente: d.a, n: Number(alvo.dataset.n), titulo: alvo.dataset.t});
+      }
+      await (r.ok ? atualizar() : falhou(r));
+    });
+    return;
   }
   if (ev.target.id === 'alinhar') {
     const d = ev.target.closest('.agente').dataset;
@@ -2653,7 +2783,8 @@ def _servidor(quadro: "Quadro | Painel", porta: int) -> ThreadingHTTPServer:
         def do_POST(self):
             if not self._permitido(self.headers.get("X-Quadro-Token", "")):
                 return self._responde(403, "recusado")
-            if self.path not in ("/alinhar", "/editar", "/previa", "/gravar", "/pedir", "/responder", "/aprovar", "/terminal", "/comentar", "/nota"):
+            if self.path not in ("/alinhar", "/editar", "/previa", "/gravar", "/pedir", "/responder", "/aprovar", "/terminal", "/comentar", "/nota",
+                                     "/ligar", "/agendar", "/desagendar", "/excluir"):
                 return self._responde(404, "não existe")
             try:
                 tamanho = int(self.headers.get("Content-Length", "0"))
@@ -2690,6 +2821,25 @@ def _servidor(quadro: "Quadro | Painel", porta: int) -> ThreadingHTTPServer:
                     alvo.pedir(str(dados.get("agente", "")), str(dados.get("titulo", "")), str(dados.get("texto", "")),
                                  str(dados.get("modelo", "")), str(dados.get("esforco", "")), alvo.teto if dados.get("teto") is None else float(dados["teto"]),
                                  dados.get("env") is True, dados.get("plano") is not False)  # fmt: skip
+                    return self._responde(200, "ok")
+                if self.path in ("/ligar", "/agendar", "/desagendar", "/excluir"):
+                    ag = str(dados.get("agente", ""))
+                    if self.path == "/ligar":
+                        alvo.ligar(ag, dados.get("ligado") is True)
+                    elif self.path == "/agendar":
+                        alvo.agendar(ag, str(dados.get("quando", "")), str(dados.get("titulo", "")), str(dados.get("texto", "")),
+                                     float(dados.get("teto") or 0), str(dados.get("perdido", "ao_ligar")))
+                    elif self.path == "/desagendar":
+                        alvo.desagendar_de(ag, int(dados.get("n", 0)), str(dados.get("titulo", "")))
+                    else:
+                        if dados.get("confirma") != ag:
+                            raise Recusa(2, "painel: para excluir, digite o nome do agente exatamente como aparece")
+                        feito = alvo.excluir(ag)
+                        for pr in (painel.projetos.values() if painel else ()):  # o painel descobre os agentes ao ligar: tira este da lista
+                            if pr.get("quadro") is alvo:
+                                pr["arquivos"].pop(ag, None)
+                                pr["agentes"] = list(pr["arquivos"])
+                        return self._responde(200, "excluído: " + ", ".join(feito))
                     return self._responde(200, "ok")
                 if self.path == "/responder":
                     alvo.responder(str(dados.get("chave", "")), int(dados.get("opcao", -1)), str(dados.get("comentario", "")))
@@ -3050,6 +3200,53 @@ def _autoteste() -> int:
             assert sorted(q._ler(x)["titulo"] for x in ks) == ["Atrasado", "Resumo"]  # dois tiques ao mesmo tempo: cada horário uma vez só
             assert len(q.agenda(seg)) == 2 and "próxima: 2026-12-14 08:00" not in q.agenda(seg)[0] and "próxima: 2026-12-15 08:00" in q.agenda(seg)[0]
             assert q.quebrados() == [] and "agenda" not in [c["chave"] for c in q.cards()]
+            # ligar e desligar: desligado não roda pela agenda, não recebe pedido e não é despachado; religado, volta no próximo horário
+            fila = q.pedir("p-dev", "Na fila", "x", plano=False)
+            q.ligar("p-dev", False)
+            n0 = len(log())
+            assert q.desligados() == ["p-dev"] and q.quebrados() == [] and q.tique(datetime(2026, 12, 20, 8, 1), espera=True) == []
+            assert q._agenda()[0]["ultima"] == "2026-12-20T08:00" and len(log()) == n0 and q._ler(fila)["coluna"] == AGUARDANDO  # o pedido espera na fila
+            for ruim in (lambda: q.pedir("p-dev", "t", "x"), lambda: q.ligar("nao-existe", False), lambda: q.desagendar_de("p-dev", 1, "outro título"),
+                         lambda: q.excluir("nao-existe")):  # fmt: skip
+                try:
+                    ruim()
+                except Recusa:
+                    continue
+                raise AssertionError("ligar/desligar aceitou entrada ruim")
+            lh = _liga_html(q, "p-dev", None)
+            assert "Desligado" in lh and "pausado" in lh and 'data-ligar="1"' in lh and "próxima:" not in lh and "sem registro" in lh
+            q.ligar("p-dev", True, agora=datetime(2026, 12, 22, 9, 30))  # 2 dias desligado: o horário perdido não roda ao religar
+            assert q.desligados() == [] and q._agenda()[0]["ultima"] == "2026-12-22T08:00"
+            assert q.tique(datetime(2026, 12, 22, 9, 35), espera=True) == [] and len(log()) == n0 + 1  # só o pedido que esperava na fila saiu
+            assert [q._ler(x)["titulo"] for x in q.tique(datetime(2026, 12, 23, 8, 1), espera=True)] == ["Resumo", "Atrasado"]
+            lh = _liga_html(q, "p-dev", None)
+            assert "Ligado" in lh and "próxima:" in lh and 'data-ligar=""' in lh and 'data-t="Resumo"' in lh
+            os.environ["KIT_DESPACHO"] = "1"
+            with contextlib.redirect_stderr(io.StringIO()):
+                assert principal(["desligar", "p-dev"]) == 2 and q.desligados() == []  # agente despachado não liga nem desliga ninguém
+            os.environ.pop("KIT_DESPACHO")
+            # excluir: o agente sai de todo lugar (arquivo, memória, horários, cards, relatórios); os outros ficam
+            (proj / ".claude" / "agents" / "p-tmp.md").write_text("---\nname: p-tmp\n---\n", encoding="utf-8")
+            mem_tmp = _config() / "agent-memory" / "p-tmp"
+            (mem_tmp / "diario").mkdir(parents=True)
+            (mem_tmp / "regras.md").write_text("- r\n", encoding="utf-8")
+            q.agendar("p-tmp", "diario 07:00", "Some", "x", 0.5)
+            q.ligar("p-tmp", False)
+            (q.pasta / "status").mkdir(exist_ok=True)
+            (q.pasta / "status" / "2026-12-01_p-tmp.md").write_text("r", encoding="utf-8")
+            q._salvar({**q._ler(fila), "chave": "do-tmp", "agente": "p-tmp"})
+            (q.pasta / ".exec-p-tmp.lock").mkdir()
+            try:
+                q.excluir("p-tmp")
+                raise AssertionError("excluiu agente no meio de uma tarefa")
+            except Recusa as r:
+                assert "numa tarefa agora" in str(r) and mem_tmp.is_dir()
+            (q.pasta / ".exec-p-tmp.lock").rmdir()
+            antes_ag, antes_cards = len(q._agenda()), len(q.cards())
+            feito = q.excluir("p-tmp")
+            assert not mem_tmp.exists() and not (proj / ".claude" / "agents" / "p-tmp.md").exists() and q._ler("do-tmp") is None
+            assert len(q._agenda()) == antes_ag - 1 and len(q.cards()) == antes_cards - 1 and q.desligados() == [] and q.ultimo_status("p-tmp") is None
+            assert "p-dev" in q.agentes() and any("memória" in x for x in feito) and any("1 horário" in x for x in feito)
             os.environ["KIT_DESPACHO"] = "1"
             assert principal(["comentar", k, "eu mesmo aprovo"]) == 2 and principal(["responder", d1, "1"]) == 2
             try:
@@ -3545,6 +3742,12 @@ def principal(args: list[str]) -> int:
         elif args[0] == "desagendar":
             item = quadro.desagendar(int(args[1]))
             print(f"tirei da agenda: {item.get('agente')} · {item.get('quando')} · {item.get('titulo')}")
+        elif args[0] in ("ligar", "desligar"):
+            if os.environ.get("KIT_DESPACHO"):
+                raise Recusa(2, "quadro: ligar e desligar agente é do humano")
+            quadro.ligar(args[1], args[0] == "ligar")
+            print(f"{args[1]}: ligado, volta a rodar no próximo horário da agenda" if args[0] == "ligar" else
+                  f"{args[1]}: desligado. Não roda pela agenda nem recebe pedido até você ligar (`ligar {args[1]}`).")
         elif args[0] == "tique":
             chaves = quadro.tique()
             print(f"tique: {len(chaves)} pedido(s) da agenda aberto(s){': ' + ', '.join(chaves) if chaves else ''}")

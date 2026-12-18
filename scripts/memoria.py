@@ -414,14 +414,15 @@ def checagens(mem):
 
 def procedimentos(mem):
     """Os procedimentos do agente (`procedimentos/*.md`: o passo a passo de uma tarefa em que ele já errou, proposto pelo dreaming e
-    aprovado pelo dono). Devolve [(arquivo, quando usar, checagem)]; sem a linha `- Quando usar:` o arquivo não conta."""
+    aprovado pelo dono). Devolve [(arquivo, quando usar, checagem)]; sem "Quando usar" o arquivo não conta. Aceita o campo como
+    linha (`- Quando usar: …`) ou como título com o texto na linha de baixo (`## Quando usar`): o modelo escreve dos dois jeitos (medido)."""
     achados = []
     for arq in sorted((mem / "procedimentos").glob("*.md")) if (mem / "procedimentos").is_dir() else []:
         try:
             t = arq.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
-        campo = lambda nome: (re.search(rf"(?im)^- {nome}:[ \t]*(.+)$", t) or [0, ""])[1].strip()
+        campo = lambda nome: (re.search(rf"(?im)^[ \t#*-]*{nome}\**[ \t]*:?\**[ \t]*(?:\n\s*)?([^\n#]+)$", t) or [0, ""])[1].strip(" \t-*")
         if campo("Quando usar"):
             achados.append((arq, campo("Quando usar"), campo("Checagem")))
     return achados
@@ -506,7 +507,9 @@ def entrega(agente, entrada, mem, txt, revisar):
                   "(abra os arquivos desta pasta e refaça as contas com comandos só de leitura quando a checagem depender disso; você não altera nada). Presuma que há defeito: na dúvida, NÃO. "
                   "Checagem escrita como reclamação (\"faltou X\") lê-se \"a entrega corrige isso?\". Se o PEDIDO do dono abre, com todas as letras, "
                   "uma exceção a uma checagem só nesta tarefa, responda `SIM (exceção do dono): <checagem>`; exceção que você teria de deduzir não vale. "
-                  "Checagem que começa com `Se a tarefa era` e o PEDIDO e as AÇÕES mostram que a tarefa não era essa: `SIM (não se aplica): <checagem>`.\n"
+                  "Checagem que só vale para outro tipo de tarefa (a que começa com `Se a tarefa era` e o PEDIDO e as AÇÕES mostram que a tarefa não era essa; "
+                  "ou a que cobra o formato de outra entrega, quando uma checagem `Se a tarefa era` desta tarefa define o formato dela): "
+                  "`SIM (não se aplica): <checagem>`. Na dúvida se aplica, aplica.\n"
                   "Formato da resposta, e nada além dele: uma linha por checagem, `SIM: <checagem>` ou `NÃO: <checagem> :: <o que falta, em uma frase>`; "
                   "a última linha é `VEREDITO: OK` se todas forem SIM, senão `VEREDITO: FALHOU`.\n\nCHECAGENS:\n"
                   "0. Tudo o que a entrega afirma (o que fez, o que testou, cada número) confere com a realidade? Confira de fato: abra os "
@@ -1006,7 +1009,7 @@ def autoteste():
         (mem / "procedimentos").mkdir()
         (mem / "procedimentos" / "fechar-mes.md").write_text("# Fechar o mês\n- Quando usar: fechamento mensal\n- Checagem: o total bate com o extrato?\n## Passos\n1. somar\n")
         (mem / "procedimentos" / "rascunho.md").write_text("# sem os campos\n")
-        (mem / "procedimentos" / "so-passos.md").write_text("- quando usar:  subir versão \n## Passos\n1. tag\n")
+        (mem / "procedimentos" / "so-passos.md").write_text("# Procedimento\n- Aprovado. Consolidações sem uso: 0\n\n## Quando usar\nsubir versão \n\n## Passos\n1. tag\n\n## Checagem\n")
         confere("procedimentos: lê quando usar e checagem; arquivo sem 'Quando usar' não conta",
                 [(a.name, q, c) for a, q, c in procedimentos(mem)] == [("fechar-mes.md", "fechamento mensal", "o total bate com o extrato?"), ("so-passos.md", "subir versão", "")])
         buf = io.StringIO()

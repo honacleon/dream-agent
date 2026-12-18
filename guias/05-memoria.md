@@ -81,7 +81,7 @@ Em `erros-conhecidos.md`:
 - Correção: sempre `uv run pytest`
 ```
 
-Em `procedimentos/<slug>.md` (as linhas `- Quando usar:` e `- Checagem:` são lidas pelo `memoria.py`; sem a primeira o arquivo não conta):
+Em `procedimentos/<slug>.md` (`Quando usar` e `Checagem` são lidos pelo `memoria.py`, como linha ou como título com o texto embaixo; sem o primeiro o arquivo não conta):
 ```
 # Fechar o mês
 - Quando usar: fechamento mensal das vendas

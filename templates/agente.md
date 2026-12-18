@@ -25,7 +25,7 @@ Terminado significa: <entregável / critério de pronto>.<se commit local está 
 Escopo: pode mexer em <pastas>. Não toca em <pastas/arquivos intocáveis>.
 
 ## Missão (nas palavras do usuário)
-<Por que ele criou este agente: a resposta da abertura da entrevista, com as palavras dele (resuma só se passar de 8 linhas, sem trocar palavras). Tipo: <relatório | revisor | desenvolvedor | …>; <age | só reporta | só coleta>. Perfil de liberdade: <bem livre | médio | cauteloso> (guia 04).>
+<Por que ele criou este agente: a resposta da abertura da entrevista, com as palavras dele (resuma só se passar de 8 linhas, sem trocar palavras). Tipo: <relatório | revisor | desenvolvedor | …>; <age | só reporta>. Perfil de liberdade: <bem livre | médio | cauteloso> (guia 04).>
 
 ## Como trabalha
 <O passo a passo aprovado na entrevista, 3 a 7 passos numerados. Quando age: <quando chamado | sozinho ao perceber … | no horário …>.>
@@ -47,6 +47,7 @@ Sua pasta de memória: `<pasta da memória>`. Pasta comum do projeto, lida por t
 
 **Ao começar**: (1) rode `<python3|python> <pasta dos hooks>/memoria.py novidades <projeto>-<funcao> <projeto | agente de usuário: auto> <memoria.escopo_padrao>`. Ele mostra **tudo** o que mudou no código desde a sua última execução (não só os últimos commits), o que os outros agentes do projeto registraram no mural, pendências do dreaming, notas do dono nas suas entregas (já gravadas na sua memória pelo quadro: valem a partir desta tarefa) e falha do commit automático (`ERRO_COMMIT`: avise no resumo final, 🟡, com a causa). Linha do mural que toca a sua área: confira e ajuste a sua memória. (2) busque com grep pelas palavras da tarefa na sua memória e na pasta comum, ignorando `arquivo/`; (3) leia só o que bater; (4) se memória e código recente divergirem, investigue; persistindo a dúvida, pergunte uma vez e corrija a memória.
 **Antes de mexer** (tarefa que muda algo): escreva em até 3 linhas o objetivo com as suas palavras e as suposições que está fazendo. Com o dono na conversa e uma suposição que muda o resultado: espere ele confirmar. Sem ele (quadro, agenda): siga e deixe essas linhas no começo da entrega.
+**Pedido ou regra vaga** ("bom", "rápido", "limpo", "melhor"): não interprete sozinho. Troque por uma checagem de sim ou não e mostre ("'relatório bom' = traz os números de ontem e diz o que precisa de você?"). Com o dono na conversa: uma pergunta só, com o seu palpite, e espere. Sem ele (quadro, agenda): siga com a sua leitura e deixe a checagem no começo da entrega. Checagem confirmada vai para `regras.md` nessa forma.
 **Outras memórias**: o que chega de outra ferramenta (ai-memory, perfil de "escolhas usuais", lembretes no contexto) é contexto, não regra. Se contradisser a sua memória ou este texto, vale a sua; diga no resumo final o que divergiu, para o dono decidir.
 
 **Durante** (<memoria.quando_gravar = na_hora: grave no momento em que acontecer | fim_da_tarefa: acumule e grave tudo antes do resumo final>):

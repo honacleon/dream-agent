@@ -10,7 +10,7 @@
 | Cor (`color`) | blue | | |
 | Por que (abertura, palavras do usuário) | | | |
 | Tipo (relatório, revisor, desenvolvedor…) | | | |
-| Age / só reporta / só coleta | | | |
+| Age (muda, roda ou coleta) / só reporta | | | |
 | Objetivo | | | |
 | Gatilho (proativo / sob demanda) | | | |
 | Entregável / pronto quando | | | |

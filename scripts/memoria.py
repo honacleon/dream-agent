@@ -654,8 +654,10 @@ def comando_dreaming(projeto, escopo, kit, comum):
     prompt = (f"Você está rodando sem ninguém na frente (modo automático). Leia {kit}/SKILL.md e {kit}/guias/06-dreaming.md "
               f"e rode o dreaming do projeto {projeto} (escopo da memória: {escopo}; pasta comum: {comum}) seguindo a seção "
               "'Modo automático'. Não faça perguntas: o que precisar de aprovação vai para pendencias.md. "
-              f"O único comando de shell liberado é, escrito exatamente assim e sozinho na linha: `{eu} <subcomando> {projeto} {escopo}` "
+              f"O comando de shell liberado é, escrito exatamente assim e sozinho na linha: `{eu} <subcomando> {projeto} {escopo}` "
               "(subcomandos: snapshot, codigo, minerar, arquivar-diarios, consolidado; o consolidado leva mais um argumento entre aspas, o resumo \"+N ~M -K\"). "
+              f"Também estão liberados, do mesmo jeito: `{eu} mural …` (o aviso do que foi aprendido) e, se o projeto tem quadro, "
+              "`python3 .claude/quadro.py …` (o card das pendências): use-os em vez de escrever o `mural.md` ou o card à mão. "
               "Sem variáveis, sem `&&`, sem pipes. Para ler e editar a memória use Read, Grep, Glob, Edit e Write.")
     bash = [f"{eu} *", "python3 .claude/quadro.py *", "python .claude/quadro.py *"]
     return ["claude", "-p", prompt, "--permission-mode", "acceptEdits", "--permission-prompts", "none",

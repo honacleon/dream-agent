@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.6](https://github.com/honacleon/dream-agent/compare/v0.1.5...v0.1.6) (2026-12-18)
+
+
+### Features
+
+* dreaming propõe procedimentos para a tarefa em que o agente errou mais de uma vez ([#54](https://github.com/honacleon/dream-agent/issues/54)) ([096e4f3](https://github.com/honacleon/dream-agent/commit/096e4f3367534115b5330ceb00ff3fc1e809cb37))
+
 ## [0.1.5](https://github.com/honacleon/dream-agent/compare/v0.1.4...v0.1.5) (2026-12-18)
 
 
